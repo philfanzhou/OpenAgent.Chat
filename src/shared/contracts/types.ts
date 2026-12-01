@@ -246,7 +246,7 @@ export interface McpConnectionTestResult {
 }
 
 export interface McpConfig {
-  enabledServerIds: string[]
+  enabledServerIds?: string[]
   servers: McpServerConfig[]
 }
 
@@ -356,7 +356,7 @@ export interface AgentConfigEntity {
   currentVersion: string
   config: {
     instructions: string
-    mcp: { enabledServerIds?: string[]; servers: McpServerConfig[] }
+    mcp: McpConfig
     rag: RagConfig
     skills: SkillsConfig
     openCode?: OpenCodeAgentConfig
