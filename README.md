@@ -20,8 +20,21 @@ pnpm test
 pnpm build
 ```
 
-工作台内的“健康检查”页会从浏览器验证当前 Router 或 Engine 的 Live、Ready、Agent Catalog、Identity 和 Conversations。架构、接口和安全边界见 [`docs/modules/chat-workspace/`](../../docs/modules/chat-workspace.md)。
+工作台内的“健康检查”页会从浏览器验证当前 Router 或 Engine 的 Live、Ready、Agent Catalog、Identity 和 Conversations。架构、接口和安全边界见 [平台工作台文档](https://github.com/philfanzhou/OpenAgent/blob/dev/docs/modules/chat-workspace.md)。
 
 ## 生产边界
 
 生产环境必须通过 Router 接入可验证的企业身份提供方。登录页不解释角色、Agent ACL 或租户权限；401 会清理会话并跳转登录，403 保留身份并展示禁止访问状态。直连 Engine 会绕过 Router 的意图识别、服务发现、外部 Provider 和 Router 权限边界，只适合受控网络或开发联调。
+
+## 容器镜像
+
+```bash
+docker build -t openagent-chat:local .
+docker run --rm -p 8090:80 openagent-chat:local
+```
+
+打开 http://localhost:8090，在登录页选择 Router 或 Engine 并填写服务地址。同一镜像可以用于多个部署环境。
+
+CI 在 pull request 上执行单元测试、类型检查、生产构建和 Nginx 容器冒烟测试。通过验证的 main 提交发布为 `ghcr.io/philfanzhou/openagent-chat:sha-<完整提交号>`。推送 `v` 开头的版本标签时发布对应版本镜像。
+
+项目采用 [MIT 许可证](LICENSE)。
