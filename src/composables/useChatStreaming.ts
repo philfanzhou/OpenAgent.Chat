@@ -3,6 +3,7 @@ import { ElMessage } from 'element-plus'
 import { api, makeLocalConversation } from '../api'
 import { randomUuid } from '../browserCrypto'
 import { mergeOptimisticUserMessages } from '../conversationCollection'
+import { httpQueueNotice, queueNoticeFor } from '../features/chat/queueNotice'
 import { appendStreamingReasoning, appendStreamingTool, mergeAssistantSnapshot, parsePlanSnapshot } from '../messagePresentation'
 import { createStreamingAssistantContentState, enqueueAssistantContent, markAssistantPhaseBoundary } from '../streamingAssistantContent'
 import { createTypewriterQueue, type TypewriterQueue } from '../typewriterQueue'
@@ -122,33 +123,34 @@ export function useChatStreaming(options: ChatStreamingOptions) {
     try {
       conversation.messages ||= []
       conversation.status = 'Running'
-      // 会话内存的是合并后的展示消息（tool 行被折叠），行数与真实 Sequence 有落差，
-      // 不能用数组长度推算新序号；取现有最大序号递增，保证乐观消息始终排在最后。
-      const baseSequence = conversation.messages.reduce(
-        (max, item) => Math.max(max, item.sequence || 0), 0)
-      if (resume) {
-        // The endpoint replays the entire active turn; do not append it to an old partial response.
-        const input = lastUserMessage(conversation.messages)
+      const rejectedByQueue = retryMessage && queueNoticeFor(conversation.messages.at(-1)?.error?.code)
+      if (resume || rejectedByQueue) {
+        // Replay or retry the same local input. Queue rejection happens before history is written.
+        const input = retryMessage ?? lastUserMessage(conversation.messages)
         conversation.messages = input ? conversation.messages.slice(0, conversation.messages.indexOf(input) + 1) : []
-      } else {
+      }
+      // Tool rows can be folded into one display message, leaving sequence gaps.
+      let sequence = conversation.messages.reduce((max, item) => Math.max(max, item.sequence || 0), 0)
+      if (!resume && !rejectedByQueue) {
         const messageFiles = retryMessage?.files ?? await Promise.all(options.pendingFiles.value.map(toMessageFile))
         conversation.messages.push({
-          messageId: randomUuid(), sequence: baseSequence + 1,
+          messageId: randomUuid(), sequence: ++sequence,
           role: 'user', content: requestContent, timestamp: new Date().toISOString(),
           files: messageFiles,
         })
-        conversation.updatedAt = new Date().toISOString()
-        conversation.lastMessageAt = conversation.updatedAt
         if (!retryMessage) {
           message.value = ''
           options.pendingFiles.value = []
         }
       }
-      conversation.messageCount = conversation.messages.length
+      if (!resume) {
+        conversation.updatedAt = new Date().toISOString()
+        conversation.lastMessageAt = conversation.updatedAt
+      }
       let reasoning = ''
       let lastFlush = 0
       conversation.messages.push({
-        messageId: randomUuid(), sequence: resume ? (conversation.messages.at(-1)?.sequence || 0) + 1 : baseSequence + 2,
+        messageId: randomUuid(), sequence: sequence + 1,
         role: 'assistant', content: '', timestamp: new Date().toISOString(),
       })
       const assistantMessage = conversation.messages[conversation.messages.length - 1]!
@@ -209,6 +211,8 @@ export function useChatStreaming(options: ChatStreamingOptions) {
             ElMessage.info(`已由意图识别路由到 Agent「${routed?.name || event.agentId}」`)
             showedEarlyRoutingNotice = true
           }
+        } else if (event.type === 'execution_status') {
+          if (event.status === 'queued' || event.status === 'started') assistantMessage.executionStatus = event.status
         } else if (event.type === 'content') {
           enqueueAssistantContent(assistantContentState, content => contentQueue?.enqueue(content), event.content || '')
         } else if (event.type === 'reasoning') {
@@ -262,6 +266,7 @@ export function useChatStreaming(options: ChatStreamingOptions) {
             },
           }
         } else if (event.type === 'done') {
+          delete assistantMessage.executionStatus
           flushStream?.()
           receivedDone = true
           // 后端流式失败帧携带 status:"error"，映射为持久化的 Failed 状态，
@@ -305,6 +310,7 @@ export function useChatStreaming(options: ChatStreamingOptions) {
         ElMessage.info(`已由意图识别路由到 Agent「${routed?.name || completedAgentId}」`)
       }
     } catch (error) {
+      if (streamedAssistant) delete streamedAssistant.executionStatus
       flushStream?.()
       const cancelReason = options.streams.getByRequest(requestId)?.cancelReason
       if (cancelReason && cancelReason !== 'network') {
@@ -330,15 +336,17 @@ export function useChatStreaming(options: ChatStreamingOptions) {
         }
         await options.refreshConversations(false)
       } else {
+        // 排队已满（HTTP 429）与排队超时不是执行故障：换成面向用户的提示，用提示条而不是错误弹出。
+        const queueNotice = streamError ? queueNoticeFor(streamError.code) : httpQueueNotice(error)
         if (!streamError) options.streams.cancelRequest(requestId, 'network')
         conversation.status = 'Failed'
         const lastMessage = conversation.messages?.at(-1)
         if (lastMessage?.role === 'assistant') {
           lastMessage.error = {
-            title: streamError?.title || 'Agent 执行失败',
-            detail: streamError?.detail || (error instanceof Error ? error.message : '执行失败'),
+            title: queueNotice?.title ?? streamError?.title ?? 'Agent 执行失败',
+            detail: queueNotice?.detail ?? streamError?.detail ?? (error instanceof Error ? error.message : '执行失败'),
             traceId: streamError?.traceId,
-            code: streamError?.code,
+            code: queueNotice?.code ?? streamError?.code,
           }
         }
         try {
@@ -356,9 +364,13 @@ export function useChatStreaming(options: ChatStreamingOptions) {
         } catch {
           // Reconnect and conversation detail loading will recover persisted messages later.
         }
-        if (options.selectedConversation.value?.conversationId === conversationId) options.notifyError(error)
+        if (options.selectedConversation.value?.conversationId === conversationId) {
+          if (queueNotice) ElMessage.warning(queueNotice.detail)
+          else options.notifyError(error)
+        }
       }
     } finally {
+      if (streamedAssistant) delete streamedAssistant.executionStatus
       contentQueue?.clear()
       options.streams.finish(requestId)
     }
