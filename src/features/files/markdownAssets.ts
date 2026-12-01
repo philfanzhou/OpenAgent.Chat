@@ -2,13 +2,8 @@ export { extractImageRefs, rewriteMarkdownImages } from '../../shared/presentati
 import { api } from './api'
 import type { MessageFile } from '../../shared/presentation/conversation'
 
-export function isSelfContainedImageRef(src: string): boolean {
-  const candidate = src.trim().toLowerCase()
-  return candidate.startsWith('http://')
-    || candidate.startsWith('https://')
-    || candidate.startsWith('data:')
-    || candidate.startsWith('#')
-}
+import { isSelfContainedImageRef } from '../../shared/presentation/markdownImages'
+export { isSelfContainedImageRef } from '../../shared/presentation/markdownImages'
 
 
 /**
