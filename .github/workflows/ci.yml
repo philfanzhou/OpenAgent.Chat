@@ -36,8 +36,9 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label org.opencontainers.image.licenses=MIT .
-          docker run -d --name chat -p 127.0.0.1:8090:80 openagent-chat:ci
-          curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8090/ -o index.html.out
+          docker run -d --name chat --health-interval=1s --health-retries=20 -p 127.0.0.1:8090:80 openagent-chat:ci
+          timeout 40 bash -c 'until [[ $(docker inspect -f "{{.State.Health.Status}}" chat) == healthy ]]; do sleep 1; done' || { docker logs chat; exit 1; }
+          curl -fsS http://127.0.0.1:8090/ -o index.html.out
           grep -q 'id="app"' index.html.out
           curl -fsS http://127.0.0.1:8090/settings | cmp index.html.out -
           asset=$(grep -oE '/assets/[^"]+\.js' index.html.out | head -1)
