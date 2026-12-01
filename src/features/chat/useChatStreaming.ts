@@ -7,11 +7,15 @@ import { appendStreamingReasoning, appendStreamingTool, mergeAssistantSnapshot, 
 import { createStreamingAssistantContentState, enqueueAssistantContent, markAssistantPhaseBoundary } from '../../shared/streaming/streamingAssistantContent'
 import { createTypewriterQueue, type TypewriterQueue } from '../../shared/streaming/typewriterQueue'
 import { AUTO_AGENT_ID, type AgentSummary, type ConversationMessage, type ConversationRecord, type MessageFile } from '../../shared/contracts/types'
+import type { ToolApprovalDto } from '../../shared/contracts/wire'
 import type { PendingFile } from '../../shared/presentation/pendingFile'
 import type { useConversationStreams } from './useConversationStreams'
 
 interface ChatServices {
-  api: typeof chatApi & { getConversation: (id: string) => Promise<ConversationRecord> }
+  api: typeof chatApi & {
+    getConversation: (id: string) => Promise<ConversationRecord>
+    listApprovals: (id: string) => Promise<ToolApprovalDto[]>
+  }
   makeLocalConversation: (agentId: string, message: string) => ConversationRecord
   mergeOptimisticUserMessages: (persisted: ConversationMessage[], optimistic: ConversationMessage[]) => ConversationMessage[]
   toMessageFile: (file: PendingFile) => Promise<MessageFile>
@@ -39,6 +43,31 @@ function lastUserMessage(messages: ConversationMessage[] = []): ConversationMess
     if (messages[index]?.role === 'user') return messages[index]
   }
   return undefined
+}
+
+/** approval_resolved 事件的状态名 → ToolApprovalDto 数字枚举。 */
+const approvalStateNumbers: Record<string, ToolApprovalDto['state']> = {
+  Approved: 1, Denied: 2, Timeout: 3, Cancelled: 4,
+}
+
+function sortApprovals(list: ToolApprovalDto[]): ToolApprovalDto[] {
+  return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+function upsertApproval(conversation: ConversationRecord, approval: ToolApprovalDto): void {
+  const approvals = conversation.approvals ||= []
+  const index = approvals.findIndex(item => item.approvalId === approval.approvalId)
+  if (index >= 0) approvals[index] = { ...approvals[index]!, ...approval }
+  else approvals.unshift(approval)
+}
+
+/** 与后端持久化快照合并：远端为准，本地独有（如流里刚到达、尚未落库的请求）补齐。 */
+function mergePersistedApprovals(persisted: ConversationRecord, local: ToolApprovalDto[] | undefined, remote: ToolApprovalDto[]): void {
+  const merged = [...remote]
+  for (const item of local || []) {
+    if (!merged.some(entry => entry.approvalId === item.approvalId)) merged.push(item)
+  }
+  persisted.approvals = sortApprovals(merged)
 }
 
 export function useChatStreaming(options: ChatStreamingOptions, services: ChatServices) {
@@ -70,6 +99,16 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
   function clearDraft(): void {
     message.value = ''
     options.pendingFiles.value = []
+  }
+
+  /** 刷新会话详情后顺带拉取 approvals 列表合并：后端已持久化，刷新页面后仍能看到待批准项。 */
+  async function attachPersistedApprovals(persisted: ConversationRecord, conversationId: string, local: ToolApprovalDto[] | undefined): Promise<void> {
+    try {
+      mergePersistedApprovals(persisted, local, await api.listApprovals(conversationId))
+    } catch {
+      // 审批列表拉取失败不阻塞会话回填：保留流内已维护的内存状态。
+      persisted.approvals = local
+    }
   }
 
   async function runTurn(resume?: ConversationRecord, retryMessage?: ConversationMessage): Promise<void> {
@@ -253,6 +292,28 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
           // 每次事件携带完整计划快照，直接整体替换即可就位更新。
           const snapshot = parsePlanSnapshot(event.content)
           if (snapshot) assistantMessage.plan = snapshot
+        } else if (event.type === 'approval_requested') {
+          // 工具审批请求：落为 Pending 记录，等待用户在审批卡片上批准/拒绝。
+          upsertApproval(conversation, {
+            approvalId: event.approvalId || event.toolCallId || '',
+            conversationId,
+            tenantId: conversation.tenantId,
+            userId: conversation.userId,
+            toolName: event.toolName || '工具',
+            callId: event.toolCallId || '',
+            previewJson: event.content || '',
+            state: 0,
+            execution: 0,
+            createdAt: new Date().toISOString(),
+            expiresAt: event.expiresAt ?? null,
+          })
+        } else if (event.type === 'approval_resolved' && event.approvalId) {
+          const resolved = conversation.approvals?.find(item => item.approvalId === event.approvalId
+            || (event.toolCallId ? item.callId === event.toolCallId : false))
+          const state = approvalStateNumbers[event.approvalState ?? '']
+          if (resolved && state != null) {
+            upsertApproval(conversation, { ...resolved, state, decidedAt: new Date().toISOString() })
+          }
         } else if (event.type === 'compaction' && event.compaction) {
           const summaries = conversation.contextSummaries ||= []
           const index = summaries.findIndex(item => item.compressionId === event.compaction!.compressionId)
@@ -298,6 +359,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
         const persisted = await api.getConversation(conversationId)
         if (resume && !receivedEvent && persisted.status === 'Running') throw new Error('当前会话没有可重连的执行，请重试')
         await options.hydrateFilePreviews(persisted)
+        await attachPersistedApprovals(persisted, conversationId, conversation.approvals)
         persisted.messages = mergeAssistantSnapshot(
           mergeOptimisticUserMessages(persisted.messages || [], conversation.messages || []),
           assistantMessage,
@@ -328,6 +390,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
         try {
           const persisted = await api.getConversation(conversationId)
           await options.hydrateFilePreviews(persisted)
+          await attachPersistedApprovals(persisted, conversationId, conversation.approvals)
           if (streamedAssistant) {
             persisted.messages = mergeAssistantSnapshot(
               mergeOptimisticUserMessages(persisted.messages || [], conversation.messages || []),
@@ -358,6 +421,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
         try {
           const persisted = await api.getConversation(conversationId)
           await options.hydrateFilePreviews(persisted)
+          await attachPersistedApprovals(persisted, conversationId, conversation.approvals)
           if (streamedAssistant) {
             persisted.messages = mergeAssistantSnapshot(
               mergeOptimisticUserMessages(persisted.messages || [], conversation.messages || []),
@@ -403,6 +467,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       if (persisted.status === 'Running'
         || (persisted.status === 'Completed' && persistedInput?.sequence === input.sequence && persistedInput?.content === input.content)) {
         await options.hydrateFilePreviews(persisted)
+        await attachPersistedApprovals(persisted, conversation.conversationId, conversation.approvals)
         options.replaceConversation(persisted, conversation.conversationId)
         await reconnect(persisted)
         return

@@ -72,6 +72,15 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     }
   }
 
+  /** 审批不在会话详情 wire 契约上：加载/选中会话时单独拉取并挂到视图模型。 */
+  async function hydrateApprovals(conversation: ConversationRecord): Promise<void> {
+    try {
+      conversation.approvals = await api.listApprovals(conversation.conversationId)
+    } catch {
+      // 审批列表拉取失败不阻塞会话加载；待批准项会随流事件或下次刷新补齐。
+    }
+  }
+
   async function restoreSelectedConversation(): Promise<void> {
     if (selectedConversation.value) return
     const storedConversationId = sessionStorage.getItem(selectedConversationStorageKey)
@@ -83,6 +92,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
       try {
         const detail = await api.getConversation(storedConversationId)
         await options.hydrateFilePreviews(detail)
+        await hydrateApprovals(detail)
         if (selectedConversation.value || sessionStorage.getItem(selectedConversationStorageKey) !== storedConversationId) return
         selectedConversation.value = detail
         options.selectedAgentId.value = detail.agentId || options.selectedAgentId.value
@@ -100,6 +110,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     options.selectedAgentId.value = item.agentId || options.selectedAgentId.value
     if (options.streams.isStreaming(item.conversationId) || (item.messages?.length && item.status !== 'Running')) {
       await options.hydrateFilePreviews(item)
+      if (!item.approvals) await hydrateApprovals(item)
       options.onConversationLoaded?.(item)
       return
     }
@@ -108,6 +119,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     try {
       const detail = await api.getConversation(item.conversationId)
       await options.hydrateFilePreviews(detail)
+      await hydrateApprovals(detail)
       if (conversationDetailRequests.get(item.conversationId) !== requestId
         || options.streams.isStreaming(item.conversationId)) return
       replaceConversation(detail, item.conversationId)
