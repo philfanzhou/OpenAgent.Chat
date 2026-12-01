@@ -1,0 +1,91 @@
+import { ElMessage } from 'element-plus'
+import { ref, type Ref } from 'vue'
+import { getTenantId } from '../../shared/api/http'
+import { randomUuid } from '../../shared/browserCrypto'
+import type { AgentConfigEntity, AgentSummary } from '../../shared/contracts/types'
+import { api } from './api'
+
+interface AgentEditorOptions {
+  config: Ref<AgentConfigEntity | null>
+  selectedAgentId: Ref<string>
+  agents: Ref<AgentSummary[]>
+  clearDrafts: () => void
+  loadConfig: (agentId: string) => Promise<void>
+  syncCapabilityDrafts: () => void
+  notifyError: (error: unknown) => void
+}
+
+function createDefaultAgent(agentId: string, name: string): AgentConfigEntity {
+  return {
+    agentId,
+    name,
+    description: '',
+    status: 0,
+    currentVersion: '',
+    config: {
+      instructions: '',
+      mcp: { servers: [] },
+      rag: { enabled: false, enabledRagInstanceIds: [], instances: [] },
+      skills: { enabledSkills: [], instances: [] },
+      maxTurns: 50,
+    },
+  }
+}
+
+export function useAgentSettings(options: AgentEditorOptions) {
+  const config = options.config
+  const savingConfig = ref(false)
+  const showAgentEditor = ref(false)
+  const isNewAgent = ref(false)
+
+  async function editAgent(agentId: string): Promise<void> {
+    options.selectedAgentId.value = agentId
+    options.clearDrafts()
+    await options.loadConfig(agentId)
+    isNewAgent.value = false
+    showAgentEditor.value = true
+  }
+
+  async function createAgent(): Promise<void> {
+    const agentId = `agent-${randomUuid().slice(0, 8)}`
+    options.selectedAgentId.value = agentId
+    options.clearDrafts()
+    config.value = createDefaultAgent(agentId, '')
+    isNewAgent.value = true
+    showAgentEditor.value = true
+  }
+
+  async function saveConfig(): Promise<void> {
+    if (!config.value) return
+    const agentId = config.value.agentId.trim()
+    if (!agentId || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(agentId)) {
+      options.notifyError(new Error('Agent ID 只能使用字母、数字、点、下划线或短横线'))
+      return
+    }
+    if (!config.value.name.trim()) {
+      options.notifyError(new Error('请输入 Agent 名称'))
+      return
+    }
+    config.value.agentId = agentId
+    options.syncCapabilityDrafts()
+    savingConfig.value = true
+    try {
+      const saved = await api.saveAgentConfig(agentId, config.value)
+      config.value = saved
+      options.selectedAgentId.value = agentId
+      options.agents.value = [
+        ...options.agents.value.filter(item => item.agentId !== agentId),
+        { tenantId: getTenantId(), agentId, name: saved.name, description: saved.description, status: saved.status, currentVersion: saved.currentVersion },
+      ]
+      isNewAgent.value = false
+      showAgentEditor.value = false
+      ElMessage.success('Agent 配置已保存')
+    } catch (error) {
+      options.notifyError(error)
+    } finally {
+      savingConfig.value = false
+    }
+  }
+
+  return { savingConfig, showAgentEditor, isNewAgent, createAgent, editAgent, saveConfig }
+}
