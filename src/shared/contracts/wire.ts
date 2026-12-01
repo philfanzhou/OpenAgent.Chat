@@ -1,4 +1,4 @@
-export type ConversationStatus = 'Running' | 'Completed' | 'Failed' | 'Cancelled' | number
+export type ConversationStatus = 'Running' | 'Completed' | 'Failed' | 'Cancelled' | 'Interrupted' | number
 export type ConnectionMode = 'router' | 'engine'
 export const AUTO_AGENT_ID = '__auto__'
 
@@ -97,7 +97,22 @@ export interface FileAsset {
   createdAt: string
 }
 
+export interface ConversationTurnDto {
+  id: string
+  traceId: string
+  input: string
+  startedAt: string
+  state: 'running' | 'completed' | 'interrupted' | 'failed' | 'cancelled'
+  operations: {
+    id: string
+    name: string
+    state: 'pending' | 'completed' | 'error'
+    result?: string | null
+  }[]
+}
+
 export interface ConversationRecordDto {
+  turns?: ConversationTurnDto[]
   conversationId: string
   tenantId: string
   userId: string
