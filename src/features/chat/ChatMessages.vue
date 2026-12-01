@@ -305,12 +305,6 @@ async function copyTraceId(traceId: string): Promise<void> {
   }
 }
 
-function distanceFromBottom(): number | null {
-  const wrap = messagesScrollbar.value?.wrapRef
-  if (!wrap) return null
-  return wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight
-}
-
 let lastObservedTop: number | null = null
 let lastUpwardAt = 0
 // 程序化滚动后的短暂窗口内忽略方向判定，避免与浏览器滚动事件竞态产生误判。
