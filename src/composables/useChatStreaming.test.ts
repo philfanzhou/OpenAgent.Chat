@@ -20,6 +20,7 @@ vi.mock('../api', async () => {
       resumeChat: vi.fn(),
       cancelChat: vi.fn(),
       getConversation: vi.fn(),
+      listApprovals: vi.fn(),
     },
     makeLocalConversation: actual.makeLocalConversation,
   }
@@ -320,6 +321,30 @@ describe('useChatStreaming', () => {
     streaming.message.value = '继续'
     await streaming.send()
     expect(selectedConversation.value?.contextSummaries).toEqual([audit])
+  })
+
+  it('tracks tool approvals from approval_requested and approval_resolved stream events', async () => {
+    const { streaming, selectedConversation } = await setup()
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
+      yield {
+        type: 'approval_requested',
+        approvalId: 'ap-1', toolName: 'send_email', toolCallId: 'call-9',
+        content: '{"to":"ops@example.com"}', expiresAt: '2026-12-02T00:00:00Z',
+      }
+      expect(selectedConversation.value?.approvals?.[0]).toMatchObject({
+        approvalId: 'ap-1', toolName: 'send_email', state: 0, execution: 0,
+      })
+      yield { type: 'approval_resolved', approvalId: 'ap-1', toolCallId: 'call-9', approvalState: 'Denied' }
+      expect(selectedConversation.value?.approvals?.[0]).toMatchObject({ approvalId: 'ap-1', state: 2 })
+      yield { type: 'done', conversationId: 'conv-1' }
+    })() as never)
+    // done 后回填会话详情并合并持久化审批：远端为空，保留本地已解析的记录。
+    vi.mocked(api.listApprovals).mockResolvedValue([])
+    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
+    streaming.message.value = '发邮件通知值班同学'
+    await streaming.send()
+    expect(selectedConversation.value?.approvals?.[0]).toMatchObject({ approvalId: 'ap-1', state: 2 })
+    expect(api.listApprovals).toHaveBeenCalledWith('conv-1')
   })
 
   it('passes the saved runtime independently from Agent and model selection', async () => {
