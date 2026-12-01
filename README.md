@@ -35,6 +35,6 @@ docker run --rm -p 8090:80 openagent-chat:local
 
 打开 http://localhost:8090，在登录页选择 Router 或 Engine 并填写服务地址。同一镜像可以用于多个部署环境。
 
-CI 在 pull request 上执行单元测试、类型检查、生产构建和 Nginx 容器冒烟测试。通过验证的 main 提交发布为 `ghcr.io/philfanzhou/openagent-chat:sha-<完整提交号>`。推送 `v` 开头的版本标签时发布对应版本镜像。
+CI 在 pull request 上执行单元测试、类型检查、生产构建和 Nginx 容器冒烟测试。通过验证的 main 提交发布为 `ghcr.io/philfanzhou/openagent.chat:sha-<完整提交号>`。推送 `v` 开头的版本标签时发布对应版本镜像。也可以从 [Releases](https://github.com/philfanzhou/OpenAgent.Chat/releases) 下载镜像归档和校验文件，运行 `sha256sum -c openagent-chat.tar.gz.sha256` 再执行 `docker load -i openagent-chat.tar.gz`。
 
 项目采用 [MIT 许可证](LICENSE)。

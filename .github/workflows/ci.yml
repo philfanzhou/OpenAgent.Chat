@@ -44,12 +44,15 @@ jobs:
           asset=$(grep -oE '/assets/[^"]+\.js' index.html.out | head -1)
           curl -fsS "http://127.0.0.1:8090$asset" -o /dev/null
       - if: github.event_name != 'pull_request'
-        run: docker save openagent-chat:ci | gzip > openagent-chat.tar.gz
+        run: |
+          docker tag openagent-chat:ci "openagent-chat:sha-$GITHUB_SHA"
+          docker save "openagent-chat:sha-$GITHUB_SHA" | gzip > openagent-chat.tar.gz
+          sha256sum openagent-chat.tar.gz > openagent-chat.tar.gz.sha256
       - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: openagent-chat-image
-          path: openagent-chat.tar.gz
+          path: openagent-chat.tar.gz*
           retention-days: 3
 
   publish:
@@ -71,12 +74,32 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push tested image
         run: |
+          sha256sum --check openagent-chat.tar.gz.sha256
           docker load -i openagent-chat.tar.gz
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/openagent-chat"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
           tag="sha-$GITHUB_SHA"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             tag="${GITHUB_REF_NAME#v}"
             [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
           fi
-          docker tag openagent-chat:ci "$image:$tag"
+          docker tag "openagent-chat:sha-$GITHUB_SHA" "$image:$tag"
           docker push "$image:$tag"
+
+  release:
+    name: Publish offline image archive
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: openagent-chat-image
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          args=(--verify-tag --title "$GITHUB_REF_NAME" --notes "Linux amd64 Docker image for commit $GITHUB_SHA. Verify the checksum before loading.")
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "${args[@]}" openagent-chat.tar.gz openagent-chat.tar.gz.sha256
