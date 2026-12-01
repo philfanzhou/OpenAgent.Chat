@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { getAccessToken, setAccessToken, setRouterBaseUrl } from '../shared/api/http'
+import { getAccessToken, setAccessToken, setRouterBaseUrl } from '../api'
 import { useAuthentication } from './useAuthentication'
 import type { AuthConfig, CurrentUserContext } from '../shared/contracts/types'
 

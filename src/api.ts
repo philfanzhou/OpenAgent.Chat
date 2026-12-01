@@ -1,3 +1,12 @@
+import { setAuthorizationProvider } from './shared/api/http'
+import { getAccessToken, getTokenType } from './features/auth/session'
+export * from './features/auth/session'
+
+setAuthorizationProvider(() => {
+  const token = getAccessToken()
+  return token ? `${getTokenType() || 'Basic'} ${token}` : undefined
+})
+
 export * from './shared/api/http'
 export { fetchHealthReport } from './features/diagnostics/api'
 export { makeLocalConversation } from './features/conversations/api'

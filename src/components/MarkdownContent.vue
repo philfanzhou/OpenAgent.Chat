@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { renderMarkdown } from '../markdown'
-import { rewriteMarkdownImages } from '../markdownAssets'
+import { rewriteMarkdownImages } from '../shared/presentation/markdownImages'
 
 const props = defineProps<{
   content: string
