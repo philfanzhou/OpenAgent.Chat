@@ -1,8 +1,9 @@
 import { getTenantId, request } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
-import type { ConversationMessage, ConversationRecord, MessageFile, MessageFileMetadata } from '../../shared/contracts/types'
+import type { ConversationRecordDto, MessageFileMetadata } from '../../shared/contracts/wire'
+import type { ConversationMessage, ConversationRecord, MessageFile } from '../../shared/presentation/conversation'
 
-function normalizeConversation(record: ConversationRecord): ConversationRecord {
+function normalizeConversation(record: ConversationRecordDto): ConversationRecord {
   return {
     ...record,
     status: typeof record.status === 'number'
@@ -33,11 +34,11 @@ function toMessageFile(file: MessageFileMetadata): MessageFile {
 
 export const api = {
   listConversations(): Promise<ConversationRecord[]> {
-    return request<ConversationRecord[]>('/api/v1/agent/conversations?skip=0&take=1000').then(records => records.map(normalizeConversation))
+    return request<ConversationRecordDto[]>('/api/v1/agent/conversations?skip=0&take=1000').then(records => records.map(normalizeConversation))
   },
 
   getConversation(id: string): Promise<ConversationRecord> {
-    return request<ConversationRecord>(`/api/v1/agent/conversations/${encodeURIComponent(id)}`).then(normalizeConversation)
+    return request<ConversationRecordDto>(`/api/v1/agent/conversations/${encodeURIComponent(id)}`).then(normalizeConversation)
   },
 
   deleteConversation(id: string): Promise<void> {
