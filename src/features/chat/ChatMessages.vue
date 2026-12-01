@@ -12,10 +12,13 @@ import { formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../
 import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity, ToolActivity } from '../../shared/contracts/types'
 import MarkdownContent from '../../shared/presentation/MarkdownContent.vue'
 import PlanChecklist from './PlanChecklist.vue'
+import TurnReceipts from './TurnReceipts.vue'
+import type { ConversationTurnDto } from '../../shared/contracts/wire'
 
 const api = inject(chatFilePreview)!
 const props = defineProps<{
   messages: ConversationMessage[]
+  turns?: ConversationTurnDto[]
   contextSummaries?: ContextSummary[]
   loading: boolean
   currentUser: CurrentUserContext | null
@@ -387,7 +390,7 @@ defineExpose({ scrollToBottom })
 
 <template>
   <el-scrollbar ref="messagesScrollbar" class="messages" wrap-class="messages-wrap" v-loading="props.loading" @scroll="handleScroll" @wheel="handleWheel">
-    <div v-if="!props.messages.length" class="welcome">
+    <div v-if="!props.messages.length && !props.turns?.length" class="welcome">
       <div class="welcome-icon">O</div>
       <h1>今天想处理什么？</h1>
       <p>由 Router 自动选择最合适的 Agent，或在顶部手动指定。</p>
@@ -543,6 +546,7 @@ defineExpose({ scrollToBottom })
       </details>
     </div>
     </template>
+    <TurnReceipts v-if="props.turns?.length" :turns="props.turns" />
   </el-scrollbar>
 
   <el-dialog v-model="filePreview.open" class="file-preview-dialog" append-to-body destroy-on-close :width="previewDialogWidth" top="6vh">
