@@ -1,14 +1,24 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { useMcpSettings } from './useMcpSettings'
+import { MCP_NAME_MAX_LENGTH, mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
 
 const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
 const { showMcpEditor, mcpDraft, agentMcpIds, showMcpBindingPicker, mcpBindingOptions, selectedMcpIndex, toggleMcpBinding, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
+
+// 名称编辑时不可修改：新建时按规则校验，旧名称不合规的已有配置提示无法继续编辑；
+// 留空时不提示，保存按钮本身已禁用。
+const mcpNameError = computed(() => {
+  const name = mcpDraft.value.name.trim()
+  if (!name) return ''
+  return (selectedMcpIndex.value >= 0 ? mcpLegacyNameIssue(name) : mcpNameIssue(name)) ?? ''
+})
 </script>
 
 <template>
   <el-dialog v-model="showMcpEditor" class="editor-dialog" modal-class="editor-overlay" title="编辑 MCP" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <el-form label-position="top">
-      <el-form-item label="名称"><el-input v-model="mcpDraft.name" :disabled="selectedMcpIndex >= 0" placeholder="例如 local-tools" /><small class="form-help">名称同时作为 MCP 配置 ID；编辑时不可修改，避免已有 Agent 绑定失效。</small></el-form-item>
+      <el-form-item label="名称" :error="mcpNameError || undefined"><el-input v-model="mcpDraft.name" :disabled="selectedMcpIndex >= 0" placeholder="例如 local-tools" /><small class="form-help">名称同时作为 MCP 配置 ID 和运行时工具名的前缀，只能使用字母、数字、_、-，不超过 {{ MCP_NAME_MAX_LENGTH }} 个字符，且不能是 openagent 或以 openagent-、openagent_ 开头。编辑时不可修改，避免已有 Agent 绑定失效。</small></el-form-item>
       <el-form-item label="传输类型"><el-select v-model="mcpDraft.type"><el-option label="Streamable HTTP" value="Http" /><el-option label="Legacy SSE" value="SSE" /></el-select></el-form-item>
       <el-form-item label="MCP 协议版本"><el-select v-model="mcpDraft.protocolVersion" clearable filterable allow-create placeholder="自动协商（推荐）"><el-option label="2026-07-28" value="2026-07-28" /><el-option label="2025-11-25" value="2025-11-25" /><el-option label="2025-06-18" value="2025-06-18" /><el-option label="2025-03-26" value="2025-03-26" /><el-option label="2024-11-05" value="2024-11-05" /></el-select><small class="form-help">测试时要求服务端协商为指定版本；留空自动协商。聊天运行链路不使用此 SDK。</small></el-form-item>
       <el-form-item label="URL"><el-input v-model="mcpDraft.url" placeholder="https://mcp.example.com/mcp" /></el-form-item>
@@ -17,7 +27,7 @@ const { showMcpEditor, mcpDraft, agentMcpIds, showMcpBindingPicker, mcpBindingOp
       <div class="mcp-editor-actions">
         <el-button @click="showMcpEditor = false; clearMcpTest()">取消</el-button>
         <el-button type="success" :loading="testingMcp" :disabled="!mcpDraft.url.trim() || testingMcp" @click="testMcp(mcpDraft)">测试连接</el-button>
-        <el-button type="primary" :disabled="!mcpDraft.name.trim() || !mcpDraft.url.trim()" @click="saveMcp">保存 MCP 配置</el-button>
+        <el-button type="primary" :disabled="!mcpDraft.name.trim() || !mcpDraft.url.trim() || Boolean(mcpNameError)" @click="saveMcp">保存 MCP 配置</el-button>
       </div>
     </template>
   </el-dialog>
