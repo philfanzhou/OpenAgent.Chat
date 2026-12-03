@@ -34,9 +34,12 @@ const { connectionMode, routerUrl, engineUrl, tenantId, statusText, authConfig, 
               <el-descriptions-item v-if="currentUser?.ssoIdentity" label="SSO 签发方" :span="2">
                 {{ currentUser.ssoIdentity.issuer }}
               </el-descriptions-item>
+              <el-descriptions-item v-if="currentUser?.canManageAgentRoles" label="角色管理" :span="2">
+                管理员
+              </el-descriptions-item>
             </el-descriptions>
             <el-alert v-if="authConfig?.mode === 'Basic'" title="当前 Basic 模式使用内置开发账号，仅供 Development 联调。" type="warning" :closable="false" />
-            <el-alert v-else title="企业 SSO 提供登录身份。Agent 角色与可见性由 OpenAgent 管理。" type="info" :closable="false" />
+            <el-alert v-else title="企业 SSO 提供登录身份。每个租户首位登录工作台的 SSO 用户自动获得角色管理权限。" type="info" :closable="false" />
             <div class="button-row"><el-button type="danger" plain @click="logout">退出登录并清理会话</el-button></div>
             <div class="button-row"><el-button type="primary" @click="connect">保存并连接</el-button><el-button @click="testHealth('/health')">测试 Live</el-button><el-button @click="testHealth('/ready')">测试 Ready</el-button></div>
           </section>
