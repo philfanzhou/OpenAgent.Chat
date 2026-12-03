@@ -63,7 +63,6 @@ describe('useMcpSettings connection diagnostics', () => {
 describe('useMcpSettings server names', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  // 运行时会把这些名称改写成别的工具名前缀，或让外部 server 顶掉平台工具桥；保存前就拦住。
   it.each(['mcp.server', 'my server', '天气服务', 'openagent', 'openagent-docs', 'OpenAgent_docs', 'x'.repeat(33)])('saveMcp rejects %j without calling the API', async name => {
     const state = useMcpSettings(options)
     state.newMcp()
@@ -76,7 +75,6 @@ describe('useMcpSettings server names', () => {
     expect(state.showMcpEditor.value).toBe(true)
   })
 
-  // 已有配置的名称不可修改；旧名称不合规时后端同样拒绝保存，提示新建后重新绑定。
   it('saveMcp tells a stored server with a legacy name to recreate it', async () => {
     const state = useMcpSettings(options)
     state.mcpServers.value = [{ name: 'mcp.server', url: 'https://example.test/mcp', type: 'Http', protocolVersion: null }]

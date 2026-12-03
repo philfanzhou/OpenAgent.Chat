@@ -135,7 +135,6 @@ export function useMcpSettings(options: SettingsOptions) {
 
   async function saveMcp(): Promise<void> {
     const name = mcpDraft.value.name.trim()
-    // 名称会被运行时直接用作工具名前缀，保存前按同一规则拦截；旧名称不合规的已有配置只能新建。
     const nameIssue = selectedMcpIndex.value >= 0 ? mcpLegacyNameIssue(name) : mcpNameIssue(name)
     if (nameIssue) {
       options.notifyError(new Error(nameIssue))

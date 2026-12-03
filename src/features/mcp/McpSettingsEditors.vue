@@ -6,8 +6,6 @@ import { MCP_NAME_MAX_LENGTH, mcpLegacyNameIssue, mcpNameIssue } from './mcpServ
 const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
 const { showMcpEditor, mcpDraft, agentMcpIds, showMcpBindingPicker, mcpBindingOptions, selectedMcpIndex, toggleMcpBinding, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
 
-// 名称编辑时不可修改：新建时按规则校验，旧名称不合规的已有配置提示无法继续编辑；
-// 留空时不提示，保存按钮本身已禁用。
 const mcpNameError = computed(() => {
   const name = mcpDraft.value.name.trim()
   if (!name) return ''
