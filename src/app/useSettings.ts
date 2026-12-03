@@ -13,7 +13,7 @@ import { randomUuid } from '../shared/browserCrypto'
 import type { AgentConfigEntity, AgentSummary, ConnectionMode, McpServerConfig, SkillCatalogItem } from '../shared/contracts/types'
 import { AUTO_AGENT_ID } from '../shared/contracts/types'
 
-export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'rag'
+export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'rag' | 'role-access'
 
 interface SettingsOptions {
   agents: Ref<AgentSummary[]>

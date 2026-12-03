@@ -9,6 +9,7 @@ import SkillSettingsEditors from '../features/skills/SkillSettingsEditors.vue'
 import RagSettingsPanel from '../features/rag/RagSettingsPanel.vue'
 import RagSettingsEditors from '../features/rag/RagSettingsEditors.vue'
 import HealthCheckPanel from '../components/HealthCheckPanel.vue'
+import RoleAccessPanel from '../features/role-access/RoleAccessPanel.vue'
 import type { SettingsDialogContext } from './settings.types'
 const props = defineProps<{ context: SettingsDialogContext }>()
 const { connectionMode, routerUrl, engineUrl, tenantId, statusText, authConfig, currentUser, agents, activeEndpointLabel, activeEndpointHost, connect, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, config, showAgentEditor, isNewAgent, loadingMcpBindingOptions, loadingSkillBindingOptions, ragInstances, boundMcpServers, boundSkills, openMcpBindingPicker, openSkillBindingPicker, removeMcpBinding, removeSkillBinding, isRagEnabled, toggleRagBinding, refreshAgents, editAgent, createAgent, saveConfig, openSettings, handleSettingsTabChange } = props.context
@@ -49,6 +50,11 @@ const { connectionMode, routerUrl, engineUrl, tenantId, statusText, authConfig, 
           <section class="settings-section"><div class="section-heading"><div><span class="eyebrow">AGENT CONFIGURATION</span><h3>Agent 配置</h3><p>Agent 只维护指令、运行边界和能力绑定；模型在每次执行时独立选择。</p></div><div class="section-actions"><el-button @click="refreshAgents" :loading="refreshingAgents">刷新 Agent</el-button><el-button type="primary" plain @click="createAgent">新增 Agent</el-button></div></div>
             <div class="agent-card-grid"><article v-for="agent in agents" :key="agent.agentId" class="agent-card"><h4>{{ agent.name || agent.agentId }}</h4><p>{{ agent.description || agent.agentId }}</p><div class="agent-card-meta"><span>{{ agent.currentVersion || '未发布' }}</span></div><el-button type="primary" plain @click="editAgent(agent.agentId)">编辑配置</el-button></article><button class="agent-card agent-card-add" @click="createAgent"><span>＋</span><strong>新增 Agent</strong><small>创建 Agent 配置</small></button><div v-if="!agents.length" class="resource-empty">还没有 Agent</div></div>
           </section>
+        </el-tab-pane>
+        <el-tab-pane v-if="currentUser?.canManageAgentRoles" label="用户与角色" name="role-access">
+          <RoleAccessPanel v-if="showSettings && activeSettings === 'role-access'"
+            :key="JSON.stringify([activeEndpointHost, currentUser.tenantId, currentUser.userId])"
+            @access-changed="props.context.refreshAgents(false)" />
         </el-tab-pane>
         <el-tab-pane label="RAG 绑定" name="rag">
           <RagSettingsPanel :context="props.context" />

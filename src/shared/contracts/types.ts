@@ -12,6 +12,7 @@ export interface AgentSummary {
 }
 
 export interface CurrentUserContext {
+  canManageAgentRoles?: boolean
   userId: string
   username?: string
   email?: string
