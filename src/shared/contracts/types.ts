@@ -360,7 +360,6 @@ export interface AgentConfigEntity {
     rag: RagConfig
     skills: SkillsConfig
     openCode?: OpenCodeAgentConfig
-    maxTurns: number
   }
 }
 

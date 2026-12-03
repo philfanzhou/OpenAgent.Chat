@@ -389,7 +389,6 @@ describe('workspace API', () => {
         },
         rag: { enabled: false, enabledRagInstanceIds: [], instances: [] },
         skills: { enabledSkills: ['weather'], instances: [{ skillId: 'weather', name: 'weather', enabled: true, objectKey: 'skills/weather.zip', packageFormat: 'zip' }] },
-        maxTurns: 50,
       },
     })
 
