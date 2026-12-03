@@ -26,7 +26,7 @@ export interface AgentRolePolicy {
   revision: number
 }
 
-interface RoleAccessConfiguration {
+export interface RoleAccessConfiguration {
   roles: AccessRole[]
   agents: AgentSummary[]
   policies: Array<AgentRolePolicy & { agentId: string }>
