@@ -66,6 +66,28 @@ export function useChatStreaming(options: ChatStreamingOptions) {
     options.pendingFiles.value = []
   }
 
+  async function restoreSettledConversation(
+    conversationId: string,
+    local: ConversationRecord,
+    assistant: ConversationMessage | undefined,
+  ): Promise<void> {
+    try {
+      const persisted = await api.getConversation(conversationId)
+      await options.hydrateFilePreviews(persisted)
+      if (assistant) {
+        persisted.messages = mergeAssistantSnapshot(
+          mergeOptimisticUserMessages(persisted.messages || [], local.messages || []),
+          assistant,
+        )
+      }
+      if (persisted.messages?.length && persisted.status !== 'Running') {
+        options.replaceConversation(persisted, conversationId)
+      }
+    } catch {
+      // The final record may only become available on a later refresh.
+    }
+  }
+
   async function runTurn(resume?: ConversationRecord, retryMessage?: ConversationMessage): Promise<void> {
     if (resume) {
       const selected = options.selectedConversation.value
@@ -319,21 +341,7 @@ export function useChatStreaming(options: ChatStreamingOptions) {
         conversation.status = 'Cancelled'
         conversation.updatedAt = new Date().toISOString()
         conversation.lastMessageAt = conversation.updatedAt
-        try {
-          const persisted = await api.getConversation(conversationId)
-          await options.hydrateFilePreviews(persisted)
-          if (streamedAssistant) {
-            persisted.messages = mergeAssistantSnapshot(
-              mergeOptimisticUserMessages(persisted.messages || [], conversation.messages || []),
-              streamedAssistant,
-            )
-          }
-          if (persisted.messages?.length && persisted.status !== 'Running') {
-            options.replaceConversation(persisted, conversationId)
-          }
-        } catch {
-          // The server may not have persisted a newly cancelled conversation yet.
-        }
+        await restoreSettledConversation(conversationId, conversation, streamedAssistant)
         await options.refreshConversations(false)
       } else {
         // 排队已满（HTTP 429）与排队超时不是执行故障：换成面向用户的提示，用提示条而不是错误弹出。
@@ -349,21 +357,7 @@ export function useChatStreaming(options: ChatStreamingOptions) {
             code: queueNotice?.code ?? streamError?.code,
           }
         }
-        try {
-          const persisted = await api.getConversation(conversationId)
-          await options.hydrateFilePreviews(persisted)
-          if (streamedAssistant) {
-            persisted.messages = mergeAssistantSnapshot(
-              mergeOptimisticUserMessages(persisted.messages || [], conversation.messages || []),
-              streamedAssistant,
-            )
-          }
-          if (persisted.messages?.length && persisted.status !== 'Running') {
-            options.replaceConversation(persisted, conversationId)
-          }
-        } catch {
-          // Reconnect and conversation detail loading will recover persisted messages later.
-        }
+        await restoreSettledConversation(conversationId, conversation, streamedAssistant)
         if (options.selectedConversation.value?.conversationId === conversationId) {
           if (queueNotice) ElMessage.warning(queueNotice.detail)
           else options.notifyError(error)
