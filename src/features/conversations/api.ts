@@ -7,7 +7,7 @@ function normalizeConversation(record: ConversationRecordDto): ConversationRecor
   return {
     ...record,
     status: typeof record.status === 'number'
-      ? (['Running', 'Completed', 'Failed', 'Cancelled'] as const)[record.status] ?? record.status
+      ? (['Running', 'Completed', 'Failed', 'Cancelled', 'Interrupted'] as const)[record.status] ?? record.status
       : record.status,
     // 附件清单与思考链已由后端以强类型 metadata 下发，这里仅做顶层 UI 投影。
     messages: record.messages?.map(message => {
