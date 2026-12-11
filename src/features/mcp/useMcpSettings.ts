@@ -1,6 +1,7 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref } from 'vue'
 import type { McpConnectionTestResult, McpServerConfig } from '../../shared/contracts/types'
+import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
 
@@ -129,7 +130,7 @@ export function useMcpSettings(options: SettingsOptions) {
       agentMcpIds.value = agentMcpIds.value.filter(id => id.toLowerCase() !== current.name.toLowerCase())
       ElMessage.success('MCP 配置已删除；已绑定的 Agent 需要重新选择配置')
     } catch (error) {
-      if (error !== 'cancel' && error !== 'close') options.notifyError(error)
+      if (!isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
