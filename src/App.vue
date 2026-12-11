@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from './api'
+import { chatFilePreview } from './features/chat/filePreview'
 import ChatHeader from './components/ChatHeader.vue'
 import ChatMessages from './components/ChatMessages.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
@@ -19,6 +20,8 @@ import { usePanelLayout } from './composables/usePanelLayout'
 import { useSettings } from './composables/useSettings'
 import { formatCacheHitRate, formatContextUsage, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext } from './types'
+
+provide(chatFilePreview, api)
 
 const agents = ref<AgentSummary[]>([])
 const currentUser = ref<CurrentUserContext | null>(null)

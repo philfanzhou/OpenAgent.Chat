@@ -42,3 +42,11 @@ export function rewriteMarkdownImages(
   })
   return result
 }
+
+export function isSelfContainedImageRef(src: string): boolean {
+  const candidate = src.trim().toLowerCase()
+  return candidate.startsWith('http://')
+    || candidate.startsWith('https://')
+    || candidate.startsWith('data:')
+    || candidate.startsWith('#')
+}
