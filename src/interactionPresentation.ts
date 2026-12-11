@@ -1,3 +1,4 @@
+import { prettyJsonText } from './shared/prettyJson'
 import type { LlmInteractionRecord } from './types'
 
 /** 分页拉取全量交互记录：按 (StartedAt, CallIndex) 升序，短页即止。 */
@@ -122,11 +123,7 @@ export function formatInteractionTime(startedAt: string): string {
 /** 截断过的载荷可能不是合法 JSON，解析失败时原样返回。 */
 export function prettyInteractionPayload(payload?: string | null): string {
   if (!payload) return ''
-  try {
-    return JSON.stringify(JSON.parse(payload), null, 2)
-  } catch {
-    return payload
-  }
+  return prettyJsonText(payload)
 }
 
 /** 复制到剪贴板；Clipboard API 缺失或被拒绝（无焦点/无权限）时降级为 execCommand。 */
