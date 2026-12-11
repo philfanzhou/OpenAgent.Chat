@@ -91,6 +91,18 @@ function redirectUri(): string {
   return `${window.location.origin}${window.location.pathname}`
 }
 
+// Shared token-endpoint POST for the authorization-code exchange and the
+// refresh-token renewal; response handling stays with each caller.
+function postTokenRequest(endpoint: string, body: URLSearchParams): Promise<Response> {
+  return fetch(endpoint, {
+    method: 'POST',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body,
+  })
+}
+
 export async function beginOidcLogin(config: AuthConfig, returnHash = WORKSPACE_HASH): Promise<void> {
   if (!config.oidc?.authority || !config.oidc.clientId) throw new Error('OIDC 登录尚未配置完成')
   const metadata = await loadMetadata(config.oidc.authority)
@@ -157,13 +169,7 @@ export async function completeOidcLogin(
     redirect_uri: redirectUri(),
     code_verifier: verifier,
   })
-  const response = await fetch(metadata.token_endpoint, {
-    method: 'POST',
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-    body,
-  })
+  const response = await postTokenRequest(metadata.token_endpoint, body)
   if (!response.ok) throw new Error('身份提供方未能完成 token 交换')
   const result = await response.json() as OidcTokenResponse
   if (!result.access_token) throw new Error('身份提供方未返回访问 token')
@@ -184,13 +190,7 @@ export async function refreshOidcSession(config: AuthConfig): Promise<boolean> {
     client_id: config.oidc.clientId,
     refresh_token: refreshToken,
   })
-  const response = await fetch(metadata.token_endpoint, {
-    method: 'POST',
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-    body,
-  })
+  const response = await postTokenRequest(metadata.token_endpoint, body)
   if (!response.ok) return false
 
   const result = await response.json() as OidcTokenResponse
