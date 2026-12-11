@@ -64,6 +64,26 @@ function parsePayload(payload?: string | null): { messages?: PayloadMessage[] | 
   }
 }
 
+/** 请求载荷中是否含图片（二进制）内容。 */
+function hasImageContent(messages: PayloadMessage[]): boolean {
+  let hasImage = false
+  for (const message of messages) {
+    if (message?.contents?.some(content => content?.kind === 'data')) hasImage = true
+  }
+  return hasImage
+}
+
+/** 响应载荷中模型发起的工具名，按出现顺序收集。 */
+function collectToolNames(messages: PayloadMessage[]): string[] {
+  const toolNames: string[] = []
+  for (const message of messages) {
+    for (const content of message?.contents ?? []) {
+      if (content?.kind === 'functionCall' && content.name) toolNames.push(content.name)
+    }
+  }
+  return toolNames
+}
+
 /**
  * 按记录的实际载荷分类：
  * 1. source=Compaction → 压缩摘要；
@@ -74,23 +94,15 @@ function parsePayload(payload?: string | null): { messages?: PayloadMessage[] | 
  * 载荷被截断或不可解析时降级为按 source 的粗分类，绝不抛错。
  */
 export function classifyInteraction(record: Pick<LlmInteractionRecord, 'source' | 'requestJson' | 'responseJson'>): InteractionCategory {
-  const toolNames: string[] = []
-  if (record.source === 1) return { primary: '压缩摘要', tags: [], toolNames }
+  if (record.source === 1) return { primary: '压缩摘要', tags: [], toolNames: [] }
 
-  let hasImage = false
   const request = parsePayload(record.requestJson)
   const messages = request?.messages ?? []
-  for (const message of messages) {
-    if (message?.contents?.some(content => content?.kind === 'data')) hasImage = true
-  }
+  const hasImage = hasImageContent(messages)
 
   const response = parsePayload(record.responseJson)
   const responseMessages = response?.messages ?? []
-  for (const message of responseMessages) {
-    for (const content of message?.contents ?? []) {
-      if (content?.kind === 'functionCall' && content.name) toolNames.push(content.name)
-    }
-  }
+  const toolNames = collectToolNames(responseMessages)
   if (toolNames.length > 0) {
     const tags: string[] = []
     for (const name of toolNames) {
