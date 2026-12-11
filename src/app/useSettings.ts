@@ -10,6 +10,7 @@ import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { getTenantId } from '../shared/api/http'
 import { randomUuid } from '../shared/browserCrypto'
+import { isSafeConfigId } from '../shared/configId'
 import type { AgentConfigEntity, AgentSummary, ConnectionMode, McpServerConfig, SkillCatalogItem } from '../shared/contracts/types'
 import { AUTO_AGENT_ID } from '../shared/contracts/types'
 
@@ -177,7 +178,7 @@ export function useSettings(options: SettingsOptions) {
   async function saveConfig(): Promise<void> {
     if (!config.value) return
     const agentId = config.value.agentId.trim()
-    if (!agentId || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(agentId)) {
+    if (!agentId || !isSafeConfigId(agentId)) {
       options.notifyError(new Error('Agent ID 只能使用字母、数字、点、下划线或短横线'))
       return
     }

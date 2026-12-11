@@ -1,5 +1,6 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, type Ref } from 'vue'
+import { isSafeConfigId } from '../../shared/configId'
 import type { LlmProviderProfile, LlmTestResult } from '../../shared/contracts/types'
 import { api } from './api'
 
@@ -93,7 +94,7 @@ export function useModelSettings(options: SettingsOptions) {
   async function saveLlm(): Promise<void> {
     const profile = llmDraft.value
     const id = profile.id.trim()
-    if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)) return options.notifyError(new Error('LLM ID 只能使用字母、数字、点、下划线或短横线'))
+    if (!id || !isSafeConfigId(id)) return options.notifyError(new Error('LLM ID 只能使用字母、数字、点、下划线或短横线'))
     if (!profile.name.trim() || !profile.endpoint.trim() || !profile.modelId.trim() || profile.contextTokens <= 0) return options.notifyError(new Error('请填写名称、Endpoint、模型 ID 和有效的上下文大小'))
     profile.id = id
     savingLlm.value = true

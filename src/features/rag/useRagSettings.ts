@@ -1,5 +1,6 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
+import { isSafeConfigId } from '../../shared/configId'
 import type { AgentConfigEntity, RagInstanceConfig, RagTestResult } from '../../shared/contracts/types'
 import { api } from './api'
 
@@ -74,7 +75,7 @@ export function useRagSettings(options: SettingsOptions) {
       options.notifyError(new Error('请输入 RAG 实例 ID'))
       return
     }
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)) {
+    if (!isSafeConfigId(id)) {
       options.notifyError(new Error('RAG 实例 ID 只能使用字母、数字、点、下划线或短横线'))
       return
     }
