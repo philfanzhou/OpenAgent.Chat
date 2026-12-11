@@ -1,3 +1,5 @@
+import { prettyJsonText } from './shared/prettyJson'
+import { LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME, READ_SKILL_RESOURCE_TOOL_NAME } from './shared/skillToolNames'
 import type { LlmInteractionRecord } from './types'
 
 /** 分页拉取全量交互记录：按 (StartedAt, CallIndex) 升序，短页即止。 */
@@ -22,7 +24,7 @@ export function interactionStatusLabel(status: number): string {
 }
 
 const FILE_TOOLS = new Set(['read_file', 'write_file', 'list_files', 'download_file', 'compress_files', 'publish_files', 'create_file_transfer_url', 'import_file', 'export_file'])
-const SKILL_TOOLS = new Set(['load_skill', 'read_skill_resource', 'read_skill_file'])
+const SKILL_TOOLS = new Set([LOAD_SKILL_TOOL_NAME, READ_SKILL_RESOURCE_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME])
 
 export interface InteractionCategory {
   /** 主类别：会话 / 工具调用 / 工具结果 / 压缩摘要。 */
@@ -63,6 +65,26 @@ function parsePayload(payload?: string | null): { messages?: PayloadMessage[] | 
   }
 }
 
+/** 请求载荷中是否含图片（二进制）内容。 */
+function hasImageContent(messages: PayloadMessage[]): boolean {
+  let hasImage = false
+  for (const message of messages) {
+    if (message?.contents?.some(content => content?.kind === 'data')) hasImage = true
+  }
+  return hasImage
+}
+
+/** 响应载荷中模型发起的工具名，按出现顺序收集。 */
+function collectToolNames(messages: PayloadMessage[]): string[] {
+  const toolNames: string[] = []
+  for (const message of messages) {
+    for (const content of message?.contents ?? []) {
+      if (content?.kind === 'functionCall' && content.name) toolNames.push(content.name)
+    }
+  }
+  return toolNames
+}
+
 /**
  * 按记录的实际载荷分类：
  * 1. source=Compaction → 压缩摘要；
@@ -73,23 +95,15 @@ function parsePayload(payload?: string | null): { messages?: PayloadMessage[] | 
  * 载荷被截断或不可解析时降级为按 source 的粗分类，绝不抛错。
  */
 export function classifyInteraction(record: Pick<LlmInteractionRecord, 'source' | 'requestJson' | 'responseJson'>): InteractionCategory {
-  const toolNames: string[] = []
-  if (record.source === 1) return { primary: '压缩摘要', tags: [], toolNames }
+  if (record.source === 1) return { primary: '压缩摘要', tags: [], toolNames: [] }
 
-  let hasImage = false
   const request = parsePayload(record.requestJson)
   const messages = request?.messages ?? []
-  for (const message of messages) {
-    if (message?.contents?.some(content => content?.kind === 'data')) hasImage = true
-  }
+  const hasImage = hasImageContent(messages)
 
   const response = parsePayload(record.responseJson)
   const responseMessages = response?.messages ?? []
-  for (const message of responseMessages) {
-    for (const content of message?.contents ?? []) {
-      if (content?.kind === 'functionCall' && content.name) toolNames.push(content.name)
-    }
-  }
+  const toolNames = collectToolNames(responseMessages)
   if (toolNames.length > 0) {
     const tags: string[] = []
     for (const name of toolNames) {
@@ -122,11 +136,7 @@ export function formatInteractionTime(startedAt: string): string {
 /** 截断过的载荷可能不是合法 JSON，解析失败时原样返回。 */
 export function prettyInteractionPayload(payload?: string | null): string {
   if (!payload) return ''
-  try {
-    return JSON.stringify(JSON.parse(payload), null, 2)
-  } catch {
-    return payload
-  }
+  return prettyJsonText(payload)
 }
 
 /** 复制到剪贴板；Clipboard API 缺失或被拒绝（无焦点/无权限）时降级为 execCommand。 */

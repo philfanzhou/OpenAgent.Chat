@@ -4,6 +4,8 @@ import type { SkillCatalogItem, SkillInstanceConfig, SkillsConfig } from '../../
 import { api } from './api'
 import { composeSkillMarkdown, parseSkillMarkdown } from './markdown'
 
+const MAX_SKILL_PACKAGE_BYTES = 4 * 1024 * 1024
+
 interface SettingsOptions {
 
   notifyError: (error: unknown) => void
@@ -140,7 +142,7 @@ export function useSkillSettings(options: SettingsOptions) {
   async function uploadSkillFile(file: File): Promise<void> {
     const extension = file.name.toLowerCase().split('.').pop()
     if (extension !== 'zip' && extension !== 'md') throw new Error('Skill 只能上传 .zip 或单文件 .md')
-    if (file.size === 0 || file.size > 4 * 1024 * 1024) throw new Error('Skill 文件必须在 1B 到 4MB 之间')
+    if (file.size === 0 || file.size > MAX_SKILL_PACKAGE_BYTES) throw new Error('Skill 文件必须在 1B 到 4MB 之间')
     const installed = await api.uploadSkillCatalog(file)
     skillCatalog.value = [installed.skill, ...skillCatalog.value.filter(item => item.skillId.toLowerCase() !== installed.skill.skillId.toLowerCase())]
     ElMessage.success('Skill 已校验并写入 OSS 解压目录；请在 Agent 中选择绑定')

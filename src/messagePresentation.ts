@@ -1,4 +1,10 @@
+import { LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME, READ_SKILL_RESOURCE_TOOL_NAME } from './shared/skillToolNames'
+import { PLACEHOLDER_TOOL_NAME } from './shared/toolPlaceholder'
 import type { ContextSummary, ConversationMessage, MessageFile, PlanSnapshot, PlanStep, ProcessActivity, ToolActivity } from './types'
+
+const BYTES_PER_KB = 1024
+const BYTES_PER_MB = 1024 * 1024
+const MAX_EXTENSION_LENGTH = 5
 
 export type ConversationTimelineItem =
   | { kind: 'message'; message: ConversationMessage }
@@ -53,7 +59,7 @@ export function buildDisplayMessages(messages: ConversationMessage[]): Conversat
       // 首行序号，推算值会小于服务端真实行号，停止/完成后的历史合并就会错位。
       assistant.sequence = message.sequence
       mergeToolIntoAssistant(assistant, {
-        name: message.toolName || '工具',
+        name: message.toolName || PLACEHOLDER_TOOL_NAME,
         callId: message.toolCallId,
         result: message.content,
       })
@@ -346,12 +352,12 @@ function matchToolActivity(tools: ToolActivity[], incoming: ToolActivity): numbe
   }
   if (incoming.result == null) return -1
   return tools.findIndex(tool => tool.result == null
-    && (incoming.name === '工具' || tool.name === '工具' || tool.name === incoming.name))
+    && (incoming.name === PLACEHOLDER_TOOL_NAME || tool.name === PLACEHOLDER_TOOL_NAME || tool.name === incoming.name))
 }
 
 function mergeTool(existing: ToolActivity, incoming: ToolActivity): ToolActivity {
   return {
-    name: existing.name === '工具' && incoming.name !== '工具' ? incoming.name : existing.name,
+    name: existing.name === PLACEHOLDER_TOOL_NAME && incoming.name !== PLACEHOLDER_TOOL_NAME ? incoming.name : existing.name,
     callId: existing.callId || incoming.callId,
     arguments: incoming.arguments ?? existing.arguments,
     result: incoming.result ?? existing.result,
@@ -409,21 +415,21 @@ export function toolPresentation(name: string): { kind: string; displayName: str
   }
 
   if (name === 'update_plan') return { kind: '计划', displayName: '更新任务计划' }
-  if (name === 'load_skill') return { kind: 'SKILL', displayName: '加载 Skill 指令' }
-  if (name === 'read_skill_resource') return { kind: 'SKILL', displayName: '读取 Skill 资源' }
-  if (name === 'read_skill_file') return { kind: 'SKILL', displayName: '读取 Skill 文件' }
+  if (name === LOAD_SKILL_TOOL_NAME) return { kind: 'SKILL', displayName: '加载 Skill 指令' }
+  if (name === READ_SKILL_RESOURCE_TOOL_NAME) return { kind: 'SKILL', displayName: '读取 Skill 资源' }
+  if (name === READ_SKILL_FILE_TOOL_NAME) return { kind: 'SKILL', displayName: '读取 Skill 文件' }
   return { kind: '工具', displayName: name }
 }
 
 export function formatFileSize(size: number): string {
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${Math.ceil(size / 1024)} KB`
-  return `${(size / 1024 / 1024).toFixed(1)} MB`
+  if (size < BYTES_PER_KB) return `${size} B`
+  if (size < BYTES_PER_MB) return `${Math.ceil(size / BYTES_PER_KB)} KB`
+  return `${(size / BYTES_PER_MB).toFixed(1)} MB`
 }
 
 export function fileLabel(file: MessageFile): string {
   const extension = file.fileName.split('.').pop()?.trim().toUpperCase()
-  if (extension && extension !== file.fileName.toUpperCase() && extension.length <= 5) return extension
+  if (extension && extension !== file.fileName.toUpperCase() && extension.length <= MAX_EXTENSION_LENGTH) return extension
   if (file.mediaType.startsWith('image/')) return 'IMG'
   if (file.mediaType === 'application/pdf') return 'PDF'
   return 'FILE'

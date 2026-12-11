@@ -1,7 +1,9 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref } from 'vue'
 import type { McpConnectionTestResult, McpServerConfig } from '../../shared/contracts/types'
+import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
+import { mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
 
 export function createDefaultMcp(): McpServerConfig {
   return { name: '', url: '', type: 'Http', protocolVersion: null }
@@ -131,14 +133,15 @@ export function useMcpSettings(options: SettingsOptions) {
       removeMcpBinding(current.name)
       ElMessage.success('MCP 配置已删除；已绑定的 Agent 需要重新选择配置')
     } catch (error) {
-      if (error !== 'cancel' && error !== 'close') options.notifyError(error)
+      if (!isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
   async function saveMcp(): Promise<void> {
     const name = mcpDraft.value.name.trim()
-    if (!name) {
-      options.notifyError(new Error('请输入 MCP 名称'))
+    const nameIssue = selectedMcpIndex.value >= 0 ? mcpLegacyNameIssue(name) : mcpNameIssue(name)
+    if (nameIssue) {
+      options.notifyError(new Error(nameIssue))
       return
     }
     if (!mcpDraft.value.url.trim()) {

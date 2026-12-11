@@ -7,6 +7,7 @@ import { isHtmlFile, isMarkdownFile, isTextPreview } from '../composables/useFil
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from '../features/chat/queueNotice'
 import { isSelfContainedImageRef } from '../markdownAssets'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from '../messagePresentation'
+import { prettyJsonText } from '../shared/prettyJson'
 import { formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../tokenUsage'
 import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity, ToolActivity } from '../types'
 import MarkdownContent from './MarkdownContent.vue'
@@ -152,7 +153,7 @@ function errorSeverity(error?: { code?: string | null }): 'warn' | 'danger' {
 
 function toolResultText(tool: ToolActivity): string | undefined {
   if (tool.result == null) return undefined
-  try { return JSON.stringify(JSON.parse(tool.result), null, 2) } catch { return tool.result }
+  return prettyJsonText(tool.result)
 }
 
 function toolStatusText(tool: ToolActivity, streaming: boolean): string {

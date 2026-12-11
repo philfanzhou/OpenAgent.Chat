@@ -24,7 +24,7 @@ function agentConfig(agentId = 'agent-1', name = 'Agent'): AgentConfigEntity {
   return {
     agentId, name, description: '', status: 0, currentVersion: '',
     config: {
-      instructions: '', maxTurns: 5, mcp: { servers: [] },
+      instructions: '', mcp: { servers: [] },
       skills: { enabledSkills: [], instances: [] }, rag: { enabled: false, enabledRagInstanceIds: [], instances: [] },
     },
   }
@@ -107,7 +107,7 @@ const ragInstance: import('../shared/contracts/types').RagInstanceConfig = { id:
     state.config.value = {
       agentId: 'agent-1', name: 'Agent', description: '', status: 0, currentVersion: '',
       config: {
-        instructions: '', maxTurns: 5, mcp: { servers: [] },
+        instructions: '', mcp: { servers: [] },
         skills: { enabledSkills: [], instances: [] },
         rag: { enabled: true, enabledRagInstanceIds: ['rag-1'], instances: [ragInstance] },
       },

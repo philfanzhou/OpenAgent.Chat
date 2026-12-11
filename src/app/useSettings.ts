@@ -10,10 +10,12 @@ import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { getTenantId } from '../shared/api/http'
 import { randomUuid } from '../shared/browserCrypto'
+import { isSafeConfigId } from '../shared/configId'
 import type { AgentConfigEntity, AgentSummary, ConnectionMode, McpServerConfig, SkillCatalogItem } from '../shared/contracts/types'
 import { AUTO_AGENT_ID } from '../shared/contracts/types'
+import { createEmptyRagConfig } from '../shared/ragConfig'
 
-export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'rag'
+export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'rag' | 'role-access'
 
 interface SettingsOptions {
   agents: Ref<AgentSummary[]>
@@ -36,9 +38,8 @@ function createDefaultAgent(agentId: string, name: string): AgentConfigEntity {
     config: {
       instructions: '',
       mcp: { servers: [] },
-      rag: { enabled: false, enabledRagInstanceIds: [], instances: [] },
+      rag: createEmptyRagConfig(),
       skills: { enabledSkills: [], instances: [] },
-      maxTurns: 50,
     },
   }
 }
@@ -177,7 +178,7 @@ export function useSettings(options: SettingsOptions) {
   async function saveConfig(): Promise<void> {
     if (!config.value) return
     const agentId = config.value.agentId.trim()
-    if (!agentId || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(agentId)) {
+    if (!agentId || !isSafeConfigId(agentId)) {
       options.notifyError(new Error('Agent ID 只能使用字母、数字、点、下划线或短横线'))
       return
     }
@@ -188,7 +189,7 @@ export function useSettings(options: SettingsOptions) {
     config.value.agentId = agentId
     syncCapabilityDraftsToAgent()
     config.value.config.rag = {
-      ...(config.value.config.rag || { enabled: false, enabledRagInstanceIds: [], instances: [] }),
+      ...(config.value.config.rag || createEmptyRagConfig()),
       enabledRagInstanceIds: [...(config.value.config.rag?.enabledRagInstanceIds || [])],
       instances: ragInstances.value.map(item => ({ ...item })),
     }
@@ -231,9 +232,8 @@ export function useSettings(options: SettingsOptions) {
     void loadConfig()
   }
 
-  function openSettings(panel: SettingsPanel): void {
-    activeSettings.value = panel
-    showSettings.value = true
+  // Panel lazy load: fetch the data a panel needs when it is opened or selected.
+  function loadPanelData(panel: string | number): void {
     if (panel === 'llm') void loadLlmProfiles()
     if (panel === 'mcp') void loadMcpProfiles()
     if (panel === 'skill') void loadSkillCatalog()
@@ -243,15 +243,15 @@ export function useSettings(options: SettingsOptions) {
     if (panel === 'rag') void loadConfig()
   }
 
+  function openSettings(panel: SettingsPanel): void {
+    activeSettings.value = panel
+    showSettings.value = true
+    loadPanelData(panel)
+  }
+
   function handleSettingsTabChange(name: string | number): void {
     if (name === 'runtime') void runtimeSettings.load()
-    if (name === 'llm') void loadLlmProfiles()
-    if (name === 'mcp') void loadMcpProfiles()
-    if (name === 'skill') void loadSkillCatalog()
-    if (name === 'agent') {
-      void loadConfig()
-    }
-    if (name === 'rag') void loadConfig()
+    loadPanelData(name)
   }
 
   function resetSettings(): void {

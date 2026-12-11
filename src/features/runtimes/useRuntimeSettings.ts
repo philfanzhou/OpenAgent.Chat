@@ -3,7 +3,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { RuntimeProfile } from '../../shared/contracts/types'
 import { runtimeApi } from './api'
 
-const fresh = (): RuntimeProfile => ({ id: '', name: '', provider: 'OpenCode', turnTimeoutSeconds: 1800 })
+const DEFAULT_TURN_TIMEOUT_SECONDS = 1800
+
+const fresh = (): RuntimeProfile => ({ id: '', name: '', provider: 'OpenCode', turnTimeoutSeconds: DEFAULT_TURN_TIMEOUT_SECONDS })
 
 export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: unknown) => void) {
   const profiles = ref<RuntimeProfile[]>([])

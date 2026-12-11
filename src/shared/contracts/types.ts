@@ -12,6 +12,8 @@ export interface AgentSummary {
 }
 
 export interface CurrentUserContext {
+  canManageAgentRoles?: boolean
+  ssoIdentity?: { issuer: string; subject: string } | null
   userId: string
   username?: string
   email?: string
@@ -360,7 +362,6 @@ export interface AgentConfigEntity {
     rag: RagConfig
     skills: SkillsConfig
     openCode?: OpenCodeAgentConfig
-    maxTurns: number
   }
 }
 
