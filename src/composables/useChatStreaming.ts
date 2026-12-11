@@ -5,6 +5,7 @@ import { randomUuid } from '../browserCrypto'
 import { mergeOptimisticUserMessages } from '../conversationCollection'
 import { httpQueueNotice, queueNoticeFor } from '../features/chat/queueNotice'
 import { appendStreamingReasoning, appendStreamingTool, mergeAssistantSnapshot, parsePlanSnapshot } from '../messagePresentation'
+import { PLACEHOLDER_TOOL_NAME } from '../shared/toolPlaceholder'
 import { createStreamingAssistantContentState, enqueueAssistantContent, markAssistantPhaseBoundary } from '../streamingAssistantContent'
 import { createTypewriterQueue, type TypewriterQueue } from '../typewriterQueue'
 import { AUTO_AGENT_ID, type AgentSummary, type ConversationMessage, type ConversationRecord, type PendingFile } from '../types'
@@ -66,28 +67,6 @@ export function useChatStreaming(options: ChatStreamingOptions) {
     options.pendingFiles.value = []
   }
 
-  async function restoreSettledConversation(
-    conversationId: string,
-    local: ConversationRecord,
-    assistant: ConversationMessage | undefined,
-  ): Promise<void> {
-    try {
-      const persisted = await api.getConversation(conversationId)
-      await options.hydrateFilePreviews(persisted)
-      if (assistant) {
-        persisted.messages = mergeAssistantSnapshot(
-          mergeOptimisticUserMessages(persisted.messages || [], local.messages || []),
-          assistant,
-        )
-      }
-      if (persisted.messages?.length && persisted.status !== 'Running') {
-        options.replaceConversation(persisted, conversationId)
-      }
-    } catch {
-      // The final record may only become available on a later refresh.
-    }
-  }
-
   async function runTurn(resume?: ConversationRecord, retryMessage?: ConversationMessage): Promise<void> {
     if (resume) {
       const selected = options.selectedConversation.value
@@ -142,6 +121,25 @@ export function useChatStreaming(options: ChatStreamingOptions) {
     let receivedEvent = false
     const assistantContentState = createStreamingAssistantContentState()
     let showedEarlyRoutingNotice = false
+
+    // Reload the persisted conversation and merge the streamed assistant snapshot back in.
+    async function reloadPersistedConversation(
+      targetConversationId: string,
+      currentConversation: ConversationRecord,
+    ): Promise<void> {
+      const persisted = await api.getConversation(targetConversationId)
+      await options.hydrateFilePreviews(persisted)
+      if (streamedAssistant) {
+        persisted.messages = mergeAssistantSnapshot(
+          mergeOptimisticUserMessages(persisted.messages || [], currentConversation.messages || []),
+          streamedAssistant,
+        )
+      }
+      if (persisted.messages?.length && persisted.status !== 'Running') {
+        options.replaceConversation(persisted, targetConversationId)
+      }
+    }
+
     try {
       conversation.messages ||= []
       conversation.status = 'Running'
@@ -248,7 +246,7 @@ export function useChatStreaming(options: ChatStreamingOptions) {
         } else if (event.type === 'tool_call') {
           markAssistantPhaseBoundary(assistantContentState)
           appendStreamingTool(assistantMessage, {
-            name: event.toolName || '工具',
+            name: event.toolName || PLACEHOLDER_TOOL_NAME,
             callId: event.toolCallId,
             arguments: event.toolArguments,
           })
@@ -258,10 +256,10 @@ export function useChatStreaming(options: ChatStreamingOptions) {
           appendStreamingTool(assistantMessage, {
             // 并非所有提供方都会先下发调用事件；结果事件自带的工具名兜底，
             // 避免调用行退化成占位的“工具”。调用行已带占位名时同样让位给真实名。
-            name: (tool?.name && tool.name !== '工具' ? tool.name : undefined)
+            name: (tool?.name && tool.name !== PLACEHOLDER_TOOL_NAME ? tool.name : undefined)
               || event.toolName
               || tool?.name
-              || '工具',
+              || PLACEHOLDER_TOOL_NAME,
             callId: event.toolCallId,
             result: event.content ?? '',
           })
@@ -341,7 +339,11 @@ export function useChatStreaming(options: ChatStreamingOptions) {
         conversation.status = 'Cancelled'
         conversation.updatedAt = new Date().toISOString()
         conversation.lastMessageAt = conversation.updatedAt
-        await restoreSettledConversation(conversationId, conversation, streamedAssistant)
+        try {
+          await reloadPersistedConversation(conversationId, conversation)
+        } catch {
+          // The server may not have persisted a newly cancelled conversation yet.
+        }
         await options.refreshConversations(false)
       } else {
         // 排队已满（HTTP 429）与排队超时不是执行故障：换成面向用户的提示，用提示条而不是错误弹出。
@@ -357,7 +359,11 @@ export function useChatStreaming(options: ChatStreamingOptions) {
             code: queueNotice?.code ?? streamError?.code,
           }
         }
-        await restoreSettledConversation(conversationId, conversation, streamedAssistant)
+        try {
+          await reloadPersistedConversation(conversationId, conversation)
+        } catch {
+          // Reconnect and conversation detail loading will recover persisted messages later.
+        }
         if (options.selectedConversation.value?.conversationId === conversationId) {
           if (queueNotice) ElMessage.warning(queueNotice.detail)
           else options.notifyError(error)

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { renderMarkdown } from '../markdown'
 import { rewriteMarkdownImages } from '../markdownAssets'
+import { escapeHtml } from '../shared/html'
 
 const props = defineProps<{
   content: string
@@ -11,10 +12,6 @@ const props = defineProps<{
 }>()
 
 const contentElement = ref<HTMLElement | null>(null)
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
-}
 
 /** 命中缓存的图片引用替换为 blob URL 后再进入 markdown 渲染。 */
 function prepare(content: string): string {

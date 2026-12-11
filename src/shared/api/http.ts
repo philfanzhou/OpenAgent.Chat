@@ -11,6 +11,9 @@ const tokenExpiryStorageKey = 'openagent.auth.expires-at'
 const tokenEndpointStorageKey = 'openagent.auth.endpoint'
 const refreshTokenStorageKey = 'openagent.auth.refresh-token'
 const tenantStorageKey = 'openagent.auth.tenant-id'
+const MAX_ERROR_MESSAGE_LENGTH = 500
+const UPLOAD_TIMEOUT_MS = 600_000
+const BINARY_FETCH_TIMEOUT_MS = 300_000
 export const AUTH_FAILURE_EVENT = 'openagent:auth-failure'
 export function normalizeBaseUrl(value: string): string {
   return value.trim().replace(/\/$/, '')
@@ -55,14 +58,19 @@ export function setEngineBaseUrl(value: string): void {
   localStorage.setItem(engineStorageKey, normalizeBaseUrl(value))
 }
 
+/** 已保存的 token 端点是否与当前生效的服务地址一致：没有记录端点时视为一致。 */
+function matchesActiveEndpoint(): boolean {
+  const tokenEndpoint = sessionStorage.getItem(tokenEndpointStorageKey)
+  return !tokenEndpoint || tokenEndpoint === normalizeBaseUrl(activeBaseUrl())
+}
+
 export function getAccessToken(): string {
   const expiresAt = Number(sessionStorage.getItem(tokenExpiryStorageKey) || 0)
   if (expiresAt > 0 && Date.now() >= expiresAt) {
     clearExpiredAccessToken()
     return ''
   }
-  const tokenEndpoint = sessionStorage.getItem(tokenEndpointStorageKey)
-  if (tokenEndpoint && tokenEndpoint !== normalizeBaseUrl(activeBaseUrl())) return ''
+  if (!matchesActiveEndpoint()) return ''
   return sessionStorage.getItem(tokenStorageKey) || ''
 }
 
@@ -75,8 +83,7 @@ export function getAccessTokenExpiresAt(): number {
 }
 
 export function getRefreshToken(): string {
-  const tokenEndpoint = sessionStorage.getItem(tokenEndpointStorageKey)
-  if (tokenEndpoint && tokenEndpoint !== normalizeBaseUrl(activeBaseUrl())) return ''
+  if (!matchesActiveEndpoint()) return ''
   return sessionStorage.getItem(refreshTokenStorageKey) || ''
 }
 
@@ -194,7 +201,7 @@ function retrySeconds(...values: (unknown)[]): number | undefined {
 }
 
 function safeErrorMessage(value: string, fallback: string): string {
-  const trimmed = value.trim().slice(0, 500)
+  const trimmed = value.trim().slice(0, MAX_ERROR_MESSAGE_LENGTH)
   if (!trimmed) return fallback
   return trimmed
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted token]')
@@ -258,11 +265,11 @@ export function uploadForm<T>(path: string, file: File): Promise<T> {
   const form = new FormData()
   form.set('file', file, file.name)
   // 上传大附件耗时波动大，给 10 分钟超时。
-  return request<T>(path, { method: 'POST', body: form }, 600_000)
+  return request<T>(path, { method: 'POST', body: form }, UPLOAD_TIMEOUT_MS)
 }
 
 /** 拉取二进制并转为对象 URL（预览用）。 */
 export async function fetchObjectUrl(path: string): Promise<string> {
-  const response = await send(path, {}, 300_000)
+  const response = await send(path, {}, BINARY_FETCH_TIMEOUT_MS)
   return URL.createObjectURL(await response.blob())
 }

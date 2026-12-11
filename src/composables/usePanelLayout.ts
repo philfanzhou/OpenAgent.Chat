@@ -93,15 +93,22 @@ export function usePanelLayout(): PanelLayout {
     contextCollapsed.value = !contextCollapsed.value
   }
 
-  function startSidebarResize(event: PointerEvent): void {
-    if (sidebarCollapsed.value) return
+  function startPanelResize(
+    event: PointerEvent,
+    collapsed: Ref<boolean>,
+    width: Ref<number>,
+    minWidth: number,
+    maxWidth: number,
+    direction: 1 | -1,
+  ): void {
+    if (collapsed.value) return
     event.preventDefault()
     const startX = event.clientX
-    const startWidth = sidebarWidth.value
+    const startWidth = width.value
 
     function onMove(moveEvent: PointerEvent): void {
-      const delta = moveEvent.clientX - startX
-      sidebarWidth.value = Math.min(MAX_SIDEBAR, Math.max(MIN_SIDEBAR, startWidth + delta))
+      const delta = direction * (moveEvent.clientX - startX)
+      width.value = Math.min(maxWidth, Math.max(minWidth, startWidth + delta))
     }
     function onUp(): void {
       window.removeEventListener('pointermove', onMove)
@@ -117,29 +124,13 @@ export function usePanelLayout(): PanelLayout {
     document.body.style.userSelect = 'none'
   }
 
+  function startSidebarResize(event: PointerEvent): void {
+    startPanelResize(event, sidebarCollapsed, sidebarWidth, MIN_SIDEBAR, MAX_SIDEBAR, 1)
+  }
+
   function startContextResize(event: PointerEvent): void {
-    if (contextCollapsed.value) return
-    event.preventDefault()
-    const startX = event.clientX
-    const startWidth = contextWidth.value
-
-    function onMove(moveEvent: PointerEvent): void {
-      // Dragging the left edge leftward grows the panel.
-      const delta = startX - moveEvent.clientX
-      contextWidth.value = Math.min(MAX_CONTEXT, Math.max(MIN_CONTEXT, startWidth + delta))
-    }
-    function onUp(): void {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-      persist()
-    }
-
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
+    // Dragging the left edge leftward grows the panel.
+    startPanelResize(event, contextCollapsed, contextWidth, MIN_CONTEXT, MAX_CONTEXT, -1)
   }
 
   watch([sidebarWidth, sidebarCollapsed, contextWidth, contextCollapsed], applyVars, {

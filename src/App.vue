@@ -12,6 +12,7 @@ import SettingsDialog from './app/SettingsDialog.vue'
 import { useAuthentication } from './composables/useAuthentication'
 import { useChatStreaming } from './composables/useChatStreaming'
 import { useConversationState } from './composables/useConversationState'
+import { resolveConversationModelProfile } from './features/models/conversationModelProfile'
 import { useConversationStreams } from './composables/useConversationStreams'
 import { useFileHandling } from './composables/useFileHandling'
 import { usePanelLayout } from './composables/usePanelLayout'
@@ -130,7 +131,13 @@ const conversationState = useConversationState({
   hydrateFilePreviews,
   notifyError,
   onSelectedConversationDeleted: () => newConversation(),
-  onConversationLoaded: conversation => { void chatStreaming.reconnect(conversation) },
+  onConversationLoaded: conversation => {
+    // 切回历史会话时，把模型选择栏恢复为该会话之前实际使用的模型，
+    // 而不是停留在全局默认选择。
+    const profileId = resolveConversationModelProfile(conversation, llmProfiles.value)
+    if (profileId && profileId !== selectedLlmProfileId.value) selectedLlmProfileId.value = profileId
+    void chatStreaming.reconnect(conversation)
+  },
 })
 const {
   conversations,

@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import type { McpConnectionTestResult } from '../../shared/contracts/types'
+import type { McpConnectionTestResult, McpServerConfig } from '../../shared/contracts/types'
 import { api } from './api'
 import { useMcpSettings } from './useMcpSettings'
 
@@ -57,5 +57,49 @@ describe('useMcpSettings connection diagnostics', () => {
     vi.mocked(api.testConnection).mockRejectedValueOnce(new Error('请求失败'))
     await state.testMcp({ name: 'one', url: 'https://one', type: 'Http' })
     expect(state.mcpTestResult.value).toMatchObject({ success: false, connected: false, tools: [], error: '请求失败' })
+  })
+})
+
+describe('useMcpSettings server names', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it.each(['mcp.server', 'my server', '天气服务', 'openagent', 'openagent-docs', 'OpenAgent_docs', 'x'.repeat(33)])('saveMcp rejects %j without calling the API', async name => {
+    const state = useMcpSettings(options)
+    state.newMcp()
+    state.mcpDraft.value = { name, url: 'https://example.test/mcp', type: 'Http' }
+
+    await state.saveMcp()
+
+    expect(api.saveMcpProfile).not.toHaveBeenCalled()
+    expect(options.notifyError).toHaveBeenCalledTimes(1)
+    expect(state.showMcpEditor.value).toBe(true)
+  })
+
+  it('saveMcp tells a stored server with a legacy name to recreate it', async () => {
+    const state = useMcpSettings(options)
+    state.mcpServers.value = [{ name: 'mcp.server', url: 'https://example.test/mcp', type: 'Http', protocolVersion: null }]
+    state.selectMcp(0)
+    state.mcpDraft.value = { ...state.mcpDraft.value, url: 'https://new.example.test/mcp' }
+    state.showMcpEditor.value = true
+
+    await state.saveMcp()
+
+    expect(api.saveMcpProfile).not.toHaveBeenCalled()
+    expect(options.notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('重新绑定') }))
+    expect(state.showMcpEditor.value).toBe(true)
+  })
+
+  it.each(['local-tools', 'My_MCP-2', 'openagentx'])('saveMcp accepts %j', async name => {
+    const persisted: McpServerConfig = { name, url: 'https://example.test/mcp', type: 'Http', protocolVersion: null }
+    vi.mocked(api.saveMcpProfile).mockResolvedValueOnce(persisted)
+    const state = useMcpSettings(options)
+    state.newMcp()
+    state.mcpDraft.value = { name: ` ${name} `, url: ' https://example.test/mcp ', type: 'Http' }
+
+    await state.saveMcp()
+
+    expect(api.saveMcpProfile).toHaveBeenCalledWith(name, { name, url: 'https://example.test/mcp', type: 'Http' })
+    expect(options.notifyError).not.toHaveBeenCalled()
+    expect(state.showMcpEditor.value).toBe(false)
   })
 })

@@ -25,12 +25,40 @@ export function buildCompactionTokenDisplay(summary: ContextSummary): Compaction
   }
 }
 
+function resolveStrategyLabel(strategy: string): string {
+  if (strategy === 'runtime') return '运行时压缩'
+  if (strategy === 'summarization') return '摘要'
+  return strategy
+}
+
+function resolveTriggerLabel(trigger: string): string {
+  if (trigger === 'Manual') return '手动'
+  if (trigger === 'Runtime') return '运行时'
+  return '自动'
+}
+
+function resolveStatusLabel(status: string): string {
+  if (status === 'Succeeded') return '已完成'
+  if (status === 'Skipped') return '未执行'
+  if (status === 'InProgress') return '压缩中'
+  if (status === 'Cancelled') return '已取消'
+  if (status === 'Interrupted') return '已中断'
+  if (status === 'Failed') return '失败'
+  return '状态未知'
+}
+
+function resolveStatusTagType(status: string): CompactionDisplay['tagType'] {
+  if (status === 'Succeeded') return 'success'
+  if (status === 'Failed') return 'danger'
+  return 'warning'
+}
+
 export function buildCompactionDisplay(summary: ContextSummary): CompactionDisplay {
   return {
-    strategy: summary.strategy === 'runtime' ? '运行时压缩' : summary.strategy === 'summarization' ? '摘要' : summary.strategy,
-    trigger: summary.trigger === 'Manual' ? '手动' : summary.trigger === 'Runtime' ? '运行时' : '自动',
-    status: summary.status === 'Succeeded' ? '已完成' : summary.status === 'Skipped' ? '未执行' : summary.status === 'InProgress' ? '压缩中' : summary.status === 'Cancelled' ? '已取消' : summary.status === 'Interrupted' ? '已中断' : summary.status === 'Failed' ? '失败' : '状态未知',
-    tagType: summary.status === 'Succeeded' ? 'success' : summary.status === 'Failed' ? 'danger' : 'warning',
+    strategy: resolveStrategyLabel(summary.strategy),
+    trigger: resolveTriggerLabel(summary.trigger),
+    status: resolveStatusLabel(summary.status),
+    tagType: resolveStatusTagType(summary.status),
     detail: summary.error || summary.summary || summary.result || (summary.isRuntimeEvent ? '运行时未提供可展示的压缩摘要' : '暂无压缩结果'),
     recovered: summary.originalHistoryRestored,
   }

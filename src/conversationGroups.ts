@@ -16,6 +16,13 @@ function isSameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
 
+function resolveGroupLabel(date: Date | null, now: Date, yesterday: Date): ConversationGroupLabel {
+  if (date === null) return '更早'
+  if (isSameDay(date, now)) return '今天'
+  if (isSameDay(date, yesterday)) return '昨天'
+  return '更早'
+}
+
 /**
  * 按"本地日历日"分组（今天/昨天/更早），而不是按"距满 24 小时"：
  * 昨晚 23:59 的会话在今天早上看，时间差不足 24 小时，但仍属于昨天。
@@ -27,13 +34,7 @@ export function groupConversationsByDay(items: ConversationRecord[], now = new D
   const groups = new Map<ConversationGroupLabel, ConversationRecord[]>()
   for (const item of items) {
     const date = resolveDate(item)
-    const label: ConversationGroupLabel = date === null
-      ? '更早'
-      : isSameDay(date, now)
-        ? '今天'
-        : isSameDay(date, yesterday)
-          ? '昨天'
-          : '更早'
+    const label = resolveGroupLabel(date, now, yesterday)
     const bucket = groups.get(label)
     if (bucket) {
       bucket.push(item)
