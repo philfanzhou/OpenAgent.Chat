@@ -58,14 +58,19 @@ export function setEngineBaseUrl(value: string): void {
   localStorage.setItem(engineStorageKey, normalizeBaseUrl(value))
 }
 
+/** 已保存的 token 端点是否与当前生效的服务地址一致：没有记录端点时视为一致。 */
+function matchesActiveEndpoint(): boolean {
+  const tokenEndpoint = sessionStorage.getItem(tokenEndpointStorageKey)
+  return !tokenEndpoint || tokenEndpoint === normalizeBaseUrl(activeBaseUrl())
+}
+
 export function getAccessToken(): string {
   const expiresAt = Number(sessionStorage.getItem(tokenExpiryStorageKey) || 0)
   if (expiresAt > 0 && Date.now() >= expiresAt) {
     clearExpiredAccessToken()
     return ''
   }
-  const tokenEndpoint = sessionStorage.getItem(tokenEndpointStorageKey)
-  if (tokenEndpoint && tokenEndpoint !== normalizeBaseUrl(activeBaseUrl())) return ''
+  if (!matchesActiveEndpoint()) return ''
   return sessionStorage.getItem(tokenStorageKey) || ''
 }
 
@@ -78,8 +83,7 @@ export function getAccessTokenExpiresAt(): number {
 }
 
 export function getRefreshToken(): string {
-  const tokenEndpoint = sessionStorage.getItem(tokenEndpointStorageKey)
-  if (tokenEndpoint && tokenEndpoint !== normalizeBaseUrl(activeBaseUrl())) return ''
+  if (!matchesActiveEndpoint()) return ''
   return sessionStorage.getItem(refreshTokenStorageKey) || ''
 }
 
