@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createStreamingAssistantContentState, enqueueAssistantContent, markAssistantPhaseBoundary } from './streamingAssistantContent'
+import { createStreamingAssistantContentState, enqueueAssistantContent, markAssistantPhaseBoundary } from './shared/streaming/streamingAssistantContent'
 
 describe('streaming assistant content', () => {
   it('inserts the phase line break while the next phase is still streaming', () => {

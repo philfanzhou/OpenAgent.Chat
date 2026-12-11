@@ -8,9 +8,7 @@ import { createDefaultRag, useRagSettings } from '../features/rag/useRagSettings
 import { api as skillApi } from '../features/skills/api'
 import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
-import { getTenantId } from '../shared/api/http'
-import { randomUuid } from '../shared/browserCrypto'
-import { isSafeConfigId } from '../shared/configId'
+import { useAgentSettings } from '../features/agents/useAgentSettings'
 import type { AgentConfigEntity, AgentSummary, ConnectionMode, McpServerConfig, SkillCatalogItem } from '../shared/contracts/types'
 import { AUTO_AGENT_ID } from '../shared/contracts/types'
 import { createEmptyRagConfig } from '../shared/ragConfig'
@@ -28,29 +26,11 @@ interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
 
-function createDefaultAgent(agentId: string, name: string): AgentConfigEntity {
-  return {
-    agentId,
-    name,
-    description: '',
-    status: 0,
-    currentVersion: '',
-    config: {
-      instructions: '',
-      mcp: { servers: [] },
-      rag: createEmptyRagConfig(),
-      skills: { enabledSkills: [], instances: [] },
-    },
-  }
-}
-
 export function useSettings(options: SettingsOptions) {
   const runtimeSettings = useRuntimeSettings(options.selectedRuntimeId ?? ref(''), options.notifyError)
   const showSettings = ref(!(options.connectionMode.value === 'router' ? options.routerUrl.value : options.engineUrl.value))
 
   const activeSettings = ref<SettingsPanel>('gateway')
-
-  const savingConfig = ref(false)
 
   const refreshingAgents = ref(false)
 
@@ -58,14 +38,15 @@ export function useSettings(options: SettingsOptions) {
 
   const config = ref<AgentConfigEntity | null>(null)
 
-  const showAgentEditor = ref(false)
-
-  const isNewAgent = ref(false)
-
   const { llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ selectedLlmProfileId: options.selectedLlmProfileId, notifyError: options.notifyError })
   const { showMcpEditor, mcpDraft, mcpServers, agentMcpIds, showMcpBindingPicker, mcpBindingOptions, loadingMcpBindingOptions, selectedMcpIndex, boundMcpServers, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, toggleMcpBinding, openMcpBindingPicker, removeMcpBinding, loadMcpProfiles, selectMcp, newMcp, removeMcp, saveMcp } = useMcpSettings({ agentId: () => config.value?.agentId, notifyError: options.notifyError })
   const { uploadingSkill, skillPackageInput, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, showSkillBindingPicker, skillBindingOptions, loadingSkillBindingOptions, skillCatalog, skillDraft, boundSkills, isSkillEnabled, toggleSkillBinding, openSkillBindingPicker, removeSkillBinding, loadSkillCatalog, chooseSkillPackage, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill } = useSkillSettings({ notifyError: options.notifyError })
   const { testingRag, showRagEditor, ragDraft, ragInstances, selectedRagIndex, ragResult, ragEnabledText, isRagEnabled, toggleRagBinding, selectRag, newRag, editRag, saveRag, deleteRag, testRag, testRagRow } = useRagSettings({ selectedAgentId: options.selectedAgentId, config, notifyError: options.notifyError })
+
+  const { savingConfig, showAgentEditor, isNewAgent, createAgent, editAgent, saveConfig } = useAgentSettings({
+    config, agents: options.agents, selectedAgentId: options.selectedAgentId, notifyError: options.notifyError,
+    clearDrafts: handleAgentChange, loadConfig, syncCapabilityDrafts: syncCapabilityDraftsToAgent,
+  })
 
   function syncCapabilityDraftsToAgent(): void {
     if (!config.value) return
@@ -80,6 +61,11 @@ export function useSettings(options: SettingsOptions) {
       instances: skillDraft.value.instances
         .filter(item => !catalogIds.has(item.skillId.toLowerCase()))
         .map(item => ({ ...item })),
+    }
+    config.value.config.rag = {
+      ...(config.value.config.rag || createEmptyRagConfig()),
+      enabledRagInstanceIds: [...(config.value.config.rag?.enabledRagInstanceIds || [])],
+      instances: ragInstances.value.map(item => ({ ...item })),
     }
   }
 
@@ -155,60 +141,6 @@ export function useSettings(options: SettingsOptions) {
     } catch (error) {
       if (requestId === loadConfigRequestSeq) options.notifyError(error)
       return false
-    }
-  }
-
-  async function editAgent(agentId: string): Promise<void> {
-    options.selectedAgentId.value = agentId
-    handleAgentChange()
-    if (!await loadConfig(agentId)) return
-    isNewAgent.value = false
-    showAgentEditor.value = true
-  }
-
-  async function createAgent(): Promise<void> {
-    const agentId = `agent-${randomUuid().slice(0, 8)}`
-    options.selectedAgentId.value = agentId
-    handleAgentChange()
-    config.value = createDefaultAgent(agentId, '')
-    isNewAgent.value = true
-    showAgentEditor.value = true
-  }
-
-  async function saveConfig(): Promise<void> {
-    if (!config.value) return
-    const agentId = config.value.agentId.trim()
-    if (!agentId || !isSafeConfigId(agentId)) {
-      options.notifyError(new Error('Agent ID 只能使用字母、数字、点、下划线或短横线'))
-      return
-    }
-    if (!config.value.name.trim()) {
-      options.notifyError(new Error('请输入 Agent 名称'))
-      return
-    }
-    config.value.agentId = agentId
-    syncCapabilityDraftsToAgent()
-    config.value.config.rag = {
-      ...(config.value.config.rag || createEmptyRagConfig()),
-      enabledRagInstanceIds: [...(config.value.config.rag?.enabledRagInstanceIds || [])],
-      instances: ragInstances.value.map(item => ({ ...item })),
-    }
-    savingConfig.value = true
-    try {
-      const saved = await api.saveAgentConfig(agentId, config.value)
-      config.value = saved
-      options.selectedAgentId.value = agentId
-      options.agents.value = [
-        ...options.agents.value.filter(item => item.agentId !== agentId),
-        { tenantId: getTenantId(), agentId, name: saved.name, description: saved.description, status: saved.status, currentVersion: saved.currentVersion },
-      ]
-      isNewAgent.value = false
-      showAgentEditor.value = false
-      ElMessage.success('Agent 配置已保存')
-    } catch (error) {
-      options.notifyError(error)
-    } finally {
-      savingConfig.value = false
     }
   }
 

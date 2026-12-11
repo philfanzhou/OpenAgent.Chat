@@ -5,11 +5,6 @@ const legacyBaseUrlStorageKey = 'openagent.engine.base-url'
 const routerStorageKey = 'openagent.router.base-url'
 const engineStorageKey = 'openagent.direct-engine.base-url'
 const connectionModeStorageKey = 'openagent.connection.mode'
-const tokenStorageKey = 'openagent.auth.access-token'
-const tokenTypeStorageKey = 'openagent.auth.token-type'
-const tokenExpiryStorageKey = 'openagent.auth.expires-at'
-const tokenEndpointStorageKey = 'openagent.auth.endpoint'
-const refreshTokenStorageKey = 'openagent.auth.refresh-token'
 const tenantStorageKey = 'openagent.auth.tenant-id'
 const MAX_ERROR_MESSAGE_LENGTH = 500
 const UPLOAD_TIMEOUT_MS = 600_000
@@ -58,66 +53,6 @@ export function setEngineBaseUrl(value: string): void {
   localStorage.setItem(engineStorageKey, normalizeBaseUrl(value))
 }
 
-/** 已保存的 token 端点是否与当前生效的服务地址一致：没有记录端点时视为一致。 */
-function matchesActiveEndpoint(): boolean {
-  const tokenEndpoint = sessionStorage.getItem(tokenEndpointStorageKey)
-  return !tokenEndpoint || tokenEndpoint === normalizeBaseUrl(activeBaseUrl())
-}
-
-export function getAccessToken(): string {
-  const expiresAt = Number(sessionStorage.getItem(tokenExpiryStorageKey) || 0)
-  if (expiresAt > 0 && Date.now() >= expiresAt) {
-    clearExpiredAccessToken()
-    return ''
-  }
-  if (!matchesActiveEndpoint()) return ''
-  return sessionStorage.getItem(tokenStorageKey) || ''
-}
-
-export function getTokenType(): string {
-  return sessionStorage.getItem(tokenTypeStorageKey) || ''
-}
-
-export function getAccessTokenExpiresAt(): number {
-  return Number(sessionStorage.getItem(tokenExpiryStorageKey) || 0)
-}
-
-export function getRefreshToken(): string {
-  if (!matchesActiveEndpoint()) return ''
-  return sessionStorage.getItem(refreshTokenStorageKey) || ''
-}
-
-export function setRefreshToken(value: string): void {
-  if (value.trim()) sessionStorage.setItem(refreshTokenStorageKey, value.trim())
-  else sessionStorage.removeItem(refreshTokenStorageKey)
-}
-
-export function setAccessToken(value: string, tokenType = 'Basic', expiresIn?: number): void {
-  if (value.trim()) {
-    sessionStorage.setItem(tokenStorageKey, value.trim())
-    sessionStorage.setItem(tokenTypeStorageKey, tokenType.trim() || 'Basic')
-    sessionStorage.setItem(tokenEndpointStorageKey, normalizeBaseUrl(requireBaseUrl()))
-    if (expiresIn && Number.isFinite(expiresIn) && expiresIn > 0) {
-      sessionStorage.setItem(tokenExpiryStorageKey, String(Date.now() + expiresIn * 1000))
-    } else {
-      sessionStorage.removeItem(tokenExpiryStorageKey)
-    }
-  } else {
-    clearAuthentication()
-  }
-}
-
-export function clearAuthentication(): void {
-  clearExpiredAccessToken()
-  sessionStorage.removeItem(refreshTokenStorageKey)
-}
-
-function clearExpiredAccessToken(): void {
-  sessionStorage.removeItem(tokenStorageKey)
-  sessionStorage.removeItem(tokenTypeStorageKey)
-  sessionStorage.removeItem(tokenExpiryStorageKey)
-}
-
 export function getTenantId(): string {
   return localStorage.getItem(tenantStorageKey) || 'development'
 }
@@ -126,15 +61,21 @@ export function setTenantId(value: string): void {
   localStorage.setItem(tenantStorageKey, value.trim())
 }
 
-function activeBaseUrl(): string {
+export function activeBaseUrl(): string {
   return getConnectionMode() === 'router' ? getRouterBaseUrl() : getEngineBaseUrl()
 }
 
-function requireBaseUrl(): string {
+export function requireBaseUrl(): string {
   const mode = getConnectionMode()
   const value = activeBaseUrl()
   if (!value) throw new Error(`请先在设置中输入 ${mode === 'router' ? 'Router' : 'Engine'} 地址`)
   return value
+}
+
+let authorizationHeader: () => string | undefined = () => undefined
+
+export function setAuthorizationProvider(provider: () => string | undefined): void {
+  authorizationHeader = provider
 }
 
 function headers(extra: HeadersInit = {}): Headers {
@@ -147,9 +88,8 @@ function headers(extra: HeadersInit = {}): Headers {
   } else {
     for (const [key, value] of Object.entries(extra)) result.set(key, value)
   }
-  const token = getAccessToken()
-  const tokenType = getTokenType() || 'Basic'
-  if (token) result.set('Authorization', `${tokenType} ${token}`)
+  const authorization = authorizationHeader()
+  if (authorization) result.set('Authorization', authorization)
   result.set('X-Trace-Id', randomUuid())
   return result
 }
