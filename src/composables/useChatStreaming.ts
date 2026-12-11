@@ -120,6 +120,25 @@ export function useChatStreaming(options: ChatStreamingOptions) {
     let receivedEvent = false
     const assistantContentState = createStreamingAssistantContentState()
     let showedEarlyRoutingNotice = false
+
+    // Reload the persisted conversation and merge the streamed assistant snapshot back in.
+    async function reloadPersistedConversation(
+      targetConversationId: string,
+      currentConversation: ConversationRecord,
+    ): Promise<void> {
+      const persisted = await api.getConversation(targetConversationId)
+      await options.hydrateFilePreviews(persisted)
+      if (streamedAssistant) {
+        persisted.messages = mergeAssistantSnapshot(
+          mergeOptimisticUserMessages(persisted.messages || [], currentConversation.messages || []),
+          streamedAssistant,
+        )
+      }
+      if (persisted.messages?.length && persisted.status !== 'Running') {
+        options.replaceConversation(persisted, targetConversationId)
+      }
+    }
+
     try {
       conversation.messages ||= []
       conversation.status = 'Running'
@@ -320,17 +339,7 @@ export function useChatStreaming(options: ChatStreamingOptions) {
         conversation.updatedAt = new Date().toISOString()
         conversation.lastMessageAt = conversation.updatedAt
         try {
-          const persisted = await api.getConversation(conversationId)
-          await options.hydrateFilePreviews(persisted)
-          if (streamedAssistant) {
-            persisted.messages = mergeAssistantSnapshot(
-              mergeOptimisticUserMessages(persisted.messages || [], conversation.messages || []),
-              streamedAssistant,
-            )
-          }
-          if (persisted.messages?.length && persisted.status !== 'Running') {
-            options.replaceConversation(persisted, conversationId)
-          }
+          await reloadPersistedConversation(conversationId, conversation)
         } catch {
           // The server may not have persisted a newly cancelled conversation yet.
         }
@@ -350,17 +359,7 @@ export function useChatStreaming(options: ChatStreamingOptions) {
           }
         }
         try {
-          const persisted = await api.getConversation(conversationId)
-          await options.hydrateFilePreviews(persisted)
-          if (streamedAssistant) {
-            persisted.messages = mergeAssistantSnapshot(
-              mergeOptimisticUserMessages(persisted.messages || [], conversation.messages || []),
-              streamedAssistant,
-            )
-          }
-          if (persisted.messages?.length && persisted.status !== 'Running') {
-            options.replaceConversation(persisted, conversationId)
-          }
+          await reloadPersistedConversation(conversationId, conversation)
         } catch {
           // Reconnect and conversation detail loading will recover persisted messages later.
         }
