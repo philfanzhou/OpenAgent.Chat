@@ -2,6 +2,9 @@ import { getTenantId, request } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
 import type { ConversationMessage, ConversationRecord, MessageFile, MessageFileMetadata } from '../../shared/contracts/types'
 
+/** 本地会话标题的最大字符数。 */
+const LOCAL_TITLE_MAX_LENGTH = 40
+
 function normalizeConversation(record: ConversationRecord): ConversationRecord {
   return {
     ...record,
@@ -67,7 +70,7 @@ export function makeLocalConversation(agentId: string, message: string): Convers
     updatedAt: now,
     lastMessageAt: now,
     messageCount: 1,
-    title: message.slice(0, 40),
+    title: message.slice(0, LOCAL_TITLE_MAX_LENGTH),
     messages: [userMessage],
   }
 }

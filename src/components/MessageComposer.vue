@@ -24,9 +24,10 @@ const emit = defineEmits<{
 
 const fileInput = ref<HTMLInputElement | null>(null)
 
+const BYTES_PER_MB = 1024 * 1024
 const maxFileCount = 10
-const maxFileSize = 100 * 1024 * 1024
-const maxFileTotalSize = 1000 * 1024 * 1024
+const maxFileSize = 100 * BYTES_PER_MB
+const maxFileTotalSize = 1000 * BYTES_PER_MB
 
 function addFiles(files: File[]): void {
   if (!files.length) return
