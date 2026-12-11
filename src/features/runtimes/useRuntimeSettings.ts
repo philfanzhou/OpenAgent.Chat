@@ -1,6 +1,7 @@
 import { ref, type Ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { RuntimeProfile } from '../../shared/contracts/types'
+import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { runtimeApi } from './api'
 
 const DEFAULT_TURN_TIMEOUT_SECONDS = 1800
@@ -42,7 +43,7 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
       await ElMessageBox.confirm(`删除 Runtime“${profile.name}”？`, '删除 Runtime', { type: 'warning' })
       await runtimeApi.remove(profile.id)
       await load()
-    } catch (error) { if (error !== 'cancel' && error !== 'close') notifyError(error) }
+    } catch (error) { if (!isDialogDismiss(error)) notifyError(error) }
   }
   function reset(): void { profiles.value = []; selectableProfiles.value = []; draft.value = fresh(); editing.value = false; creating.value = true }
   return { profiles, selectableProfiles, draft, editing, saving, creating, load, create, edit, save, remove, reset }

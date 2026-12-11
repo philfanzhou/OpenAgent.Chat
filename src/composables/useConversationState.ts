@@ -3,6 +3,7 @@ import { ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import { randomUuid } from '../browserCrypto'
 import { mergeConversationRecords, replaceConversationRecord, selectionMatchesConversation } from '../conversationCollection'
+import { isDialogDismiss } from '../shared/dialogDismiss'
 import { summarizeConversationUsage } from '../tokenUsage'
 import type { ConversationRecord } from '../types'
 import type { useConversationStreams } from './useConversationStreams'
@@ -134,7 +135,7 @@ export function useConversationState(options: ConversationStateOptions) {
       conversations.value = conversations.value.filter(value => value.conversationId !== item.conversationId)
       if (selectedConversation.value?.conversationId === item.conversationId) options.onSelectedConversationDeleted()
     } catch (error) {
-      if (error !== 'cancel' && error !== 'close') options.notifyError(error)
+      if (!isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
