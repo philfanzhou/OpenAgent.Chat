@@ -1,4 +1,5 @@
 import { prettyJsonText } from './shared/prettyJson'
+import { LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME, READ_SKILL_RESOURCE_TOOL_NAME } from './shared/skillToolNames'
 import type { LlmInteractionRecord } from './types'
 
 /** 分页拉取全量交互记录：按 (StartedAt, CallIndex) 升序，短页即止。 */
@@ -23,7 +24,7 @@ export function interactionStatusLabel(status: number): string {
 }
 
 const FILE_TOOLS = new Set(['read_file', 'write_file', 'list_files', 'download_file', 'compress_files', 'publish_files', 'create_file_transfer_url', 'import_file', 'export_file'])
-const SKILL_TOOLS = new Set(['load_skill', 'read_skill_resource', 'read_skill_file'])
+const SKILL_TOOLS = new Set([LOAD_SKILL_TOOL_NAME, READ_SKILL_RESOURCE_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME])
 
 export interface InteractionCategory {
   /** 主类别：会话 / 工具调用 / 工具结果 / 压缩摘要。 */

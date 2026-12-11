@@ -1,3 +1,4 @@
+import { LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME, READ_SKILL_RESOURCE_TOOL_NAME } from './shared/skillToolNames'
 import { PLACEHOLDER_TOOL_NAME } from './shared/toolPlaceholder'
 import type { ContextSummary, ConversationMessage, MessageFile, PlanSnapshot, PlanStep, ProcessActivity, ToolActivity } from './types'
 
@@ -414,9 +415,9 @@ export function toolPresentation(name: string): { kind: string; displayName: str
   }
 
   if (name === 'update_plan') return { kind: '计划', displayName: '更新任务计划' }
-  if (name === 'load_skill') return { kind: 'SKILL', displayName: '加载 Skill 指令' }
-  if (name === 'read_skill_resource') return { kind: 'SKILL', displayName: '读取 Skill 资源' }
-  if (name === 'read_skill_file') return { kind: 'SKILL', displayName: '读取 Skill 文件' }
+  if (name === LOAD_SKILL_TOOL_NAME) return { kind: 'SKILL', displayName: '加载 Skill 指令' }
+  if (name === READ_SKILL_RESOURCE_TOOL_NAME) return { kind: 'SKILL', displayName: '读取 Skill 资源' }
+  if (name === READ_SKILL_FILE_TOOL_NAME) return { kind: 'SKILL', displayName: '读取 Skill 文件' }
   return { kind: '工具', displayName: name }
 }
 
