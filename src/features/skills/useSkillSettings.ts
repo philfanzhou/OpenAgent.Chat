@@ -1,6 +1,7 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref } from 'vue'
 import type { SkillCatalogItem, SkillInstanceConfig, SkillsConfig } from '../../shared/contracts/types'
+import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { composeSkillMarkdown, parseSkillMarkdown } from './markdown'
 
@@ -171,7 +172,7 @@ export function useSkillSettings(options: SettingsOptions) {
       skillDraft.value.enabledSkills = skillDraft.value.enabledSkills.filter(id => id.toLowerCase() !== skill.skillId.toLowerCase())
       ElMessage.success('Skill 已从目录删除')
     } catch (error) {
-      if (error !== 'cancel' && error !== 'close') options.notifyError(error)
+      if (!isDialogDismiss(error)) options.notifyError(error)
     }
   }
 

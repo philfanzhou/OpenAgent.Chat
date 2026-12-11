@@ -2,6 +2,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
 import type { AgentConfigEntity, RagInstanceConfig, RagTestResult } from '../../shared/contracts/types'
+import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { createEmptyRagConfig } from '../../shared/ragConfig'
 import { api } from './api'
 
@@ -115,7 +116,7 @@ export function useRagSettings(options: SettingsOptions) {
       }
       ElMessage.success('RAG 已移除')
     } catch (error) {
-      if (error !== 'cancel' && error !== 'close') options.notifyError(error)
+      if (!isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
