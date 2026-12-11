@@ -1,5 +1,9 @@
 import type { ContextSummary, ConversationMessage, MessageFile, PlanSnapshot, PlanStep, ProcessActivity, ToolActivity } from './types'
 
+const BYTES_PER_KB = 1024
+const BYTES_PER_MB = 1024 * 1024
+const MAX_EXTENSION_LENGTH = 5
+
 export type ConversationTimelineItem =
   | { kind: 'message'; message: ConversationMessage }
   | { kind: 'summary'; summary: ContextSummary }
@@ -416,14 +420,14 @@ export function toolPresentation(name: string): { kind: string; displayName: str
 }
 
 export function formatFileSize(size: number): string {
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${Math.ceil(size / 1024)} KB`
-  return `${(size / 1024 / 1024).toFixed(1)} MB`
+  if (size < BYTES_PER_KB) return `${size} B`
+  if (size < BYTES_PER_MB) return `${Math.ceil(size / BYTES_PER_KB)} KB`
+  return `${(size / BYTES_PER_MB).toFixed(1)} MB`
 }
 
 export function fileLabel(file: MessageFile): string {
   const extension = file.fileName.split('.').pop()?.trim().toUpperCase()
-  if (extension && extension !== file.fileName.toUpperCase() && extension.length <= 5) return extension
+  if (extension && extension !== file.fileName.toUpperCase() && extension.length <= MAX_EXTENSION_LENGTH) return extension
   if (file.mediaType.startsWith('image/')) return 'IMG'
   if (file.mediaType === 'application/pdf') return 'PDF'
   return 'FILE'
