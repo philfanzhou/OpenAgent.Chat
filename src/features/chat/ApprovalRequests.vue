@@ -1,0 +1,61 @@
+<script setup lang="ts">
+import type { ToolApprovalDto } from '../../shared/contracts/wire'
+
+defineProps<{ approvals: ToolApprovalDto[] }>()
+const emit = defineEmits<{ approve: [approval: ToolApprovalDto]; deny: [approval: ToolApprovalDto] }>()
+
+// state 是数字枚举（0=Pending…4=Cancelled），与轮次的字符串状态不同。
+const stateLabels: Record<number, string> = { 0: '待批准', 1: '已批准', 2: '已拒绝', 3: '已超时', 4: '已取消' }
+const executionLabels: Record<number, string> = { 0: '未执行', 1: '已执行', 2: '执行失败' }
+
+function isPending(approval: ToolApprovalDto): boolean {
+  return approval.state === 0
+}
+
+function previewText(approval: ToolApprovalDto): string {
+  try { return JSON.stringify(JSON.parse(approval.previewJson), null, 2) } catch { return approval.previewJson || '' }
+}
+
+function expiryText(approval: ToolApprovalDto): string {
+  if (!approval.expiresAt) return ''
+  const date = new Date(approval.expiresAt)
+  if (Number.isNaN(date.getTime())) return ''
+  return `过期时间 ${date.toLocaleString()}`
+}
+</script>
+
+<template>
+  <section class="approvals" aria-label="工具审批">
+    <details v-for="approval in approvals" :key="approval.approvalId" class="approval-card" :open="isPending(approval) || undefined">
+      <summary>
+        <strong>{{ approval.toolName }}</strong>
+        <span class="approval-state">{{ stateLabels[approval.state] ?? '待批准' }}</span>
+        <time :datetime="approval.createdAt">{{ new Date(approval.createdAt).toLocaleString() }}</time>
+      </summary>
+      <div class="approval-body">
+        <pre class="approval-preview">{{ previewText(approval) }}</pre>
+        <p v-if="isPending(approval) && expiryText(approval)" class="approval-expiry">{{ expiryText(approval) }}</p>
+        <div v-if="isPending(approval)" class="approval-actions">
+          <el-button type="primary" size="small" @click="emit('approve', approval)">批准</el-button>
+          <el-button size="small" @click="emit('deny', approval)">拒绝</el-button>
+        </div>
+        <template v-else>
+          <p class="approval-execution">执行状态：{{ executionLabels[approval.execution] ?? '未执行' }}</p>
+          <p v-if="approval.execution === 2 && approval.executionError" class="approval-error">{{ approval.executionError }}</p>
+        </template>
+      </div>
+    </details>
+  </section>
+</template>
+
+<style scoped>
+.approvals { margin: 1rem auto; max-width: 52rem; }
+.approval-card { padding: .5rem 0; border-top: 1px solid var(--border); }
+.approval-card summary { cursor: pointer; overflow-wrap: anywhere; }
+.approval-card time { margin: 0 .5rem; font-size: .85em; }
+.approval-state { font-size: .85em; }
+.approval-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-actions { display: flex; gap: .5rem; margin-top: .5rem; }
+.approval-execution { font-size: .85em; }
+.approval-error { color: var(--el-color-danger); overflow-wrap: anywhere; }
+</style>

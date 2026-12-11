@@ -19,7 +19,7 @@ import { useFileHandling } from './composables/useFileHandling'
 import { usePanelLayout } from './app/usePanelLayout'
 import { useSettings } from './composables/useSettings'
 import { formatCacheHitRate, formatContextUsage, formatTokenCount } from './tokenUsage'
-import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext } from './types'
+import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto } from './types'
 
 provide(chatFilePreview, api)
 
@@ -187,6 +187,29 @@ function handleSend(): void {
   void send()
 }
 
+// 审批卡片只渲染 + emit；决策调用由容器层执行（后端幂等：已终态直接返回既有记录）。
+async function decideApproval(approval: ToolApprovalDto, decision: 'approve' | 'deny'): Promise<void> {
+  const conversation = selectedConversation.value
+  if (!conversation || approval.state !== 0) return
+  try {
+    const updated = decision === 'approve'
+      ? await api.approveApproval(conversation.conversationId, approval.approvalId)
+      : await api.denyApproval(conversation.conversationId, approval.approvalId)
+    const index = conversation.approvals?.findIndex(item => item.approvalId === updated.approvalId) ?? -1
+    if (index >= 0 && conversation.approvals) conversation.approvals[index] = updated
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+function handleApprove(approval: ToolApprovalDto): void {
+  void decideApproval(approval, 'approve')
+}
+
+function handleDeny(approval: ToolApprovalDto): void {
+  void decideApproval(approval, 'deny')
+}
+
 const selectedAgent = computed(() => agents.value.find(agent => agent.agentId === selectedAgentId.value) || null)
 const routeMode = computed(() => connectionMode.value === 'engine'
   ? 'Engine 直连'
@@ -316,7 +339,7 @@ onBeforeUnmount(() => {
 
       <div class="workspace-grid" :class="{ 'context-collapsed': contextCollapsed }">
         <section class="chat-card">
-          <ChatMessages ref="chatMessagesRef" :messages="currentMessages" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" @suggest="message = $event" @download="downloadFile" @retry="retry" />
+          <ChatMessages ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
           <MessageComposer :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
         </section>
         <aside class="context-panel">

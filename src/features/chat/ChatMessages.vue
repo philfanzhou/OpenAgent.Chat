@@ -13,10 +13,16 @@ import { formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../
 import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity, ToolActivity } from '../../shared/contracts/types'
 import MarkdownContent from '../../shared/presentation/MarkdownContent.vue'
 import PlanChecklist from './PlanChecklist.vue'
+import ApprovalRequests from './ApprovalRequests.vue'
+import TurnReceipts from './TurnReceipts.vue'
+import type { ConversationTurnDto, ToolApprovalDto } from '../../shared/contracts/wire'
 
 const api = inject(chatFilePreview)!
 const props = defineProps<{
   messages: ConversationMessage[]
+  turns?: ConversationTurnDto[]
+  /** 当前会话的工具审批记录（含待批准与终态）。 */
+  approvals?: ToolApprovalDto[]
   contextSummaries?: ContextSummary[]
   loading: boolean
   currentUser: CurrentUserContext | null
@@ -32,6 +38,8 @@ const emit = defineEmits<{
   suggest: [value: string]
   download: [file: MessageFile]
   retry: []
+  approve: [approval: ToolApprovalDto]
+  deny: [approval: ToolApprovalDto]
 }>()
 
 const suggestions = [
@@ -382,7 +390,7 @@ defineExpose({ scrollToBottom })
 
 <template>
   <el-scrollbar ref="messagesScrollbar" class="messages" wrap-class="messages-wrap" v-loading="props.loading" @scroll="handleScroll" @wheel="handleWheel">
-    <div v-if="!props.messages.length" class="welcome">
+    <div v-if="!props.messages.length && !props.turns?.length" class="welcome">
       <div class="welcome-icon">O</div>
       <h1>今天想处理什么？</h1>
       <p>由 Router 自动选择最合适的 Agent，或在顶部手动指定。</p>
@@ -538,6 +546,8 @@ defineExpose({ scrollToBottom })
       </details>
     </div>
     </template>
+    <TurnReceipts v-if="props.turns?.length" :turns="props.turns" />
+    <ApprovalRequests v-if="props.approvals?.length" :approvals="props.approvals" @approve="emit('approve', $event)" @deny="emit('deny', $event)" />
   </el-scrollbar>
 
   <el-dialog v-model="filePreview.open" class="file-preview-dialog" append-to-body destroy-on-close :width="previewDialogWidth" top="6vh">

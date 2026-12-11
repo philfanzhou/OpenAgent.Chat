@@ -1,4 +1,4 @@
-export type ConversationStatus = 'Running' | 'Completed' | 'Failed' | 'Cancelled' | number
+export type ConversationStatus = 'Running' | 'Completed' | 'Failed' | 'Cancelled' | 'Interrupted' | number
 export type ConnectionMode = 'router' | 'engine'
 export const AUTO_AGENT_ID = '__auto__'
 
@@ -99,7 +99,45 @@ export interface FileAsset {
   createdAt: string
 }
 
+export interface ConversationTurnDto {
+  id: string
+  traceId: string
+  input: string
+  startedAt: string
+  state: 'running' | 'completed' | 'interrupted' | 'failed' | 'cancelled'
+  operations: {
+    id: string
+    name: string
+    state: 'pending' | 'completed' | 'error'
+    result?: string | null
+  }[]
+}
+
+/** 工具审批记录（后端 ToolApprovalDto 的 wire 形态，camelCase）。 */
+export interface ToolApprovalDto {
+  approvalId: string
+  tenantId?: string
+  userId?: string
+  conversationId?: string
+  /** 产生该审批的轮次追溯键（X-Trace-Id），历史记录可能缺失。 */
+  turnId?: string
+  toolName: string
+  callId?: string
+  /** 能力域构造的 JSON 预览字符串（如 send_email 的 {to,cc,subject,body}），展示时按需 pretty-print。 */
+  previewJson: string
+  /** 数字枚举（与轮次的字符串状态不同）：0=Pending 1=Approved 2=Denied 3=Timeout 4=Cancelled。 */
+  state: number
+  /** 数字枚举：0=NotExecuted 1=Executed 2=Failed。 */
+  execution: number
+  createdAt: string
+  expiresAt?: string | null
+  decidedBy?: string | null
+  decidedAt?: string | null
+  executionError?: string | null
+}
+
 export interface ConversationRecordDto {
+  turns?: ConversationTurnDto[]
   conversationId: string
   tenantId: string
   userId: string
@@ -356,6 +394,11 @@ export interface StreamEvent {
   toolName?: string
   toolCallId?: string
   toolArguments?: unknown
+  /** approval_requested / approval_resolved 事件字段。 */
+  approvalId?: string
+  expiresAt?: string | null
+  /** 字符串状态名（Approved/Denied/Timeout/Cancelled），仅 approval_resolved 携带。 */
+  approvalState?: string
   conversationId?: string
   error?: { title?: string; detail?: string; traceId?: string; code?: string }
   usage?: TokenUsage | null
