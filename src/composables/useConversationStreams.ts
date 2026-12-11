@@ -52,6 +52,13 @@ export function useConversationStreams(
     return state
   }
 
+  /** Releases the conversation index entry, but only when it still points at the given request. */
+  function releaseConversationIndex(state: MutableConversationStreamState, requestId: string): void {
+    if (requestsByConversation.get(state.conversationId) === requestId) {
+      requestsByConversation.delete(state.conversationId)
+    }
+  }
+
   function remap(requestId: string, conversationId: string): void {
     const state = streamsByRequest.get(requestId)
     if (!state || state.conversationId === conversationId) return
@@ -61,9 +68,7 @@ export function useConversationStreams(
       throw new Error('The persisted conversation already has an active request')
     }
 
-    if (requestsByConversation.get(state.conversationId) === requestId) {
-      requestsByConversation.delete(state.conversationId)
-    }
+    releaseConversationIndex(state, requestId)
     state.conversationId = conversationId
     requestsByConversation.set(conversationId, requestId)
   }
@@ -73,9 +78,7 @@ export function useConversationStreams(
     if (!state) return
 
     streamsByRequest.delete(requestId)
-    if (requestsByConversation.get(state.conversationId) === requestId) {
-      requestsByConversation.delete(state.conversationId)
-    }
+    releaseConversationIndex(state, requestId)
     state.resolveSettled()
   }
 

@@ -36,6 +36,11 @@ export function isHtmlFile(mediaType: string, fileName?: string): boolean {
     || (mediaType === 'text/plain' && (lower.endsWith('.html') || lower.endsWith('.htm')))
 }
 
+/** Text preview support, excluding HTML attachments that are rendered in a sandboxed iframe instead. */
+function isPlainTextPreview(mediaType: string, fileName?: string): boolean {
+  return isTextPreview(mediaType) && !isHtmlFile(mediaType, fileName)
+}
+
 /**
  * 已解析的 markdown 图片 blob URL。键为 `${messageId}|${selfObjectKey ?? ''}|${src}`：
  * messageId 全局唯一可省 conversationId；selfObjectKey 区分同一引用在不同 md 基准下的解析结果。
@@ -90,7 +95,7 @@ export async function toMessageFile(item: PendingFile): Promise<MessageFile> {
     previewUrl: asset.mediaType.startsWith('image/') || isHtmlFile(asset.mediaType, asset.fileName)
       ? URL.createObjectURL(item.file)
       : undefined,
-    previewText: isTextPreview(asset.mediaType) && !isHtmlFile(asset.mediaType, asset.fileName)
+    previewText: isPlainTextPreview(asset.mediaType, asset.fileName)
       ? await item.file.text()
       : undefined,
   }
@@ -140,7 +145,7 @@ export function useFileHandling(options: FileHandlingOptions) {
       try {
         if (file.mediaType.startsWith('image/')) {
           file.previewUrl = await api.loadFilePreview(file.fileId, conversation.conversationId)
-        } else if (isTextPreview(file.mediaType) && !isHtmlFile(file.mediaType, file.fileName)) {
+        } else if (isPlainTextPreview(file.mediaType, file.fileName)) {
           // HTML 附件不预取全文：预览弹窗内按需取 blob 并以沙箱 iframe 渲染。
           file.previewText = await api.readFileText(file.fileId, conversation.conversationId)
         }
