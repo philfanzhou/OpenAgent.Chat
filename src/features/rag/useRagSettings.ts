@@ -2,6 +2,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
 import type { AgentConfigEntity, RagInstanceConfig, RagTestResult } from '../../shared/contracts/types'
+import { createEmptyRagConfig } from '../../shared/ragConfig'
 import { api } from './api'
 
 export function createDefaultRag(): RagInstanceConfig {
@@ -38,7 +39,7 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   function toggleRagBinding(instance: RagInstanceConfig, enabled: boolean): void {
-    const current = config.value?.config.rag || { enabled: false, enabledRagInstanceIds: [], instances: [] }
+    const current = config.value?.config.rag || createEmptyRagConfig()
     const ids = new Set(current.enabledRagInstanceIds)
     if (enabled) ids.add(instance.id)
     else ids.delete(instance.id)
@@ -86,7 +87,7 @@ export function useRagSettings(options: SettingsOptions) {
       else ragInstances.value.push(saved)
       if (config.value) {
         config.value.config.rag = {
-          ...(config.value.config.rag || { enabled: false, enabledRagInstanceIds: [], instances: [] }),
+          ...(config.value.config.rag || createEmptyRagConfig()),
           instances: ragInstances.value.map(item => ({ ...item })),
           enabledRagInstanceIds: ragInstances.value.filter(item => item.enabled).map(item => item.id),
         }

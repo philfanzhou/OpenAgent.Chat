@@ -13,6 +13,7 @@ import { randomUuid } from '../shared/browserCrypto'
 import { isSafeConfigId } from '../shared/configId'
 import type { AgentConfigEntity, AgentSummary, ConnectionMode, McpServerConfig, SkillCatalogItem } from '../shared/contracts/types'
 import { AUTO_AGENT_ID } from '../shared/contracts/types'
+import { createEmptyRagConfig } from '../shared/ragConfig'
 
 export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'rag'
 
@@ -37,7 +38,7 @@ function createDefaultAgent(agentId: string, name: string): AgentConfigEntity {
     config: {
       instructions: '',
       mcp: { servers: [] },
-      rag: { enabled: false, enabledRagInstanceIds: [], instances: [] },
+      rag: createEmptyRagConfig(),
       skills: { enabledSkills: [], instances: [] },
     },
   }
@@ -189,7 +190,7 @@ export function useSettings(options: SettingsOptions) {
     config.value.agentId = agentId
     syncCapabilityDraftsToAgent()
     config.value.config.rag = {
-      ...(config.value.config.rag || { enabled: false, enabledRagInstanceIds: [], instances: [] }),
+      ...(config.value.config.rag || createEmptyRagConfig()),
       enabledRagInstanceIds: [...(config.value.config.rag?.enabledRagInstanceIds || [])],
       instances: ragInstances.value.map(item => ({ ...item })),
     }
