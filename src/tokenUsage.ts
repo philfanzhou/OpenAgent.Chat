@@ -39,6 +39,10 @@ export function formatTokenBreakdown(usage?: TokenUsage | null): string | undefi
 }
 
 const CJK_CHARACTER = /[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]/
+/** CJK 字符的平均 token 数 (0.75)。 */
+const CJK_TOKENS_PER_CHAR = 0.75
+/** 非 CJK 字符每个 token 覆盖的字符数 (4)。 */
+const OTHER_CHARS_PER_TOKEN = 4
 
 /**
  * 粗略 token 估算：CJK ≈0.75 token/字符（约 1.3 字符/token），
@@ -51,7 +55,7 @@ export function estimateTokens(text: string): number {
     total += 1
     if (CJK_CHARACTER.test(character)) cjk += 1
   }
-  return Math.ceil(cjk * 0.75 + (total - cjk) / 4)
+  return Math.ceil(cjk * CJK_TOKENS_PER_CHAR + (total - cjk) / OTHER_CHARS_PER_TOKEN)
 }
 
 export function summarizeConversationUsage(messages: ConversationMessage[]): ConversationUsageSummary {
