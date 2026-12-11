@@ -400,7 +400,6 @@ html[data-theme='dark'] .el-loading-mask { background: rgba(33, 33, 33, .6); }
 .table-status.muted i { background: var(--text-faint); }
 
 /* Resource avatar variants */
-.resource-avatar,
 .binding-icon {
   display: grid;
   flex: 0 0 auto;
@@ -409,7 +408,6 @@ html[data-theme='dark'] .el-loading-mask { background: rgba(33, 33, 33, .6); }
   font-size: 12px;
   font-weight: 700;
 }
-.agent-avatar { color: #fff; background: var(--text); }
 .mcp-avatar { color: var(--accent-hover); background: var(--accent-soft); }
 .skill-avatar { color: var(--warn); background: var(--warn-soft); }
 .rag-avatar { color: #5c83c8; background: #eaf2ff; }
