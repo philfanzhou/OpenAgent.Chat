@@ -1,36 +1,38 @@
 import { jsonInit, request, uploadForm } from '../../shared/api/http'
 import type { SkillCatalogItem, SkillInstanceConfig, SkillPackageInstallResponse } from '../../shared/contracts/types'
 
+const root = '/api/v1/admin/skills'
+
 export const api = {
   uploadSkillPackage(agentId: string, file: File): Promise<SkillPackageInstallResponse> {
-    return uploadForm<SkillPackageInstallResponse>(`/api/v1/admin/skills/${encodeURIComponent(agentId)}/packages`, file)
+    return uploadForm<SkillPackageInstallResponse>(`${root}/${encodeURIComponent(agentId)}/packages`, file)
   },
 
   uploadSkillCatalog(file: File): Promise<{ skill: SkillInstanceConfig; storage: string }> {
-    return uploadForm<{ skill: SkillInstanceConfig; storage: string }>('/api/v1/admin/skills/packages', file)
+    return uploadForm<{ skill: SkillInstanceConfig; storage: string }>(`${root}/packages`, file)
   },
 
   deleteSkillCatalog(skillId: string): Promise<void> {
-    return request<void>(`/api/v1/admin/skills/${encodeURIComponent(skillId)}`, { method: 'DELETE' })
+    return request<void>(`${root}/${encodeURIComponent(skillId)}`, { method: 'DELETE' })
   },
 
   listSkills(): Promise<SkillCatalogItem[]> {
-    return request<SkillCatalogItem[]>('/api/v1/admin/skills')
+    return request<SkillCatalogItem[]>(root)
   },
 
   getSkill(skillId: string): Promise<SkillCatalogItem> {
-    return request<SkillCatalogItem>(`/api/v1/admin/skills/${encodeURIComponent(skillId)}`)
+    return request<SkillCatalogItem>(`${root}/${encodeURIComponent(skillId)}`)
   },
 
   getSkillSource(skillId: string): Promise<{ markdown: string }> {
-    return request<{ markdown: string }>(`/api/v1/admin/skills/${encodeURIComponent(skillId)}/source`)
+    return request<{ markdown: string }>(`${root}/${encodeURIComponent(skillId)}/source`)
   },
 
   updateSkillSource(skillId: string, markdown: string): Promise<SkillCatalogItem> {
-    return request<SkillCatalogItem>(`/api/v1/admin/skills/${encodeURIComponent(skillId)}/source`, jsonInit('PUT', { markdown }))
+    return request<SkillCatalogItem>(`${root}/${encodeURIComponent(skillId)}/source`, jsonInit('PUT', { markdown }))
   },
 
   deleteSkillPackage(agentId: string, skillId: string): Promise<void> {
-    return request<void>(`/api/v1/admin/skills/${encodeURIComponent(agentId)}/${encodeURIComponent(skillId)}`, { method: 'DELETE' })
+    return request<void>(`${root}/${encodeURIComponent(agentId)}/${encodeURIComponent(skillId)}`, { method: 'DELETE' })
   }
 }
