@@ -231,9 +231,8 @@ export function useSettings(options: SettingsOptions) {
     void loadConfig()
   }
 
-  function openSettings(panel: SettingsPanel): void {
-    activeSettings.value = panel
-    showSettings.value = true
+  // Panel lazy load: fetch the data a panel needs when it is opened or selected.
+  function loadPanelData(panel: string | number): void {
     if (panel === 'llm') void loadLlmProfiles()
     if (panel === 'mcp') void loadMcpProfiles()
     if (panel === 'skill') void loadSkillCatalog()
@@ -243,15 +242,15 @@ export function useSettings(options: SettingsOptions) {
     if (panel === 'rag') void loadConfig()
   }
 
+  function openSettings(panel: SettingsPanel): void {
+    activeSettings.value = panel
+    showSettings.value = true
+    loadPanelData(panel)
+  }
+
   function handleSettingsTabChange(name: string | number): void {
     if (name === 'runtime') void runtimeSettings.load()
-    if (name === 'llm') void loadLlmProfiles()
-    if (name === 'mcp') void loadMcpProfiles()
-    if (name === 'skill') void loadSkillCatalog()
-    if (name === 'agent') {
-      void loadConfig()
-    }
-    if (name === 'rag') void loadConfig()
+    loadPanelData(name)
   }
 
   function resetSettings(): void {
