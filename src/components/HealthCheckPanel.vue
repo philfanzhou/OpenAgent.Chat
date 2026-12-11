@@ -12,6 +12,9 @@ const checks = ref<CheckItem[]>([])
 const expanded = ref<Record<string, boolean>>({})
 const ranAt = ref('')
 
+/** 种子检查项在未执行检测时展示的固定文案。 */
+const PENDING_CHECK_DETAIL = '待检测'
+
 const groupMeta: Record<CheckGroup, { label: string; eyebrow: string }> = {
   services: { label: '服务连接', eyebrow: 'SERVICES' },
   infrastructure: { label: '基础设施', eyebrow: 'INFRASTRUCTURE' },
@@ -51,24 +54,29 @@ const runAtLabel = computed(() => {
   return `${Math.floor(hours / 24)} 天前（${formatRunAt(ranAt.value)}）`
 })
 
+/** 构造一个待检测状态的种子检查项。 */
+function pendingItem(key: string, group: CheckGroup, name: string): CheckItem {
+  return { key, group, name, detail: PENDING_CHECK_DETAIL, status: 'idle' }
+}
+
 function seeded(): CheckItem[] {
   const services: CheckItem[] = [
-    { key: 'engine', group: 'services', name: 'Engine 服务', detail: '待检测', status: 'idle' },
+    pendingItem('engine', 'services', 'Engine 服务'),
     ...(mode.value === 'router'
-      ? [{ key: 'router', group: 'services' as CheckGroup, name: 'Router 服务', detail: '待检测', status: 'idle' as CheckStatus }]
+      ? [pendingItem('router', 'services', 'Router 服务')]
       : []),
-    { key: 'identity', group: 'services', name: '认证身份', detail: '待检测', status: 'idle' },
+    pendingItem('identity', 'services', '认证身份'),
   ]
   const infra: CheckItem[] = [
-    { key: 'redis', group: 'infrastructure', name: 'Redis', detail: '待检测', status: 'idle' },
-    { key: 'database', group: 'infrastructure', name: 'PostgreSQL', detail: '待检测', status: 'idle' },
-    { key: 'file-storage', group: 'infrastructure', name: '文件存储', detail: '待检测', status: 'idle' },
+    pendingItem('redis', 'infrastructure', 'Redis'),
+    pendingItem('database', 'infrastructure', 'PostgreSQL'),
+    pendingItem('file-storage', 'infrastructure', '文件存储'),
   ]
   const data: CheckItem[] = [
-    { key: 'agent-config', group: 'data', name: 'Agent 配置', detail: '待检测', status: 'idle' },
-    { key: 'catalog', group: 'data', name: 'Agent 目录', detail: '待检测', status: 'idle' },
-    { key: 'conversations', group: 'data', name: '会话存储', detail: '待检测', status: 'idle' },
-    { key: 'llm-config', group: 'data', name: '模型配置', detail: '待检测', status: 'idle' },
+    pendingItem('agent-config', 'data', 'Agent 配置'),
+    pendingItem('catalog', 'data', 'Agent 目录'),
+    pendingItem('conversations', 'data', '会话存储'),
+    pendingItem('llm-config', 'data', '模型配置'),
   ]
   return [...services, ...infra, ...data]
 }
