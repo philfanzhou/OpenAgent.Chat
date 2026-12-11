@@ -129,6 +129,11 @@ export function useAuthentication(options: AuthenticationOptions) {
     return renewInFlight
   }
 
+  /** 统一改写地址栏 hash：保留当前路径，只替换 hash 部分。 */
+  function replaceLocationHash(hash: string): void {
+    window.history.replaceState(null, document.title, `${window.location.pathname}${hash}`)
+  }
+
   function showLogin(reason = ''): void {
     if (window.location.hash && window.location.hash !== LOGIN_HASH && window.location.hash !== '#/forbidden') {
       authReturnHash.value = sanitizeReturnHash(window.location.hash)
@@ -137,7 +142,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     clearRenewTimer()
     authView.value = 'login'
     authReason.value = reason
-    window.history.replaceState(null, document.title, `${window.location.pathname}${LOGIN_HASH}`)
+    replaceLocationHash(LOGIN_HASH)
   }
 
   async function establishSession(returnHash = WORKSPACE_HASH): Promise<void> {
@@ -154,7 +159,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     authReason.value = ''
     authView.value = 'workspace'
     statusText.value = '已连接'
-    window.history.replaceState(null, document.title, `${window.location.pathname}${sanitizeReturnHash(returnHash)}`)
+    replaceLocationHash(sanitizeReturnHash(returnHash))
     await options.loadWorkspace()
   }
 
@@ -242,7 +247,7 @@ export function useAuthentication(options: AuthenticationOptions) {
 
   function returnToWorkspace(): void {
     authView.value = 'workspace'
-    window.history.replaceState(null, document.title, `${window.location.pathname}${WORKSPACE_HASH}`)
+    replaceLocationHash(WORKSPACE_HASH)
   }
 
   function handleAuthenticationFailure(event: Event): void {
@@ -256,7 +261,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       })
     } else if (status === 403 && authView.value === 'workspace') {
       authView.value = 'forbidden'
-      window.history.replaceState(null, document.title, `${window.location.pathname}#/forbidden`)
+      replaceLocationHash('#/forbidden')
     }
   }
 
