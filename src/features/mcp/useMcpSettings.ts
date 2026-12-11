@@ -41,11 +41,14 @@ export function useMcpSettings(options: SettingsOptions) {
     || { name: id, url: '', type: 'Http' as const }))
 
   function toggleMcpBinding(server: McpServerConfig, enabled: boolean): void {
-    const ids = new Set(agentMcpIds.value)
-    if (enabled) ids.add(server.name)
-    else ids.delete(server.name)
-    agentMcpIds.value = [...ids]
-    if (enabled && !mcpServers.value.some(item => item.name.toLowerCase() === server.name.toLowerCase())) {
+    if (!enabled) {
+      removeMcpBinding(server.name)
+      return
+    }
+    if (!agentMcpIds.value.some(id => id.toLowerCase() === server.name.toLowerCase())) {
+      agentMcpIds.value = [...agentMcpIds.value, server.name]
+    }
+    if (!mcpServers.value.some(item => item.name.toLowerCase() === server.name.toLowerCase())) {
       mcpServers.value = [...mcpServers.value, server]
     }
   }
@@ -127,7 +130,7 @@ export function useMcpSettings(options: SettingsOptions) {
       mcpServers.value.splice(index, 1)
       selectedMcpIndex.value = mcpServers.value.length ? Math.min(index, mcpServers.value.length - 1) : -1
       if (selectedMcpIndex.value >= 0) selectMcp(selectedMcpIndex.value)
-      agentMcpIds.value = agentMcpIds.value.filter(id => id.toLowerCase() !== current.name.toLowerCase())
+      removeMcpBinding(current.name)
       ElMessage.success('MCP 配置已删除；已绑定的 Agent 需要重新选择配置')
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
