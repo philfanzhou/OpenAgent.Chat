@@ -1,266 +1,228 @@
 <script setup lang="ts">
-import { ElMessage } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
-import { ApiError } from '../../shared/api/http'
-import { roleAccessApi, type AgentRolePolicy, type RoleAccessConfiguration, type UserRoleAssignment } from './api'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import type { TableInstance } from 'element-plus'
+import type { UserRoleAssignment } from './api'
+import { useRoleAccess } from './useRoleAccess'
 
 const emit = defineEmits<{ accessChanged: [] }>()
+const state = useRoleAccess({ onChanged: () => emit('accessChanged') })
 
-const configuration = ref<RoleAccessConfiguration | null>(null)
-const roles = computed(() => configuration.value?.roles ?? [])
-const agents = computed(() => configuration.value?.agents ?? [])
-const selectedAgentId = ref('')
-const agentDraft = ref<AgentRolePolicy | null>(null)
-const roleName = ref('')
-const loadingConfig = ref(false)
-const configError = ref('')
+const {
+  pageSize, roles, agents, chips, activeChip, roleName, configuration, loadingConfiguration, configurationError,
+  summary, filter, pageIndex, users, hasMore, loadingUsers, usersError, selectedIds, knownTotal, savingUserId,
+  bulkRoleId, applyingBulk, invitationLogin, invitationRoleId, addingInvitation, newRoleName, creatingRole,
+  savingPolicyFor,
+  load, selectChip, search, setPage, setSelection, changeRole, applyBulkRole, removePending, addInvitation,
+  createRole, policyOf, editPolicy, isPolicyDirty, discardPolicyDraft, savePolicy,
+} = state
 
-const pageSize = 25
-const search = ref('')
-const page = ref({ users: [] as UserRoleAssignment[], search: '', offset: 0, hasMore: false })
-const loadingUsers = ref(false)
-const usersError = ref('')
-const editingUser = ref<UserRoleAssignment | null>(null)
-const userRoleId = ref('')
-const userEditorOpen = ref(false)
-const saving = ref<'role' | 'policy' | 'user' | null>(null)
-const editingDisabled = computed(() => !!saving.value || loadingConfig.value)
+const tableRef = ref<TableInstance>()
+const searchInput = ref('')
 
-const selectedPolicy = computed(() => configuration.value?.policies.find(policy => policy.agentId === selectedAgentId.value))
-const canSavePolicy = computed(() => {
-  const draft = agentDraft.value
-  if (!draft) return false
-  const saved = selectedPolicy.value
-  return draft.restricted !== (saved?.restricted ?? false)
-    || (draft.restricted && (draft.roleIds.length !== saved?.roleIds.length
-      || draft.roleIds.some(id => !saved?.roleIds.includes(id))))
+watch(() => filter.value.search, term => { searchInput.value = term })
+
+// 重新加载后行对象都换了一批，勾选状态随之清空，避免界面上的勾选与批量操作的目标不一致。
+watch(users, async () => {
+  await nextTick()
+  tableRef.value?.clearSelection()
 })
 
-function editAgent(agentId: string): void {
-  selectedAgentId.value = agentId
-  const saved = selectedPolicy.value
-  agentDraft.value = agentId
-    ? { restricted: saved?.restricted ?? false, roleIds: [...(saved?.roleIds ?? [])], revision: saved?.revision ?? 0 }
-    : null
+const emptyText = computed(() => {
+  if (filter.value.search) return '没有找到匹配的用户'
+  if (filter.value.unassigned) return '没有未分配角色的用户'
+  if (filter.value.roleId) return '这个角色还没有成员'
+  return '还没有登录过工作台或预分配的用户'
+})
+
+// 搜索时服务端不返回总数，先用“当前页 + 是否还有下一页”估算，翻页控件据此显示。
+const total = computed(() => state.knownTotal.value
+  ?? (pageIndex.value + 1) * pageSize + (hasMore.value ? 1 : 0))
+
+const agentLabel = (agent: { agentId: string; name?: string | null }): string =>
+  agent.name ? `${agent.name} · ${agent.agentId}` : agent.agentId
+
+const allowedRoles = (agentId: string): string[] => policyOf(agentId).roleIds
+
+// 用户名下方显示邮箱（没有邮箱时显示 SSO 用户 ID），与用户名相同时不重复显示。
+const userDetail = (user: UserRoleAssignment): string => {
+  const detail = user.email || user.subject || ''
+  return detail === user.username ? '' : detail
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : '请求失败，请重试。'
-}
-
-async function loadConfiguration(): Promise<void> {
-  loadingConfig.value = true
-  configError.value = ''
-  try {
-    configuration.value = await roleAccessApi.getConfiguration()
-    const previous = agents.value.find(agent => agent.agentId === selectedAgentId.value)
-    editAgent(previous?.agentId ?? agents.value[0]?.agentId ?? '')
-  } catch (error) {
-    configError.value = message(error)
-  } finally {
-    loadingConfig.value = false
-  }
-}
-
-async function loadUsers(offset: number, query = page.value.search): Promise<void> {
-  loadingUsers.value = true
-  usersError.value = ''
-  try {
-    page.value = { ...await roleAccessApi.listUsers(query, offset), offset, search: query }
-  } catch (error) {
-    usersError.value = message(error)
-  } finally {
-    loadingUsers.value = false
-  }
-}
-
-function searchUsers(): void {
-  if (!loadingUsers.value) void loadUsers(0, search.value.trim())
-}
-
-async function save(
-  kind: NonNullable<typeof saving.value>,
-  write: () => Promise<void>,
-  onConflict?: () => Promise<void>,
-): Promise<void> {
-  if (saving.value) return
-  saving.value = kind
-  try {
-    await write()
-  } catch (error) {
-    if (onConflict && error instanceof ApiError && error.status === 409) {
-      await onConflict()
-    } else {
-      ElMessage.error(message(error))
-    }
-  } finally {
-    saving.value = null
-  }
-}
-
-async function addRole(): Promise<void> {
-  const config = configuration.value
-  const name = roleName.value.trim()
-  if (!config || !name) return
-  await save('role', async () => {
-    config.roles.push(await roleAccessApi.createRole(name))
-    config.roles.sort((a, b) => a.name.localeCompare(b.name))
-    roleName.value = ''
-    ElMessage.success('角色已新增')
-  })
-}
-
-async function saveAgent(): Promise<void> {
-  const config = configuration.value
-  const draft = agentDraft.value
-  if (!config || !draft || !canSavePolicy.value) return
-  const agentId = selectedAgentId.value
-  const policy = { ...draft, roleIds: draft.restricted ? [...draft.roleIds] : [] }
-  await save('policy', async () => {
-    await roleAccessApi.savePolicy(agentId, policy)
-    config.policies = config.policies.filter(item => item.agentId !== agentId)
-    config.policies.push({ agentId, ...policy, revision: policy.revision + 1 })
-    editAgent(agentId)
-    emit('accessChanged')
-    ElMessage.success('Agent 权限已保存')
-  }, async () => {
-    await loadConfiguration()
-    ElMessage.error('Agent 权限已被更新，请核对最新配置后重新保存。')
-  })
-}
-
-function editUser(user: UserRoleAssignment): void {
-  editingUser.value = user
-  userRoleId.value = user.roleId ?? ''
-  userEditorOpen.value = true
-}
-
-async function saveUser(): Promise<void> {
-  const user = editingUser.value
-  if (!user) return
-  const roleId = userRoleId.value || null
-  await save('user', async () => {
-    await roleAccessApi.setUserRole(user, roleId)
-    page.value.users = page.value.users.map(item => item.id === user.id ? { ...item, roleId, revision: item.revision + 1 } : item)
-    userEditorOpen.value = false
-    emit('accessChanged')
-    ElMessage.success('用户角色已保存')
-  }, async () => {
-    userEditorOpen.value = false
-    await loadUsers(page.value.offset)
-    ElMessage.error('用户角色已被更新，请核对最新配置后重新编辑。')
-  })
-}
-
-function roleLabel(roleId: string | null): string {
-  return roles.value.find(role => role.id === roleId)?.name ?? '未分配'
-}
-
-onMounted(() => void Promise.all([loadConfiguration(), loadUsers(0)]))
+onMounted(() => void load())
 </script>
 
 <template>
-  <section class="settings-section" aria-label="用户与角色">
+  <section class="settings-section role-access" aria-label="用户与角色">
     <div class="section-heading">
       <div>
         <h3>用户与角色</h3>
-        <p>用户首次用企业 SSO 打开工作台后会出现在这里。每个用户可分配一个角色。</p>
+        <p>用户使用企业 SSO 登录工作台后出现在这里，直接在行内选择角色即可生效。尚未登录的同事可以先预分配，对方首次登录时自动获得角色。</p>
       </div>
-      <el-button :loading="loadingConfig || loadingUsers" :disabled="!!saving"
-        @click="loadConfiguration(); loadUsers(page.offset)">刷新</el-button>
+      <div class="section-actions">
+        <el-button :loading="loadingConfiguration || loadingUsers" @click="load()">刷新</el-button>
+      </div>
     </div>
 
-    <el-alert v-if="configError" :title="configError" type="error" :closable="false" show-icon />
-    <el-tabs v-if="configuration">
-      <el-tab-pane label="角色权限">
-        <el-form class="role-toolbar" label-position="top" @submit.prevent="addRole">
-          <el-form-item label="角色名称">
-            <el-input v-model="roleName" :maxlength="80" :disabled="!!saving" placeholder="例如 财务" />
-          </el-form-item>
-          <el-button type="primary" native-type="submit" :loading="saving === 'role'"
-            :disabled="!roleName.trim() || editingDisabled">新增角色</el-button>
-        </el-form>
-        <div v-if="roles.length" class="role-tags" aria-label="已有角色">
-          <el-tag v-for="role in roles" :key="role.id">{{ role.name }}</el-tag>
+    <el-alert v-if="configurationError" :title="configurationError" type="error" :closable="false" show-icon />
+
+    <template v-if="configuration">
+      <div class="role-filterbar">
+        <div class="role-chips" aria-label="按角色筛选用户">
+          <el-check-tag v-for="chip in chips" :key="chip.key" :checked="activeChip === chip.key"
+            @change="selectChip(chip.key)">
+            {{ chip.label }}<span v-if="chip.count !== null" class="role-chip-count">{{ chip.count }}</span>
+          </el-check-tag>
         </div>
-        <el-empty v-if="!agents.length" description="当前租户暂无 Agent" :image-size="48" />
-        <el-form v-else-if="agentDraft" label-position="top" @submit.prevent="saveAgent">
-          <el-form-item label="Agent">
-            <el-select :model-value="selectedAgentId" filterable :disabled="editingDisabled" @change="editAgent">
-              <el-option v-for="agent in agents" :key="agent.agentId" :value="agent.agentId"
-                :label="agent.name ? `${agent.name} · ${agent.agentId}` : agent.agentId" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="可见与可用范围">
-            <el-radio-group v-model="agentDraft.restricted" :disabled="editingDisabled">
-              <el-radio :value="false">当前租户所有用户</el-radio>
-              <el-radio :value="true">仅指定角色</el-radio>
-            </el-radio-group>
-          </el-form-item>
-          <el-form-item v-if="agentDraft.restricted" label="允许使用的角色">
-            <el-select v-model="agentDraft.roleIds" multiple filterable placement="top-start" :disabled="editingDisabled" placeholder="选择角色">
+        <form class="role-create" aria-label="新建角色" @submit.prevent="createRole">
+          <el-input v-model="newRoleName" :maxlength="80" :disabled="creatingRole" aria-label="新角色名称"
+            placeholder="新角色名称，例如 财务" />
+          <el-button native-type="submit" :loading="creatingRole" :disabled="!newRoleName.trim()">新建角色</el-button>
+        </form>
+      </div>
+      <p v-if="!roles.length" class="role-hint">
+        还没有角色。先新建一个角色，再分配给用户或用来限制 Agent 的访问范围。
+      </p>
+
+      <div class="role-toolbar">
+        <el-input v-model="searchInput" :maxlength="256" clearable aria-label="搜索用户"
+          placeholder="搜索用户名、邮箱或 SSO 用户 ID" @keyup.enter="search(searchInput)" @clear="search('')" />
+        <div v-if="selectedIds.length" class="role-bulk" role="group" aria-label="批量设置角色">
+          <span>已选 {{ selectedIds.length }} 人</span>
+          <el-select v-model="bulkRoleId" :disabled="applyingBulk" aria-label="批量设置的角色" placeholder="设为角色">
+            <el-option label="清除角色" value="" />
+            <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
+          </el-select>
+          <el-button type="primary" :loading="applyingBulk" @click="applyBulkRole">应用</el-button>
+        </div>
+      </div>
+
+      <el-alert v-if="usersError" :title="usersError" type="error" :closable="false" show-icon />
+      <el-table ref="tableRef" v-loading="loadingUsers" :data="users" row-key="id" :empty-text="emptyText"
+        @selection-change="setSelection($event.map((row: UserRoleAssignment) => row.id))">
+        <el-table-column type="selection" width="44" />
+        <el-table-column label="用户" min-width="220">
+          <template #default="{ row }">
+            <div class="role-user">
+              <span class="role-user-name">{{ row.username }}</span>
+              <el-tag v-if="row.pending" size="small" type="warning" effect="plain">待登录</el-tag>
+            </div>
+            <div v-if="row.pending" class="role-user-detail">尚未登录，首次登录后获得右侧的角色</div>
+            <div v-else-if="userDetail(row)" class="role-user-detail">{{ userDetail(row) }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="角色" min-width="190">
+          <template #default="{ row }">
+            <el-select :model-value="row.roleId ?? ''" :loading="savingUserId === row.id" placeholder="未分配"
+              :disabled="!!savingUserId || applyingBulk" :aria-label="`${row.username} 的角色`"
+              @change="changeRole(row, $event)">
+              <el-option v-if="!row.pending" label="未分配" value="" />
               <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
             </el-select>
-            <small class="form-help">留空时，当前租户的用户均无法在聊天中看到或使用此 Agent。</small>
-          </el-form-item>
-          <el-button type="primary" native-type="submit" :loading="saving === 'policy'"
-            :disabled="!canSavePolicy || editingDisabled">保存 Agent 权限</el-button>
-        </el-form>
-      </el-tab-pane>
+          </template>
+        </el-table-column>
+        <el-table-column label="SSO 用户 ID" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.subject || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ row }">
+            <el-button v-if="row.pending" link type="danger" :disabled="!!savingUserId || applyingBulk"
+              :aria-label="`删除对 ${row.username} 的预分配`" @click="removePending(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination class="role-pagination" layout="prev, pager, next" hide-on-single-page :total="total"
+        :page-size="pageSize" :current-page="pageIndex + 1" :disabled="loadingUsers || applyingBulk"
+        @current-change="setPage($event - 1)" />
 
-      <el-tab-pane label="用户角色">
-        <el-form class="role-toolbar" label-position="top" @submit.prevent="searchUsers">
-          <el-form-item label="搜索用户">
-            <el-input v-model="search" :maxlength="256" clearable placeholder="用户名或 SSO 用户 ID" />
-          </el-form-item>
-          <el-button native-type="submit" :loading="loadingUsers" :disabled="!!saving">搜索</el-button>
-        </el-form>
-        <el-alert v-if="usersError" :title="usersError" type="error" :closable="false" show-icon />
-        <el-table v-loading="loadingUsers" :data="page.users" row-key="id"
-          :empty-text="page.search ? '没有找到匹配的用户' : '暂无登录过工作台的 SSO 用户'">
-          <el-table-column prop="username" label="用户名" min-width="120" show-overflow-tooltip />
-          <el-table-column prop="subject" label="SSO 用户 ID" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="issuer" label="签发方" min-width="120" show-overflow-tooltip />
-          <el-table-column label="角色" min-width="90" show-overflow-tooltip>
-            <template #default="{ row }">{{ roleLabel(row.roleId) }}</template>
+      <div class="role-block">
+        <h4>为尚未登录的同事预分配</h4>
+        <p>填写对方的企业登录名或已验证的邮箱。对方首次登录工作台时自动获得所选角色，之后可以像其他用户一样在上方列表里修改。</p>
+        <form class="role-create" aria-label="添加预分配" @submit.prevent="addInvitation">
+          <el-input v-model="invitationLogin" :maxlength="256" :disabled="addingInvitation" aria-label="登录名或邮箱"
+            placeholder="登录名或邮箱，例如 wangwu 或 wangwu@corp.com" />
+          <el-select v-model="invitationRoleId" class="role-create-role" :disabled="addingInvitation || !roles.length"
+            aria-label="预分配的角色" :placeholder="roles.length ? '选择角色' : '请先新建角色'">
+            <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
+          </el-select>
+          <el-button type="primary" native-type="submit" :loading="addingInvitation"
+            :disabled="!invitationLogin.trim() || !invitationRoleId">添加预分配</el-button>
+        </form>
+        <p v-if="summary?.pending" class="role-hint">当前有 {{ summary.pending }} 条预分配在等待对方首次登录。</p>
+      </div>
+
+      <div class="role-block">
+        <h4>Agent 访问范围</h4>
+        <p>限制后，只有所选角色的用户能在聊天列表里看到并使用这个 Agent。修改后点击该行的「保存」才会生效。</p>
+        <el-empty v-if="!agents.length" description="当前租户暂无 Agent" :image-size="48" />
+        <el-table v-else :data="agents" row-key="agentId" empty-text="当前租户暂无 Agent">
+          <el-table-column label="Agent" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">{{ agentLabel(row) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="76">
-            <template #default="{ row }"><el-button link type="primary" :disabled="editingDisabled"
-              @click="editUser(row)">分配</el-button></template>
+          <el-table-column label="访问范围" min-width="170">
+            <template #default="{ row }">
+              <el-select :model-value="policyOf(row.agentId).restricted ? 'roles' : 'all'"
+                :disabled="savingPolicyFor === row.agentId" :aria-label="`${row.agentId} 的访问范围`"
+                @change="editPolicy(row.agentId, { restricted: $event === 'roles' })">
+                <el-option label="所有用户" value="all" />
+                <el-option label="仅指定角色" value="roles" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="允许的角色" min-width="250">
+            <template #default="{ row }">
+              <template v-if="policyOf(row.agentId).restricted">
+                <el-select :model-value="allowedRoles(row.agentId)" multiple filterable collapse-tags
+                  collapse-tags-tooltip :disabled="savingPolicyFor === row.agentId || !roles.length"
+                  :aria-label="`${row.agentId} 允许的角色`" :placeholder="roles.length ? '选择角色' : '请先新建角色'"
+                  @update:model-value="editPolicy(row.agentId, { roleIds: $event })">
+                  <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
+                </el-select>
+                <div v-if="!allowedRoles(row.agentId).length" class="role-warning">留空表示所有用户都不能使用这个 Agent。</div>
+              </template>
+              <span v-else class="role-hint">所有已登录用户</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="130">
+            <template #default="{ row }">
+              <el-button link type="primary" :loading="savingPolicyFor === row.agentId"
+                :disabled="!isPolicyDirty(row.agentId) || !!savingPolicyFor" @click="savePolicy(row.agentId)">保存</el-button>
+              <el-button v-if="isPolicyDirty(row.agentId)" link :disabled="!!savingPolicyFor"
+                @click="discardPolicyDraft(row.agentId)">撤销</el-button>
+            </template>
           </el-table-column>
         </el-table>
-        <div v-if="page.offset || page.hasMore" class="role-pagination">
-          <el-button :disabled="!page.offset || loadingUsers || !!saving" @click="loadUsers(page.offset - pageSize)">上一页</el-button>
-          <span>第 {{ page.offset / pageSize + 1 }} 页</span>
-          <el-button :disabled="!page.hasMore || loadingUsers || !!saving" @click="loadUsers(page.offset + pageSize)">下一页</el-button>
-        </div>
-      </el-tab-pane>
-    </el-tabs>
-  </section>
-
-  <el-dialog v-model="userEditorOpen" append-to-body width="min(480px, calc(100vw - 32px))"
-    title="分配用户角色" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
-    <el-form v-if="editingUser" label-position="top" @submit.prevent="saveUser">
-      <el-form-item label="用户">{{ editingUser.username }} · {{ editingUser.subject }}</el-form-item>
-      <el-form-item label="角色">
-        <el-select v-model="userRoleId" :empty-values="[null, undefined]" :disabled="!!saving">
-          <el-option label="未分配" value="" />
-          <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
-        </el-select>
-      </el-form-item>
-    </el-form>
-    <template #footer>
-      <el-button :disabled="!!saving" @click="userEditorOpen = false">取消</el-button>
-      <el-button type="primary" :loading="saving === 'user'"
-        :disabled="!editingUser || userRoleId === (editingUser.roleId ?? '')" @click="saveUser">保存角色</el-button>
+        <p class="role-hint">启用了自动路由的环境，请保持意图 Agent 对所有用户可用，否则没有对应角色的用户连普通对话也会被拒绝。</p>
+      </div>
     </template>
-  </el-dialog>
+  </section>
 </template>
 
 <style scoped>
-.role-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 12px 0; }
-.role-toolbar :deep(.el-form-item) { flex: 0 1 290px; margin: 0; }
-.role-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
-.role-pagination { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
-.form-help { flex-basis: 100%; }
+.role-filterbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 10px; }
+.role-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.role-chip-count { margin-left: 6px; color: var(--text-faint); font-size: 12px; }
+.role-create { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.role-create .el-input { flex: 0 1 280px; }
+.role-create-role { flex: 0 1 200px; }
+/* 筛选栏里的表单按一行排布：换行容器的固有宽度只算最宽的子元素，按钮会被挤到下一行。 */
+.role-filterbar .role-create { flex-wrap: nowrap; }
+.role-filterbar .role-create .el-input { flex: 0 1 240px; }
+@media (max-width: 900px) {
+  .role-filterbar .role-create { flex-wrap: wrap; }
+}
+.role-hint { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.role-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 10px; }
+.role-toolbar > .el-input { flex: 0 1 340px; }
+.role-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 13px; }
+.role-bulk .el-select { width: 170px; }
+.role-user { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.role-user-name { font-weight: 600; }
+.role-user-detail { color: var(--text-muted); font-size: 12px; }
+.role-pagination { justify-content: flex-end; margin-top: 12px; }
+.role-block { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--border); }
+.role-block h4 { margin: 0 0 4px; color: var(--text); font-size: 15px; font-weight: 600; }
+.role-block > p { margin: 0 0 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.role-warning { color: var(--danger); font-size: 12px; line-height: 1.5; }
+.role-access :deep(.el-table .el-select) { width: 100%; }
 </style>
