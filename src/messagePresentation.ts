@@ -1,3 +1,4 @@
+import { PLACEHOLDER_TOOL_NAME } from './shared/toolPlaceholder'
 import type { ContextSummary, ConversationMessage, MessageFile, PlanSnapshot, PlanStep, ProcessActivity, ToolActivity } from './types'
 
 const BYTES_PER_KB = 1024
@@ -57,7 +58,7 @@ export function buildDisplayMessages(messages: ConversationMessage[]): Conversat
       // 首行序号，推算值会小于服务端真实行号，停止/完成后的历史合并就会错位。
       assistant.sequence = message.sequence
       mergeToolIntoAssistant(assistant, {
-        name: message.toolName || '工具',
+        name: message.toolName || PLACEHOLDER_TOOL_NAME,
         callId: message.toolCallId,
         result: message.content,
       })
@@ -350,12 +351,12 @@ function matchToolActivity(tools: ToolActivity[], incoming: ToolActivity): numbe
   }
   if (incoming.result == null) return -1
   return tools.findIndex(tool => tool.result == null
-    && (incoming.name === '工具' || tool.name === '工具' || tool.name === incoming.name))
+    && (incoming.name === PLACEHOLDER_TOOL_NAME || tool.name === PLACEHOLDER_TOOL_NAME || tool.name === incoming.name))
 }
 
 function mergeTool(existing: ToolActivity, incoming: ToolActivity): ToolActivity {
   return {
-    name: existing.name === '工具' && incoming.name !== '工具' ? incoming.name : existing.name,
+    name: existing.name === PLACEHOLDER_TOOL_NAME && incoming.name !== PLACEHOLDER_TOOL_NAME ? incoming.name : existing.name,
     callId: existing.callId || incoming.callId,
     arguments: incoming.arguments ?? existing.arguments,
     result: incoming.result ?? existing.result,
