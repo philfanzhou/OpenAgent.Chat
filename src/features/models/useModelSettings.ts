@@ -2,6 +2,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, type Ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
 import type { LlmProviderProfile, LlmTestResult } from '../../shared/contracts/types'
+import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 
 export function createDefaultLlm(): LlmProviderProfile {
@@ -87,7 +88,7 @@ export function useModelSettings(options: SettingsOptions) {
       if (selectedLlmIndex.value >= 0) selectLlm(selectedLlmIndex.value)
       ElMessage.success('大模型配置已删除')
     } catch (error) {
-      if (error !== 'cancel' && error !== 'close') options.notifyError(error)
+      if (!isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
