@@ -3,6 +3,9 @@ import { randomUuid } from '../../shared/browserCrypto'
 import type { ConversationRecordDto, MessageFileMetadata, ToolApprovalDto } from '../../shared/contracts/wire'
 import type { ConversationMessage, ConversationRecord, MessageFile } from '../../shared/presentation/conversation'
 
+/** 本地会话标题的最大字符数。 */
+const LOCAL_TITLE_MAX_LENGTH = 40
+
 function normalizeConversation(record: ConversationRecordDto): ConversationRecord {
   return {
     ...record,
@@ -81,7 +84,7 @@ export function makeLocalConversation(agentId: string, message: string): Convers
     updatedAt: now,
     lastMessageAt: now,
     messageCount: 1,
-    title: message.slice(0, 40),
+    title: message.slice(0, LOCAL_TITLE_MAX_LENGTH),
     messages: [userMessage],
   }
 }
