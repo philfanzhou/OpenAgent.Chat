@@ -13,14 +13,20 @@ describe('streaming assistant content', () => {
     expect(output.join('')).toBe('first\nsecond')
   })
 
-  it('does not duplicate an existing line break', () => {
+  it.each([
+    ['first\n', 'second'],
+    ['first', '\nsecond'],
+    ['first\n', '\nsecond'],
+    ['', 'second'],
+  ])('preserves existing boundaries between %j and %j', (first, second) => {
     const output: string[] = []
     const state = createStreamingAssistantContentState()
 
-    enqueueAssistantContent(state, content => output.push(content), 'first\n')
+    enqueueAssistantContent(state, content => output.push(content), first)
     markAssistantPhaseBoundary(state)
-    enqueueAssistantContent(state, content => output.push(content), '\nsecond')
+    enqueueAssistantContent(state, content => output.push(content), '')
+    enqueueAssistantContent(state, content => output.push(content), second)
 
-    expect(output.join('')).toBe('first\n\nsecond')
+    expect(output.join('')).toBe(first + second)
   })
 })
