@@ -20,23 +20,26 @@ function settings() {
   return { state: useSettings(options), options }
 }
 
+function agentConfig(agentId = 'agent-1', name = 'Agent'): AgentConfigEntity {
+  return {
+    agentId, name, description: '', status: 0, currentVersion: '',
+    config: {
+      instructions: '', mcp: { servers: [] },
+      skills: { enabledSkills: [], instances: [] }, rag: { enabled: false, enabledRagInstanceIds: [], instances: [] },
+    },
+  }
+}
+
 beforeEach(() => vi.restoreAllMocks())
 
 describe('settings composition', () => {
   it('discards a stale loadConfig response after the selection moved on', async () => {
     const { state } = settings()
-    const entity = (id: string, name: string): AgentConfigEntity => ({
-      agentId: id, name, description: '', status: 0, currentVersion: '',
-      config: {
-        instructions: '', mcp: { servers: [] },
-        skills: { enabledSkills: [], instances: [] }, rag: { enabled: false, enabledRagInstanceIds: [], instances: [] }
-      },
-    })
     let releaseSlow: () => void = () => {}
     const gate = new Promise<void>(resolve => { releaseSlow = resolve })
     const spy = vi.spyOn(agentsApi, 'getAgentConfig')
-      .mockImplementationOnce(() => gate.then(() => entity('agent-1', 'Slow')))
-      .mockResolvedValueOnce(entity('agent-2', 'Fast'))
+      .mockImplementationOnce(() => gate.then(() => agentConfig('agent-1', 'Slow')))
+      .mockResolvedValueOnce(agentConfig('agent-2', 'Fast'))
 
     const slow = state.loadConfig('agent-1')
     await state.loadConfig('agent-2')
@@ -48,15 +51,39 @@ describe('settings composition', () => {
     expect(state.config.value?.agentId).toBe('agent-2')
     expect(state.config.value?.name).toBe('Fast')
   })
+  it('keeps one MCP binding when a legacy server differs only in case', async () => {
+    const { state } = settings()
+    const server = { name: 'Orders', url: 'http://mcp', type: 'Http' as const }
+    const config = agentConfig()
+    config.config.mcp = { enabledServerIds: ['orders', 'ORDERS'], servers: [server] }
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(config)
+    const lookup = vi.spyOn(mcpApi, 'getMcpProfile').mockRejectedValue(new Error('legacy only'))
+
+    await state.loadConfig()
+
+    expect(lookup).toHaveBeenCalledExactlyOnceWith('orders')
+    expect(state.boundMcpServers.value).toEqual([server])
+    state.toggleMcpBinding(server, true)
+    expect(state.agentMcpIds.value).toEqual(['orders'])
+    state.toggleMcpBinding(server, false)
+    expect(state.agentMcpIds.value).toEqual([])
+  })
+
+  it('ignores a pending edit after the settings are reset', async () => {
+    const { state } = settings()
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig())
+
+    const editing = state.editAgent('agent-1')
+    state.resetSettings()
+    await editing
+
+    expect(state.config.value).toBeNull()
+    expect(state.showAgentEditor.value).toBe(false)
+  })
+
   it('saves bindings selected in independent modules through the Agent configuration', async () => {
     const { state, options } = settings()
-    const config: AgentConfigEntity = {
-      agentId: 'agent-1', name: 'Agent', description: '', status: 0, currentVersion: '',
-      config: {
-        instructions: '', mcp: { servers: [] },
-        skills: { enabledSkills: [], instances: [] }, rag: { enabled: false, enabledRagInstanceIds: [], instances: [] }
-      },
-    }
+    const config = agentConfig()
     state.config.value = config
     state.toggleMcpBinding({ name: 'orders', url: 'http://mcp', type: 'Http' }, true)
     state.toggleSkillBinding({ skillId: 'reports', name: 'Reports', enabled: false }, true)

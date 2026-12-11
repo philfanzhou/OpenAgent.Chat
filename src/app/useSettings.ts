@@ -91,7 +91,6 @@ export function useSettings(options: SettingsOptions) {
       if ((options.connectionMode.value === 'engine' && options.selectedAgentId.value === AUTO_AGENT_ID)
         || (options.selectedAgentId.value !== AUTO_AGENT_ID && !refreshed.some(item => item.agentId === options.selectedAgentId.value))) {
         options.selectedAgentId.value = refreshed[0]?.agentId || ''
-        config.value = null
         // 兜底切换后必须清掉旧 Agent 的能力绑定草稿，否则旧绑定会写进新 Agent。
         handleAgentChange()
       }
@@ -120,26 +119,27 @@ export function useSettings(options: SettingsOptions) {
   // 否则编辑器会显示旧 Agent 的配置并可能把旧配置保存到错误的 agentId 上。
   let loadConfigRequestSeq = 0
 
-  async function loadConfig(agentId = options.selectedAgentId.value): Promise<void> {
-    if (!agentId || agentId === AUTO_AGENT_ID) return
+  async function loadConfig(agentId = options.selectedAgentId.value): Promise<boolean> {
+    if (!agentId || agentId === AUTO_AGENT_ID) return false
     const requestId = ++loadConfigRequestSeq
     try {
       const loadedConfig = await api.getAgentConfig(agentId)
-      const mcpIds = [...(loadedConfig.config.mcp?.enabledServerIds || [])]
-      for (const legacy of loadedConfig.config.mcp?.servers || []) {
-        if (!mcpIds.some(id => id.toLowerCase() === legacy.name.toLowerCase())) mcpIds.push(legacy.name)
+      if (requestId !== loadConfigRequestSeq) return false
+      const legacyServers = loadedConfig.config.mcp?.servers || []
+      const mcpIds: string[] = []
+      for (const id of [...(loadedConfig.config.mcp?.enabledServerIds || []), ...legacyServers.map(server => server.name)]) {
+        if (!mcpIds.some(existing => existing.toLowerCase() === id.toLowerCase())) mcpIds.push(id)
       }
       const [selectedMcps, selectedSkills] = await Promise.all([
         Promise.all(mcpIds.map(id => mcpApi.getMcpProfile(id).catch(() => null))),
         Promise.all(loadedConfig.config.skills.enabledSkills.map(id => skillApi.getSkill(id).catch(() => null))),
       ])
-      if (requestId !== loadConfigRequestSeq) return
+      if (requestId !== loadConfigRequestSeq) return false
       config.value = loadedConfig
       mcpServers.value = selectedMcps.filter((item): item is McpServerConfig => item !== null)
       skillCatalog.value = selectedSkills.filter((item): item is SkillCatalogItem => item !== null)
       agentMcpIds.value = mcpIds
-      for (const legacy of config.value.config.mcp?.servers || []) {
-        if (!agentMcpIds.value.includes(legacy.name)) agentMcpIds.value.push(legacy.name)
+      for (const legacy of legacyServers) {
         if (!mcpServers.value.some(item => item.name.toLowerCase() === legacy.name.toLowerCase())) mcpServers.value.push(legacy)
       }
       skillDraft.value = {
@@ -151,15 +151,17 @@ export function useSettings(options: SettingsOptions) {
       ragInstances.value = (config.value.config.rag?.instances || []).map(item => ({ ...item, enabled: enabledRagInstanceIds.size ? enabledRagInstanceIds.has(item.id) : item.enabled }))
       selectedRagIndex.value = ragInstances.value.length ? 0 : -1
       if (selectedRagIndex.value >= 0) selectRag(selectedRagIndex.value)
+      return true
     } catch (error) {
-      options.notifyError(error)
+      if (requestId === loadConfigRequestSeq) options.notifyError(error)
+      return false
     }
   }
 
   async function editAgent(agentId: string): Promise<void> {
     options.selectedAgentId.value = agentId
     handleAgentChange()
-    await loadConfig(agentId)
+    if (!await loadConfig(agentId)) return
     isNewAgent.value = false
     showAgentEditor.value = true
   }
@@ -170,9 +172,6 @@ export function useSettings(options: SettingsOptions) {
     handleAgentChange()
     config.value = createDefaultAgent(agentId, '')
     isNewAgent.value = true
-    mcpServers.value = []
-    skillDraft.value = { enabledSkills: [], instances: [] }
-    ragInstances.value = []
     showAgentEditor.value = true
   }
 
@@ -214,6 +213,7 @@ export function useSettings(options: SettingsOptions) {
   }
 
   function handleAgentChange(): void {
+    loadConfigRequestSeq++
     config.value = null
     agentMcpIds.value = []
     mcpServers.value = []
@@ -256,14 +256,11 @@ export function useSettings(options: SettingsOptions) {
 
   function resetSettings(): void {
     runtimeSettings.reset()
-    config.value = null
+    handleAgentChange()
     llmDraft.value = createDefaultLlm()
     llmProfiles.value = []
     mcpDraft.value = createDefaultMcp()
-    mcpServers.value = []
-    skillDraft.value = { enabledSkills: [], instances: [] }
     ragDraft.value = createDefaultRag()
-    ragInstances.value = []
     llmResult.value = null
     ragResult.value = null
     showAgentEditor.value = false
