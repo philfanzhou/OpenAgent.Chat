@@ -226,15 +226,13 @@ const previewFailed = ref(false)
 const previewTextCache = new Map<string, string>()
 const previewObjectUrls = new Map<string, string>()
 
-const previewIsMarkdown = computed(() => {
-  const file = filePreview.value.file
-  return !!file && isMarkdownFile(file.mediaType, file.fileName)
-})
+/** Whether the file matches the given mediaType/fileName check. */
+function matchesFileType(file: MessageFile | null, matches: (mediaType: string, fileName?: string) => boolean): boolean {
+  return !!file && matches(file.mediaType, file.fileName)
+}
 
-const previewIsHtml = computed(() => {
-  const file = filePreview.value.file
-  return !!file && isHtmlFile(file.mediaType, file.fileName)
-})
+const previewIsMarkdown = computed(() => matchesFileType(filePreview.value.file, isMarkdownFile))
+const previewIsHtml = computed(() => matchesFileType(filePreview.value.file, isHtmlFile))
 
 // HTML 报告信息密度更高，预览时弹窗加宽一档。
 const previewDialogWidth = computed(() => (previewIsHtml.value
