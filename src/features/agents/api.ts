@@ -1,16 +1,18 @@
 import { jsonInit, request } from '../../shared/api/http'
 import type { AgentConfigEntity, AgentSummary } from '../../shared/contracts/types'
 
+const root = '/api/v1/admin/agents'
+
 export const api = {
   listAgents(): Promise<AgentSummary[]> {
     return request<AgentSummary[]>('/api/v1/agent/agents')
   },
 
   getAgentConfig(id: string): Promise<AgentConfigEntity> {
-    return request<AgentConfigEntity>(`/api/v1/admin/agents/${encodeURIComponent(id)}`)
+    return request<AgentConfigEntity>(`${root}/${encodeURIComponent(id)}`)
   },
 
   saveAgentConfig(id: string, config: AgentConfigEntity): Promise<AgentConfigEntity> {
-    return request<AgentConfigEntity>(`/api/v1/admin/agents/${encodeURIComponent(id)}/config`, jsonInit('PUT', config))
+    return request<AgentConfigEntity>(`${root}/${encodeURIComponent(id)}/config`, jsonInit('PUT', config))
   }
 }
