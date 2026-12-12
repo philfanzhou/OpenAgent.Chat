@@ -1,7 +1,9 @@
+const FRONT_MATTER_DELIMITER = '---'
+
 export function parseSkillMarkdown(markdown: string): { name: string; description: string; body: string } | null {
   const lines = markdown.replace(/^\uFEFF/, '').split(/\r?\n/)
-  if (lines[0]?.trim() !== '---') return null
-  const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---')
+  if (lines[0]?.trim() !== FRONT_MATTER_DELIMITER) return null
+  const end = lines.findIndex((line, index) => index > 0 && line.trim() === FRONT_MATTER_DELIMITER)
   if (end < 0) return null
   const values = new Map<string, string>()
   for (const line of lines.slice(1, end)) {
@@ -14,5 +16,5 @@ export function parseSkillMarkdown(markdown: string): { name: string; descriptio
 }
 
 export function composeSkillMarkdown(name: string, description: string, instructions: string): string {
-  return `---\nname: ${name.trim()}\ndescription: ${description.trim()}\n---\n\n${instructions}`
+  return `${FRONT_MATTER_DELIMITER}\nname: ${name.trim()}\ndescription: ${description.trim()}\n${FRONT_MATTER_DELIMITER}\n\n${instructions}`
 }
