@@ -2,6 +2,8 @@ import { send } from '../../shared/api/http'
 import type { StreamEvent } from '../../shared/contracts/types'
 import { parseSseBlock } from '../../shared/streaming/parseSseBlock'
 
+const root = '/api/v1/agent'
+
 async function* readStream(response: Response): AsyncGenerator<StreamEvent> {
   if (!response.body) throw new Error('Engine 未返回流式响应')
   const selectedAgentId = response.headers.get('X-OpenAgent-Selected-Agent-Id')
@@ -40,7 +42,7 @@ export const api = {
     signal?: AbortSignal,
     runtimeId?: string,
   ): AsyncGenerator<StreamEvent> {
-    const response = await send('/api/v1/agent/chat/stream', {
+    const response = await send(`${root}/chat/stream`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -57,12 +59,12 @@ export const api = {
   },
 
   async *resumeChat(conversationId: string, signal?: AbortSignal): AsyncGenerator<StreamEvent> {
-    const response = await send(`/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/stream`, { signal })
+    const response = await send(`${root}/conversations/${encodeURIComponent(conversationId)}/stream`, { signal })
     // 204 means the producer has already finalized; callers load its persisted result.
     if (response.status !== 204) yield* readStream(response)
   },
 
   async cancelChat(conversationId: string): Promise<void> {
-    await send(`/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/cancel`, { method: 'POST' })
+    await send(`${root}/conversations/${encodeURIComponent(conversationId)}/cancel`, { method: 'POST' })
   },
 }
