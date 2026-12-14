@@ -47,7 +47,8 @@ function isPlainTextPreview(mediaType: string, fileName?: string): boolean {
  */
 const markdownImageUrls = ref(new Map<string, string>())
 
-function imageCacheKey(messageId: string, selfObjectKey: string | undefined, src: string): string {
+/** 构造 markdown 图片缓存键：键为 `${messageId}|${selfObjectKey ?? ''}|${src}`。 */
+export function markdownImageCacheKey(messageId: string, selfObjectKey: string | undefined, src: string): string {
   return `${messageId}|${selfObjectKey ?? ''}|${src}`
 }
 
@@ -71,7 +72,7 @@ async function resolveConversationImages(conversation: ConversationRecord): Prom
         siblingFiles: [...(message.files || []), ...conversationFiles],
       })
       await Promise.all(refs.map(async ref => {
-        const key = imageCacheKey(message.messageId, source.selfObjectKey, ref)
+        const key = markdownImageCacheKey(message.messageId, source.selfObjectKey, ref)
         if (markdownImageUrls.value.has(key)) return
         try {
           const url = await resolver.resolve(ref)

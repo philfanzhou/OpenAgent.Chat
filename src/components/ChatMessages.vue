@@ -3,7 +3,7 @@ import { ElMessage } from 'element-plus'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api'
 import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../compactionPresentation'
-import { isHtmlFile, isMarkdownFile, isTextPreview } from '../composables/useFileHandling'
+import { isHtmlFile, isMarkdownFile, isTextPreview, markdownImageCacheKey } from '../composables/useFileHandling'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from '../features/chat/queueNotice'
 import { isSelfContainedImageRef } from '../markdownAssets'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from '../messagePresentation'
@@ -189,7 +189,7 @@ function imageLookup(
   if (!cache?.size) return undefined
   return (src: string): string | undefined => {
     if (!src || isSelfContainedImageRef(src)) return undefined
-    const exact = cache.get(`${messageId}|${selfObjectKey ?? ''}|${src}`)
+    const exact = cache.get(markdownImageCacheKey(messageId, selfObjectKey, src))
     if (exact) return exact
     // Adjacent assistant messages are merged for display, so the cache may have
     // been populated with the original message id rather than the merged id.
