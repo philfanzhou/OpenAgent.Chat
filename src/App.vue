@@ -18,6 +18,7 @@ import { useFileHandling } from './composables/useFileHandling'
 import { usePanelLayout } from './composables/usePanelLayout'
 import { useSettings } from './composables/useSettings'
 import { shouldFallbackAgentSelection } from './shared/agentSelection'
+import { errorMessage } from './shared/errorMessage'
 import { formatCacheHitRate, formatContextUsage, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext } from './types'
 
@@ -206,7 +207,7 @@ watch(connectionMode, mode => {
 })
 
 function notifyError(error: unknown): void {
-  ElMessage.error(error instanceof Error ? error.message : '请求失败')
+  ElMessage.error(errorMessage(error, '请求失败'))
 }
 
 function applyTheme(): void {
