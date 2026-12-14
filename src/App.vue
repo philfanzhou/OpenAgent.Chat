@@ -188,7 +188,7 @@ watch(() => selectedConversation.value?.conversationId, (id, previous) => {
 
 const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
 const showInteractionDebug = ref(false)
-const { pending, busy, available, begin, confirm, returnToSource } = useMessageBranches({
+const { pending, busy: branchBusy, available, begin, confirm, returnToSource } = useMessageBranches({
   selected: selectedConversation,
   streaming: selectedConversationStreaming,
   model: selectedLlmProfileId,
@@ -337,7 +337,7 @@ onBeforeUnmount(() => {
 
       <div class="workspace-grid" :class="{ 'context-collapsed': contextCollapsed }">
         <section class="chat-card" :class="{ branched: selectedConversation?.branchSource }">
-          <el-button v-if="selectedConversation?.branchSource" text :disabled="busy" @click="returnToSource">
+          <el-button v-if="selectedConversation?.branchSource" text :disabled="branchBusy" @click="returnToSource">
             {{ actionNames[selectedConversation.branchSource.operation] }} · 返回原消息 ↗
           </el-button>
           <ChatMessages ref="chatMessagesRef" :can-branch="available" @branch="begin" @quote="message = quoteDraft(message, $event)" :messages="currentMessages" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" @suggest="message = $event" @download="downloadFile" @retry="retry" />
@@ -357,17 +357,17 @@ onBeforeUnmount(() => {
   </el-container>
 
   <el-dialog v-if="pending" :model-value="true" :title="actionNames[pending.source.operation]" width="min(520px, 94vw)"
-    :show-close="!busy" :close-on-click-modal="false" :close-on-press-escape="!busy" @close="pending = undefined">
+    :show-close="!branchBusy" :close-on-click-modal="false" :close-on-press-escape="!branchBusy" @close="pending = undefined">
     <p v-if="pending.source.operation === 'branch'">复制到所选消息为止的对话。原会话和工具记录保留，不会调用模型或工具。</p>
     <template v-else>
       <p>新分支保留这次提问之前的对话，排除原回答。确认后发送一次提问，可能再次执行外部操作。</p>
       <el-input v-model="pending.text" type="textarea" :rows="5" aria-label="待发送内容"
-        :readonly="pending.source.operation === 'regenerate' || busy" />
+        :readonly="pending.source.operation === 'regenerate' || branchBusy" />
     </template>
     <p>随分支保留的附件 · {{ pending.attachments.join('、') || '无' }}</p>
     <template #footer>
-      <el-button :disabled="busy" @click="pending = undefined">取消</el-button>
-      <el-button type="primary" :loading="busy" @click="confirm">{{ pending.source.operation === 'branch' ? '仅创建分支' : '确认并发送' }}</el-button>
+      <el-button :disabled="branchBusy" @click="pending = undefined">取消</el-button>
+      <el-button type="primary" :loading="branchBusy" @click="confirm">{{ pending.source.operation === 'branch' ? '仅创建分支' : '确认并发送' }}</el-button>
     </template>
   </el-dialog>
 

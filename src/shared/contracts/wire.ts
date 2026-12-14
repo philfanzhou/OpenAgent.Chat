@@ -107,8 +107,6 @@ export interface BranchSource {
 }
 
 export interface ConversationRecordDto {
-  branchSource?: BranchSource
-  turns?: { state: string; operations?: { state: string }[] }[]
   conversationId: string
   tenantId: string
   userId: string
@@ -126,6 +124,8 @@ export interface ConversationRecordDto {
   lastMessageAt: string
   messageCount: number
   title?: string
+  branchSource?: BranchSource
+  turns?: { state: string; operations?: { state: string }[] }[]
   messages?: ConversationMessageDto[]
   contextSummaries?: ContextSummaryDto[]
 }

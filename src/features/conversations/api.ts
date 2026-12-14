@@ -1,4 +1,4 @@
-import { getTenantId, jsonInit, request } from '../../shared/api/http'
+import { ApiError, getTenantId, jsonInit, request } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
 import type { BranchSource, ConversationRecordDto, MessageFileMetadata } from '../../shared/contracts/wire'
 import type { ConversationMessage, ConversationRecord, MessageFile } from '../../shared/presentation/conversation'
@@ -36,20 +36,25 @@ function toMessageFile(file: MessageFileMetadata): MessageFile {
 }
 
 export const api = {
-  createBranch(source: BranchSource, requestId: string) {
-    const { conversationId, messageId, operation } = source
-    return request<{ conversationId: string; source: BranchSource; created: boolean; fileIds?: string[] }>(
-      `/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/branches`,
-      jsonInit('POST', { messageId, operation, requestId }),
-    )
-  },
-
   listConversations(): Promise<ConversationRecord[]> {
     return request<ConversationRecordDto[]>('/api/v1/agent/conversations?skip=0&take=1000').then(records => records.map(normalizeConversation))
   },
 
   getConversation(id: string): Promise<ConversationRecord> {
     return request<ConversationRecordDto>(`/api/v1/agent/conversations/${encodeURIComponent(id)}`).then(normalizeConversation)
+  },
+
+  async createBranch(source: BranchSource, requestId: string) {
+    const { conversationId, messageId, operation } = source
+    try {
+      return await request<{ conversationId: string; source: BranchSource; created: boolean; fileIds?: string[] }>(
+        `/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/branches`,
+        jsonInit('POST', { messageId, operation, requestId }),
+      )
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) throw new Error('原会话不可访问，或当前服务尚不支持创建分支。')
+      throw error
+    }
   },
 
   deleteConversation(id: string): Promise<void> {
