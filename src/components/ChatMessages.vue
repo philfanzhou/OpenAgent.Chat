@@ -167,16 +167,8 @@ function formatTimestamp(value: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-function compactionDisplay(summary: ContextSummary) {
-  return buildCompactionDisplay(summary)
-}
-
-function compactionTokens(summary: ContextSummary) {
-  return buildCompactionTokenDisplay(summary)
-}
-
 function compactionBeforeTokenText(summary: ContextSummary): string {
-  const before = compactionTokens(summary).before
+  const before = buildCompactionTokenDisplay(summary).before
   return before == null ? '—' : `${formatTokenCount(before)} tokens`
 }
 
@@ -517,19 +509,19 @@ defineExpose({ scrollToBottom })
           <span class="context-summary-chevron" aria-hidden="true">›</span>
           <span class="context-summary-icon" aria-hidden="true">↻</span>
           <strong>{{ compactionTitle(item.contextSummary) }}</strong>
-          <span class="context-summary-brief">{{ compactionDisplay(item.contextSummary).trigger }} · {{ compactionDisplay(item.contextSummary).strategy }}</span>
+          <span class="context-summary-brief">{{ buildCompactionDisplay(item.contextSummary).trigger }} · {{ buildCompactionDisplay(item.contextSummary).strategy }}</span>
           <time>{{ formatTimestamp(item.contextSummary.lastCompressedAt) }}</time>
-          <span class="context-summary-status" :class="compactionStatusClass(item.contextSummary)">{{ compactionDisplay(item.contextSummary).status }}</span>
+          <span class="context-summary-status" :class="compactionStatusClass(item.contextSummary)">{{ buildCompactionDisplay(item.contextSummary).status }}</span>
         </summary>
         <div class="context-summary-expanded">
           <div v-if="!item.contextSummary.isRuntimeEvent" class="context-summary-meta">
             <span>范围 <strong>{{ item.contextSummary.originalStartSequence || '—' }}–{{ item.contextSummary.originalEndSequence || '—' }}</strong></span>
             <span>压缩前 <strong>{{ compactionBeforeTokenText(item.contextSummary) }}</strong></span>
-            <span>压缩后 <strong>{{ formatTokenCount(compactionTokens(item.contextSummary).after) }} tokens</strong></span>
-            <span>保留 <strong>{{ compactionTokens(item.contextSummary).retainedPercent }}</strong></span>
+            <span>压缩后 <strong>{{ formatTokenCount(buildCompactionTokenDisplay(item.contextSummary).after) }} tokens</strong></span>
+            <span>保留 <strong>{{ buildCompactionTokenDisplay(item.contextSummary).retainedPercent }}</strong></span>
           </div>
-          <div class="context-summary-body"><MarkdownContent :content="compactionDisplay(item.contextSummary).detail" /></div>
-          <small v-if="compactionDisplay(item.contextSummary).recovered" class="context-summary-recovered">原始历史已恢复，本次模型上下文未丢失。</small>
+          <div class="context-summary-body"><MarkdownContent :content="buildCompactionDisplay(item.contextSummary).detail" /></div>
+          <small v-if="buildCompactionDisplay(item.contextSummary).recovered" class="context-summary-recovered">原始历史已恢复，本次模型上下文未丢失。</small>
         </div>
       </details>
     </div>
