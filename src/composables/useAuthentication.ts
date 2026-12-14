@@ -151,6 +151,12 @@ export function useAuthentication(options: AuthenticationOptions) {
   async function establishSession(returnHash = WORKSPACE_HASH): Promise<void> {
     const user = await api.getCurrentUser()
     if (!user.isAuthenticated) throw new Error('服务端未建立已认证身份')
+    const previous = options.currentUser.value
+    if (previous && (previous.tenantId !== user.tenantId || previous.userId !== user.userId)) {
+      await options.cancelStreams('logout')
+      options.resetWorkspace()
+      options.closeSettings()
+    }
     options.currentUser.value = user
     if (user.tenantId) {
       tenantId.value = user.tenantId

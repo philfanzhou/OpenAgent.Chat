@@ -8,13 +8,18 @@ import { QUEUED_PLACEHOLDER, queueNoticeFor } from '../features/chat/queueNotice
 import { isSelfContainedImageRef } from '../markdownAssets'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from '../messagePresentation'
 import { prettyJsonText } from '../shared/prettyJson'
-import { formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../tokenUsage'
+import { reportedUsage, formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../tokenUsage'
 import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity, ToolActivity } from '../types'
 import MarkdownContent from './MarkdownContent.vue'
+import ApprovalRequests from '../features/chat/ApprovalRequests.vue'
+import TurnReceipts from '../features/chat/TurnReceipts.vue'
+import type { ConversationTurnDto, ToolApprovalDto } from '../shared/contracts/wire'
 import PlanChecklist from './PlanChecklist.vue'
 
 const props = defineProps<{
   messages: ConversationMessage[]
+  turns?: ConversationTurnDto[]
+  approvals?: ToolApprovalDto[]
   contextSummaries?: ContextSummary[]
   loading: boolean
   currentUser: CurrentUserContext | null
@@ -30,6 +35,8 @@ const emit = defineEmits<{
   suggest: [value: string]
   download: [file: MessageFile]
   retry: []
+  approve: [approval: ToolApprovalDto]
+  deny: [approval: ToolApprovalDto]
 }>()
 
 const suggestions = [
@@ -66,6 +73,7 @@ const timelineRows = computed<TimelineRow[]>(() => timelineItems.value.map(item 
       timestamp: item.summary.lastCompressedAt,
       contextSummary: item.summary,
     }))
+const receipts = computed(() => props.turns?.filter(turn => turn.state === 'interrupted' || turn.operations.length) ?? [])
 const displayMessages = computed(() => timelineRows.value
   .filter((item): item is ConversationMessage & { timelineKind: 'message' } => item.timelineKind === 'message'))
 
@@ -378,7 +386,7 @@ defineExpose({ scrollToBottom })
 
 <template>
   <el-scrollbar ref="messagesScrollbar" class="messages" wrap-class="messages-wrap" v-loading="props.loading" @scroll="handleScroll" @wheel="handleWheel">
-    <div v-if="!props.messages.length" class="welcome">
+    <div v-if="!props.messages.length && !props.turns?.length" class="welcome">
       <div class="welcome-icon">O</div>
       <h1>今天想处理什么？</h1>
       <p>由 Router 自动选择最合适的 Agent，或在顶部手动指定。</p>
@@ -468,7 +476,7 @@ defineExpose({ scrollToBottom })
         <div v-if="shouldShowRuntime(item) || shouldShowUsage(item)" class="message-usage" aria-label="运行时与 Token 用量">
           <span v-if="shouldShowRuntime(item)" class="message-model" :title="'实际运行时 ' + runtimeLabel(item)">{{ runtimeLabel(item) }}</span>
           <span v-if="item.modelId" class="message-model">{{ item.modelId }}</span>
-          <span :class="{ unavailable: !item.tokenUsage }">Token · {{ formatTokenUsage(item.tokenUsage) }}</span>
+          <span :class="{ unavailable: !reportedUsage(item) }">Token · {{ formatTokenUsage(reportedUsage(item)) }}</span>
           <small v-if="formatTokenBreakdown(item.tokenUsage)">{{ formatTokenBreakdown(item.tokenUsage) }}</small>
         </div>
 
@@ -534,6 +542,8 @@ defineExpose({ scrollToBottom })
       </details>
     </div>
     </template>
+    <TurnReceipts v-if="receipts.length" :turns="receipts" />
+    <ApprovalRequests v-if="props.approvals?.length" :approvals="props.approvals" @approve="emit('approve', $event)" @deny="emit('deny', $event)" />
   </el-scrollbar>
 
   <el-dialog v-model="filePreview.open" class="file-preview-dialog" append-to-body destroy-on-close :width="previewDialogWidth" top="6vh">

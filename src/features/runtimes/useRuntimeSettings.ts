@@ -15,10 +15,13 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
   const editing = ref(false)
   const saving = ref(false)
   const creating = ref(true)
-  async function load(): Promise<void> {
+  let revision = 0
+  async function load(includeManagement = true): Promise<void> {
+    const current = ++revision
     try {
-      const [saved, available] = await Promise.allSettled([runtimeApi.list(), runtimeApi.available()])
-      if (saved.status === 'rejected' && available.status === 'rejected') throw available.reason
+      const [saved, available] = await Promise.allSettled([includeManagement ? runtimeApi.list() : Promise.resolve([]), runtimeApi.available()])
+      if (current !== revision) return
+      if ((!includeManagement || saved.status === 'rejected') && available.status === 'rejected') throw available.reason
       profiles.value = saved.status === 'fulfilled' ? saved.value : []
       const preset = available.status === 'fulfilled' ? available.value : []
       selectableProfiles.value = [...profiles.value, ...preset.filter(profile => !profiles.value.some(saved => saved.id === profile.id))]
@@ -45,6 +48,6 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
       await load()
     } catch (error) { if (!isDialogDismiss(error)) notifyError(error) }
   }
-  function reset(): void { profiles.value = []; selectableProfiles.value = []; draft.value = fresh(); editing.value = false; creating.value = true }
+  function reset(): void { revision++; profiles.value = []; selectableProfiles.value = []; draft.value = fresh(); editing.value = false; creating.value = true }
   return { profiles, selectableProfiles, draft, editing, saving, creating, load, create, edit, save, remove, reset }
 }
