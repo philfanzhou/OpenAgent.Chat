@@ -10,6 +10,10 @@ const reauthenticationKey = 'openagent.auth.oidc-reauthentication-required'
 export const LOGIN_HASH = '#/login'
 export const WORKSPACE_HASH = '#/workspace'
 
+// Entropy size in bytes for the OIDC state parameter and PKCE code verifier.
+const OIDC_STATE_BYTES = 32
+const OIDC_VERIFIER_BYTES = 64
+
 interface OidcMetadata {
   authorization_endpoint: string
   token_endpoint: string
@@ -106,8 +110,8 @@ function postTokenRequest(endpoint: string, body: URLSearchParams): Promise<Resp
 export async function beginOidcLogin(config: AuthConfig, returnHash = WORKSPACE_HASH): Promise<void> {
   if (!config.oidc?.authority || !config.oidc.clientId) throw new Error('OIDC 登录尚未配置完成')
   const metadata = await loadMetadata(config.oidc.authority)
-  const state = randomUrlSafe(32)
-  const verifier = randomUrlSafe(64)
+  const state = randomUrlSafe(OIDC_STATE_BYTES)
+  const verifier = randomUrlSafe(OIDC_VERIFIER_BYTES)
   sessionStorage.setItem(stateKey, state)
   sessionStorage.setItem(verifierKey, verifier)
   rememberReturnHash(returnHash)
