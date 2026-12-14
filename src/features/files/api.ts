@@ -1,5 +1,30 @@
-import { fetchObjectUrl, send, uploadForm } from '../../shared/api/http'
+import { fetchObjectUrl, jsonInit, request, send, uploadForm } from '../../shared/api/http'
 import type { FileAsset } from '../../shared/contracts/types'
+import type { CatalogItem, CatalogSource } from './types'
+
+const base = '/api/v1/agent/files'
+
+export const fileCatalog = {
+  list(source: CatalogSource, keyword: string, skip: number, signal: AbortSignal) {
+    const query = new URLSearchParams({ source, keyword, skip: String(skip), take: '20' })
+    return request<{ items: CatalogItem[]; nextSkip?: number | null }>(base + '/catalog?' + query, { signal })
+  },
+  reference(fileId: string, conversationId?: string) {
+    return request<CatalogItem>(base + '/' + encodeURIComponent(fileId) + '/reference',
+      jsonInit('POST', { conversationId: conversationId ?? null }))
+  },
+  share(fileId: string, mode: string) {
+    return request<{ shareId: string; url: string; expiresAt: string }>(
+      base + '/' + encodeURIComponent(fileId) + '/share', jsonInit('POST', { mode }))
+  },
+  revoke(shareId: string) {
+    return request<void>(base + '/shares/' + encodeURIComponent(shareId), { method: 'DELETE' })
+  },
+  async content(fileId: string, signal: AbortSignal) {
+    const response = await send(base + '/catalog/' + encodeURIComponent(fileId) + '/content', { signal })
+    return response.blob()
+  },
+}
 
 function fileContentUrl(fileId: string, conversationId: string): string {
   return `/api/v1/agent/files/${encodeURIComponent(fileId)}/content?conversationId=${encodeURIComponent(conversationId)}`

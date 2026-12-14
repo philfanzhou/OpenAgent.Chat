@@ -55,6 +55,16 @@ describe('file handling', () => {
     expect(isHtmlFile(mediaType, fileName)).toBe(expected)
   })
 
+  it('sends a history reference as metadata without creating a local file or fetching it', async () => {
+    const create = vi.spyOn(URL, 'createObjectURL')
+    const asset = { fileName: 'a.png', fileId: 'id-a', mediaType: 'image/png', length: 512 }
+    const projected = await toMessageFile({
+      id: 'ref', state: 'ready', asset: { ...asset, source: 'outputs', createdAt: '2026-01-01T00:00:00Z' },
+    })
+    expect(projected).toEqual(asset)
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('creates an object URL for html previews without eager text', async () => {
     const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
 
@@ -74,6 +84,10 @@ describe('file handling', () => {
       mediaType: 'text/plain',
       previewText: 'hello',
     })
+  })
+
+  it('rejects a missing history reference instead of sending an empty file', async () => {
+    await expect(toMessageFile({ id: 'failed', state: 'failed' })).rejects.toThrow('文件尚未上传完成')
   })
 
   it('creates an object URL for image previews', async () => {

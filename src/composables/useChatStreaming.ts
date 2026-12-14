@@ -86,7 +86,8 @@ export function useChatStreaming(options: ChatStreamingOptions) {
     }
     const requestContent = content || '请处理我上传的文件'
     const isNewConversation = !options.selectedConversation.value
-    const uploaded = options.pendingFiles.value
+    const attachments = options.pendingFiles.value
+    const uploaded = attachments
       .map(item => item.asset)
       .filter((asset): asset is NonNullable<typeof asset> => asset != null)
     const requestedAgentId = resume?.agentId || (retryMessage ? options.selectedConversation.value?.agentId : undefined)
@@ -94,6 +95,8 @@ export function useChatStreaming(options: ChatStreamingOptions) {
         ? options.selectedConversation.value?.agentId
         : options.selectedAgentId.value)
     const local = resume || options.selectedConversation.value || makeLocalConversation(requestedAgentId || '', requestContent)
+    // Snapshot the sending draft before a new conversation ID triggers a selection change.
+    if (!resume && !retryMessage) clearDraft()
     if (isNewConversation) {
       local.messages = []
       local.messageCount = 0
@@ -152,16 +155,12 @@ export function useChatStreaming(options: ChatStreamingOptions) {
       // Tool rows can be folded into one display message, leaving sequence gaps.
       let sequence = conversation.messages.reduce((max, item) => Math.max(max, item.sequence || 0), 0)
       if (!resume && !rejectedByQueue) {
-        const messageFiles = retryMessage?.files ?? await Promise.all(options.pendingFiles.value.map(toMessageFile))
+        const messageFiles = retryMessage?.files ?? await Promise.all(attachments.map(toMessageFile))
         conversation.messages.push({
           messageId: randomUuid(), sequence: ++sequence,
           role: 'user', content: requestContent, timestamp: new Date().toISOString(),
           files: messageFiles,
         })
-        if (!retryMessage) {
-          message.value = ''
-          options.pendingFiles.value = []
-        }
       }
       if (!resume) {
         conversation.updatedAt = new Date().toISOString()

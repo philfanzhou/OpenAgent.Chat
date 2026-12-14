@@ -15,6 +15,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:search': [value: string]
+  files: []
   new: []
   settings: []
   logout: []
@@ -72,6 +73,12 @@ function formatTime(value: string): string {
         </svg>
       </button>
     </div>
+    <button class="file-center-entry" type="button" @click="emit('files')">
+      <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <path d="M2 5a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/>
+      </svg>
+      文件中心
+    </button>
     <el-input :model-value="props.search" clearable placeholder="搜索对话" class="search-input" @update:model-value="emit('update:search', $event)" />
     <div class="conversation-heading"><div><span class="section-label">对话</span><strong>{{ filteredConversations.length }}</strong></div><el-button text class="sidebar-refresh" :loading="props.loading" @click="emit('refresh')">同步</el-button></div>
     <el-scrollbar class="conversation-list" wrap-class="conversation-list-wrap">
@@ -101,3 +108,11 @@ function formatTime(value: string): string {
     <div class="sidebar-resize" @pointerdown="emit('resize-start', $event)" />
   </el-aside>
 </template>
+
+<style scoped>
+.file-center-entry {
+  display: flex; align-items: center; gap: 9px; padding: 9px 12px; margin-bottom: 8px;
+  border-radius: var(--r-sm); color: var(--text); background: transparent; border: 0; cursor: pointer;
+}
+.file-center-entry:hover { background: var(--bg-hover); }
+</style>

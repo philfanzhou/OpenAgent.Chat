@@ -87,6 +87,9 @@ async function resolveConversationImages(conversation: ConversationRecord): Prom
 export async function toMessageFile(item: PendingFile): Promise<MessageFile> {
   const asset = item.asset
   if (!asset) throw new Error('文件尚未上传完成')
+  if (!item.file) {
+    return { fileId: asset.fileId, fileName: asset.fileName, mediaType: asset.mediaType, length: asset.length }
+  }
   return {
     fileId: asset.fileId,
     fileName: asset.fileName,
@@ -122,19 +125,15 @@ export function useFileHandling(options: FileHandlingOptions) {
 
   async function uploadPendingFile(id: string): Promise<void> {
     const pending = pendingFiles.value.find(item => item.id === id)
-    if (!pending) return
+    if (!pending?.file) return
+    // Update the original draft even if the user navigates during upload.
     try {
-      const asset = await api.uploadFile(pending.file)
-      const current = pendingFiles.value.find(item => item.id === id)
-      if (!current) return
-      current.asset = asset
-      current.state = 'ready'
+      pending.asset = await api.uploadFile(pending.file)
+      pending.state = 'ready'
     } catch (error) {
-      const current = pendingFiles.value.find(item => item.id === id)
-      if (!current) return
-      current.state = 'failed'
-      current.error = error instanceof Error ? error.message : '上传失败'
-      options.notifyError(error)
+      pending.state = 'failed'
+      pending.error = error instanceof Error ? error.message : '上传失败'
+      if (pendingFiles.value.includes(pending)) options.notifyError(error)
     }
   }
 
