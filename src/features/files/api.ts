@@ -10,18 +10,18 @@ export const api = {
     return uploadForm<FileAsset>('/api/v1/agent/files', file)
   },
 
-  loadFilePreview(fileId: string, conversationId: string): Promise<string> {
-    return fetchObjectUrl(fileContentUrl(fileId, conversationId))
+  loadFilePreview(fileId: string, conversationId: string, signal?: AbortSignal): Promise<string> {
+    return fetchObjectUrl(fileContentUrl(fileId, conversationId), signal)
   },
 
-  async loadObjectPreview(objectKey: string, conversationId?: string): Promise<string> {
+  async loadObjectPreview(objectKey: string, conversationId?: string, signal?: AbortSignal): Promise<string> {
     const query = new URLSearchParams({ path: objectKey })
     if (conversationId) query.set('conversationId', conversationId)
-    return fetchObjectUrl(`/api/v1/agent/files/object?${query.toString()}`)
+    return fetchObjectUrl(`/api/v1/agent/files/object?${query.toString()}`, signal)
   },
 
-  async readFileText(fileId: string, conversationId: string): Promise<string> {
-    const response = await send(fileContentUrl(fileId, conversationId))
+  async readFileText(fileId: string, conversationId: string, signal?: AbortSignal): Promise<string> {
+    const response = await send(fileContentUrl(fileId, conversationId), { signal })
     return await response.text()
   },
 

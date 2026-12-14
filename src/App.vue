@@ -1,14 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, getCurrentInstance, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from './api'
 import ChatHeader from './components/ChatHeader.vue'
 import ChatMessages from './components/ChatMessages.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
-import InteractionDebugDialog from './components/InteractionDebugDialog.vue'
-import LoginPage from './components/LoginPage.vue'
 import MessageComposer from './components/MessageComposer.vue'
-import SettingsDialog from './app/SettingsDialog.vue'
 import { useAuthentication } from './composables/useAuthentication'
 import { useChatStreaming } from './composables/useChatStreaming'
 import { useConversationState } from './composables/useConversationState'
@@ -19,6 +16,21 @@ import { usePanelLayout } from './composables/usePanelLayout'
 import { useSettings } from './composables/useSettings'
 import { formatCacheHitRate, formatContextUsage, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext } from './types'
+
+const app = getCurrentInstance()!.appContext.app
+let controls: Promise<void> | undefined
+function prepareControls() {
+  return controls ??= import('./app/dialogControls').then(module => module.installDialogControls(app))
+}
+const LoginPage = defineAsyncComponent(() => import('./components/LoginPage.vue'))
+const SettingsDialog = defineAsyncComponent(async () => {
+  const [dialog] = await Promise.all([import('./app/SettingsDialog.vue'), prepareControls()])
+  return dialog
+})
+const InteractionDebugDialog = defineAsyncComponent(async () => {
+  const [dialog] = await Promise.all([import('./components/InteractionDebugDialog.vue'), prepareControls()])
+  return dialog
+})
 
 const agents = ref<AgentSummary[]>([])
 const currentUser = ref<CurrentUserContext | null>(null)
@@ -34,7 +46,7 @@ const { sidebarCollapsed, contextCollapsed, toggleSidebar, toggleContext, startS
 
 const authentication = useAuthentication({
   currentUser,
-  loadWorkspace: () => loadWorkspace(),
+  loadWorkspace: () => loadWorkspace(currentUser.value),
   resetWorkspace: () => resetWorkspace(),
   cancelStreams: async reason => {
     await Promise.allSettled(conversationStreams.cancelAll(reason))
@@ -117,18 +129,14 @@ const {
   pendingFiles,
   handleFilesChange,
   retryPendingFile,
-  hydrateFilePreviews,
   downloadFile,
   clearPendingFiles,
-  clearMarkdownImageCache,
-  markdownImageUrls,
 } = files
 
 const conversationState = useConversationState({
   selectedAgentId,
   selectedLlmProfileId,
   streams: conversationStreams,
-  hydrateFilePreviews,
   notifyError,
   onSelectedConversationDeleted: () => newConversation(),
   onConversationLoaded: conversation => {
@@ -168,7 +176,6 @@ const chatStreaming = useChatStreaming({
   selectedConversationStreaming,
   pendingFiles,
   streams: conversationStreams,
-  hydrateFilePreviews,
   replaceConversation,
   refreshConversations,
   notifyError,
@@ -232,22 +239,23 @@ function resetWorkspace(): void {
   agents.value = []
   selectedLlmProfileId.value = ''
   selectedRuntimeId.value = ''
+  showInteractionDebug.value = false
   resetConversations()
   clearPendingFiles()
-  clearMarkdownImageCache()
   message.value = ''
   resetSettings()
 }
 
-async function loadWorkspace(): Promise<void> {
+async function loadWorkspace(verified?: CurrentUserContext | null): Promise<void> {
   workspaceLoading.value = true
   try {
-    await settings.runtimeSettings.load()
+    const runtime = settings.runtimeSettings.load()
     const [agentResult, llmResult, conversationResult, userResult] = await Promise.allSettled([
       api.listAgents(),
       api.listLlmProfiles(),
       api.listConversations(),
-      api.getCurrentUser(),
+      verified ? Promise.resolve(verified) : api.getCurrentUser(),
+      runtime,
     ])
     if (agentResult.status === 'fulfilled') agents.value = agentResult.value
     else notifyError(agentResult.reason)
@@ -305,7 +313,7 @@ onBeforeUnmount(() => {
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
-    <ChatSidebar :conversations="conversations" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" @select="selectConversation" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
+    <ChatSidebar :conversations="conversations" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace()" @select="selectConversation" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
     <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar">›</button>
 
     <el-main class="main-panel">
@@ -313,7 +321,7 @@ onBeforeUnmount(() => {
 
       <div class="workspace-grid" :class="{ 'context-collapsed': contextCollapsed }">
         <section class="chat-card">
-          <ChatMessages ref="chatMessagesRef" :messages="currentMessages" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" @suggest="message = $event" @download="downloadFile" @retry="retry" />
+          <ChatMessages ref="chatMessagesRef" :messages="currentMessages" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" @suggest="message = $event" @download="downloadFile" @retry="retry" />
           <MessageComposer :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
         </section>
         <aside class="context-panel">
@@ -329,6 +337,6 @@ onBeforeUnmount(() => {
     </el-main>
   </el-container>
 
-  <SettingsDialog :context="settingsDialogContext" />
-  <InteractionDebugDialog v-model:open="showInteractionDebug" :conversation-id="selectedConversation?.conversationId ?? null" :conversation-title="selectedConversation?.title" />
+  <SettingsDialog v-if="showSettings && authView === 'workspace'" :context="settingsDialogContext" />
+  <InteractionDebugDialog v-if="showInteractionDebug && authView === 'workspace'" v-model:open="showInteractionDebug" :conversation-id="selectedConversation?.conversationId ?? null" :conversation-title="selectedConversation?.title" />
 </template>

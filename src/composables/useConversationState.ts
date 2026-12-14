@@ -14,7 +14,6 @@ interface ConversationStateOptions {
   selectedAgentId: Ref<string>
   selectedLlmProfileId: Ref<string>
   streams: ReturnType<typeof useConversationStreams>
-  hydrateFilePreviews: (conversation: ConversationRecord) => Promise<void>
   notifyError: (error: unknown) => void
   onSelectedConversationDeleted: () => void
   onConversationLoaded?: (conversation: ConversationRecord) => void
@@ -80,7 +79,6 @@ export function useConversationState(options: ConversationStateOptions) {
     } else {
       try {
         const detail = await api.getConversation(storedConversationId)
-        await options.hydrateFilePreviews(detail)
         if (selectedConversation.value || sessionStorage.getItem(selectedConversationStorageKey) !== storedConversationId) return
         selectedConversation.value = detail
         options.selectedAgentId.value = detail.agentId || options.selectedAgentId.value
@@ -97,7 +95,6 @@ export function useConversationState(options: ConversationStateOptions) {
     sessionStorage.setItem(selectedConversationStorageKey, item.conversationId)
     options.selectedAgentId.value = item.agentId || options.selectedAgentId.value
     if (options.streams.isStreaming(item.conversationId) || (item.messages?.length && item.status !== 'Running')) {
-      await options.hydrateFilePreviews(item)
       options.onConversationLoaded?.(item)
       return
     }
@@ -105,7 +102,6 @@ export function useConversationState(options: ConversationStateOptions) {
     conversationDetailRequests.set(item.conversationId, requestId)
     try {
       const detail = await api.getConversation(item.conversationId)
-      await options.hydrateFilePreviews(detail)
       if (conversationDetailRequests.get(item.conversationId) !== requestId
         || options.streams.isStreaming(item.conversationId)) return
       replaceConversation(detail, item.conversationId)
