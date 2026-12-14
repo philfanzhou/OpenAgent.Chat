@@ -103,6 +103,14 @@ export function useSkillSettings(options: SettingsOptions) {
     showSkillTextEditor.value = true
   }
 
+  /** 用解析成功的 SKILL.md 内容回填表单模式编辑器字段。 */
+  function applyParsedSkill(parsed: NonNullable<ReturnType<typeof parseSkillMarkdown>>): void {
+    skillEditorName.value = parsed.name
+    skillEditorDescription.value = parsed.description
+    skillEditorInstructions.value = parsed.body
+    skillEditorMode.value = 'form'
+  }
+
   function switchSkillEditorMode(): void {
     if (skillEditorMode.value === 'form') {
       skillMarkdownDraft.value = currentSkillMarkdown()
@@ -114,10 +122,7 @@ export function useSkillSettings(options: SettingsOptions) {
       ElMessage.warning('当前 Markdown 无法解析，请修正 frontmatter 或继续使用源码模式')
       return
     }
-    skillEditorName.value = parsed.name
-    skillEditorDescription.value = parsed.description
-    skillEditorInstructions.value = parsed.body
-    skillEditorMode.value = 'form'
+    applyParsedSkill(parsed)
   }
 
   async function editSkill(skill: SkillCatalogItem): Promise<void> {
@@ -127,10 +132,7 @@ export function useSkillSettings(options: SettingsOptions) {
       skillMarkdownDraft.value = source.markdown
       const parsed = parseSkillMarkdown(source.markdown)
       if (parsed) {
-        skillEditorName.value = parsed.name
-        skillEditorDescription.value = parsed.description
-        skillEditorInstructions.value = parsed.body
-        skillEditorMode.value = 'form'
+        applyParsedSkill(parsed)
       } else {
         skillEditorMode.value = 'markdown'
       }
