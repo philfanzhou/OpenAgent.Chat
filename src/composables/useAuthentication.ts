@@ -48,6 +48,10 @@ interface AuthenticationOptions {
   notifyError: (error: unknown) => void
 }
 
+/**
+ * Authentication state: manages the active connection endpoint, password and
+ * OIDC login flows, session restoration and silent token renewal.
+ */
 export function useAuthentication(options: AuthenticationOptions) {
   const connectionMode = ref<ConnectionMode>(getConnectionMode())
   const routerUrl = ref(getRouterBaseUrl())
