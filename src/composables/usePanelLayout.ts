@@ -54,6 +54,10 @@ export interface PanelLayout {
   startContextResize: (event: PointerEvent) => void
 }
 
+/**
+ * Panel layout composable: exposes sidebar/context widths, collapse toggles,
+ * and resize handlers persisted to localStorage and mirrored to :root CSS vars.
+ */
 export function usePanelLayout(): PanelLayout {
   const initialState = loadState()
   const sidebarWidth = ref(initialState.sidebarWidth)
