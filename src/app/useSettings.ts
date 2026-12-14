@@ -8,6 +8,7 @@ import { createDefaultRag, useRagSettings } from '../features/rag/useRagSettings
 import { api as skillApi } from '../features/skills/api'
 import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
+import { shouldFallbackAgentSelection } from '../shared/agentSelection'
 import { getTenantId } from '../shared/api/http'
 import { randomUuid } from '../shared/browserCrypto'
 import { isSafeConfigId } from '../shared/configId'
@@ -88,11 +89,8 @@ export function useSettings(options: SettingsOptions) {
     try {
       const refreshed = await api.listAgents()
       options.agents.value = refreshed
-      if ((options.connectionMode.value === 'engine' && options.selectedAgentId.value === AUTO_AGENT_ID)
-        || (options.selectedAgentId.value !== AUTO_AGENT_ID && !refreshed.some(item => item.agentId === options.selectedAgentId.value))) {
-        options.selectedAgentId.value = refreshed[0]?.agentId || ''
-        // 兜底切换后必须清掉旧 Agent 的能力绑定草稿，否则旧绑定会写进新 Agent。
-        handleAgentChange()
+      if (shouldFallbackAgentSelection(options.connectionMode.value, options.selectedAgentId.value, refreshed)) {
+        switchSelectedAgent(refreshed[0]?.agentId || '')
       }
       if (options.selectedAgentId.value && options.selectedAgentId.value !== AUTO_AGENT_ID && activeSettings.value === 'agent') {
         await loadConfig()
@@ -159,8 +157,7 @@ export function useSettings(options: SettingsOptions) {
   }
 
   async function editAgent(agentId: string): Promise<void> {
-    options.selectedAgentId.value = agentId
-    handleAgentChange()
+    switchSelectedAgent(agentId)
     if (!await loadConfig(agentId)) return
     isNewAgent.value = false
     showAgentEditor.value = true
@@ -168,8 +165,7 @@ export function useSettings(options: SettingsOptions) {
 
   async function createAgent(): Promise<void> {
     const agentId = `agent-${randomUuid().slice(0, 8)}`
-    options.selectedAgentId.value = agentId
-    handleAgentChange()
+    switchSelectedAgent(agentId)
     config.value = createDefaultAgent(agentId, '')
     isNewAgent.value = true
     showAgentEditor.value = true
@@ -225,10 +221,15 @@ export function useSettings(options: SettingsOptions) {
     selectedRagIndex.value = -1
   }
 
-  function selectAgent(agentId: string): void {
-    if (options.selectedAgentId.value === agentId) return
+  /** 切换选中的 Agent，并清掉上一个 Agent 遗留的能力绑定草稿。 */
+  function switchSelectedAgent(agentId: string): void {
     options.selectedAgentId.value = agentId
     handleAgentChange()
+  }
+
+  function selectAgent(agentId: string): void {
+    if (options.selectedAgentId.value === agentId) return
+    switchSelectedAgent(agentId)
     void loadConfig()
   }
 

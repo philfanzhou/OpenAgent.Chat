@@ -17,6 +17,7 @@ import { useConversationStreams } from './composables/useConversationStreams'
 import { useFileHandling } from './composables/useFileHandling'
 import { usePanelLayout } from './composables/usePanelLayout'
 import { useSettings } from './composables/useSettings'
+import { shouldFallbackAgentSelection } from './shared/agentSelection'
 import { formatCacheHitRate, formatContextUsage, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext } from './types'
 
@@ -258,8 +259,7 @@ async function loadWorkspace(): Promise<void> {
     if (conversationResult.status === 'fulfilled') mergeConversationList(conversationResult.value)
     else if (!conversationStreams.activeConversationIds().length) conversations.value = []
     if (userResult.status === 'fulfilled') currentUser.value = userResult.value
-    if ((connectionMode.value === 'engine' && selectedAgentId.value === AUTO_AGENT_ID)
-      || (selectedAgentId.value !== AUTO_AGENT_ID && !agents.value.some(item => item.agentId === selectedAgentId.value))) {
+    if (shouldFallbackAgentSelection(connectionMode.value, selectedAgentId.value, agents.value)) {
       selectedAgentId.value = agents.value[0]?.agentId || ''
       config.value = null
       // 兜底切换后清掉旧 Agent 的能力绑定草稿，避免旧绑定写入新 Agent。
