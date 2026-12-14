@@ -15,6 +15,10 @@ interface MutableConversationStreamState extends ConversationStreamState {
   resolveSettled: () => void
 }
 
+/**
+ * Conversation streams registry: tracks active requests per conversation,
+ * remaps request-to-conversation bindings, and drives cancellation.
+ */
 export function useConversationStreams(
   createRequestId: () => string = () => randomUuid(),
 ): {

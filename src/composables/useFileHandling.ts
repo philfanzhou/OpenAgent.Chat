@@ -102,6 +102,10 @@ export async function toMessageFile(item: PendingFile): Promise<MessageFile> {
   }
 }
 
+/**
+ * Pending file upload state and conversation file helpers: tracks uploads,
+ * hydrates persisted previews, resolves markdown images, and downloads files.
+ */
 export function useFileHandling(options: FileHandlingOptions) {
   const pendingFiles = ref<PendingFile[]>([])
 
