@@ -357,7 +357,6 @@ export interface RuntimeExecutionInfo {
 }
 
 export interface StreamEvent {
-  contextWindow?: ContextWindowSnapshot | null
   compaction?: ContextSummaryDto
   runtime?: RuntimeExecutionInfo
   queueMilliseconds?: number
@@ -372,6 +371,7 @@ export interface StreamEvent {
   conversationId?: string
   error?: { title?: string; detail?: string; traceId?: string; code?: string }
   usage?: TokenUsage | null
+  contextWindow?: ContextWindowSnapshot | null
   modelId?: string | null
 }
 
