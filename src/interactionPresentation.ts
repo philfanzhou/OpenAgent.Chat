@@ -1,3 +1,4 @@
+import { copyWithExecCommand } from './shared/clipboard'
 import { prettyJsonText } from './shared/prettyJson'
 import { LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME, READ_SKILL_RESOURCE_TOOL_NAME } from './shared/skillToolNames'
 import type { LlmInteractionRecord } from './types'
@@ -153,14 +154,5 @@ export async function copyInteractionText(text: string): Promise<void> {
 
   const doc = globalThis.document
   if (!doc?.createElement) throw new Error('Clipboard is unavailable')
-  const input = doc.createElement('textarea')
-  input.value = text
-  input.setAttribute('readonly', '')
-  input.style.position = 'fixed'
-  input.style.opacity = '0'
-  doc.body.appendChild(input)
-  input.select()
-  const copied = doc.execCommand('copy')
-  input.remove()
-  if (!copied) throw new Error('Clipboard is unavailable')
+  if (!copyWithExecCommand(doc, text)) throw new Error('Clipboard is unavailable')
 }
