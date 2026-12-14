@@ -1,6 +1,7 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, makeLocalConversation } from '../api'
+import { observeTurn, pendingResult } from '../features/chat/turns'
 import { randomUuid } from '../browserCrypto'
 import { mergeOptimisticUserMessages } from '../conversationCollection'
 import { httpQueueNotice, queueNoticeFor } from '../features/chat/queueNotice'
@@ -43,7 +44,7 @@ export function useChatStreaming(options: ChatStreamingOptions) {
   const canRetry = computed(() => {
     const conversation = options.selectedConversation.value
     const last = conversation?.messages?.at(-1)
-    return Boolean(conversation && !options.streams.isStreaming(conversation.conversationId)
+    return Boolean(conversation && !pendingResult(conversation.turns?.at(-1)) && !options.streams.isStreaming(conversation.conversationId)
       && (conversation.status === 'Failed' || last?.error || last?.metadata?.executionStatus === 'Failed')
       && conversation.messages?.some(item => item.role === 'user'))
   })
@@ -197,7 +198,9 @@ export function useChatStreaming(options: ChatStreamingOptions) {
             streamState.controller.signal,
             options.selectedRuntimeId?.value,
           )
+      const userInput = lastUserMessage(conversation.messages)
       for await (const event of events) {
+        observeTurn(conversation, userInput, assistantMessage, event)
         receivedEvent = true
         if (event.conversationId && event.conversationId !== conversationId) {
           const previousConversationId = conversationId
@@ -394,7 +397,7 @@ export function useChatStreaming(options: ChatStreamingOptions) {
       const persisted = await api.getConversation(conversation.conversationId)
       if (options.selectedConversation.value !== conversation || options.streams.isStreaming(conversation.conversationId)) return
       const persistedInput = lastUserMessage(persisted.messages)
-      if (persisted.status === 'Running'
+      if (pendingResult(persisted.turns?.at(-1)) || persisted.status === 'Running'
         || (persisted.status === 'Completed' && persistedInput?.sequence === input.sequence && persistedInput?.content === input.content)) {
         await options.hydrateFilePreviews(persisted)
         options.replaceConversation(persisted, conversation.conversationId)

@@ -29,6 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   suggest: [value: string]
   download: [file: MessageFile]
+  inspect: [message: ConversationMessage]
   retry: []
 }>()
 
@@ -502,6 +503,7 @@ defineExpose({ scrollToBottom })
             <button v-if="messageError(item)?.traceId" type="button" class="message-error-trace" title="复制 TraceId" @click="copyTraceId(messageError(item)!.traceId!)">TraceId · {{ messageError(item)?.traceId }}</button>
           </div>
         </div>
+        <el-button v-if="item.metadata?.extensions?.turnId || item.traceId" text size="small" @click="emit('inspect', item)">执行过程</el-button>
         <el-button v-if="props.canRetry && item.messageId === displayMessages.at(-1)?.messageId" size="small" :disabled="props.streaming" @click="emit('retry')">重试</el-button>
       </div>
 
