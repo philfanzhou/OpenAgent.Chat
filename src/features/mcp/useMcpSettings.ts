@@ -9,6 +9,11 @@ export function createDefaultMcp(): McpServerConfig {
   return { name: '', url: '', type: 'Http', protocolVersion: null }
 }
 
+/** MCP server names are compared case-insensitively: bindings and profiles can differ in case. */
+function isSameServerName(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase()
+}
+
 interface SettingsOptions {
   agentId: () => string | undefined
   notifyError: (error: unknown) => void
@@ -36,8 +41,8 @@ export function useMcpSettings(options: SettingsOptions) {
   let mcpTestSequence = 0
 
   const boundMcpServers = computed(() => agentMcpIds.value.map(id =>
-    mcpServers.value.find(item => item.name.toLowerCase() === id.toLowerCase())
-    || mcpBindingOptions.value.find(item => item.name.toLowerCase() === id.toLowerCase())
+    mcpServers.value.find(item => isSameServerName(item.name, id))
+    || mcpBindingOptions.value.find(item => isSameServerName(item.name, id))
     || { name: id, url: '', type: 'Http' as const }))
 
   function toggleMcpBinding(server: McpServerConfig, enabled: boolean): void {
@@ -45,10 +50,10 @@ export function useMcpSettings(options: SettingsOptions) {
       removeMcpBinding(server.name)
       return
     }
-    if (!agentMcpIds.value.some(id => id.toLowerCase() === server.name.toLowerCase())) {
+    if (!agentMcpIds.value.some(id => isSameServerName(id, server.name))) {
       agentMcpIds.value = [...agentMcpIds.value, server.name]
     }
-    if (!mcpServers.value.some(item => item.name.toLowerCase() === server.name.toLowerCase())) {
+    if (!mcpServers.value.some(item => isSameServerName(item.name, server.name))) {
       mcpServers.value = [...mcpServers.value, server]
     }
   }
@@ -66,7 +71,7 @@ export function useMcpSettings(options: SettingsOptions) {
   }
 
   function removeMcpBinding(name: string): void {
-    agentMcpIds.value = agentMcpIds.value.filter(id => id.toLowerCase() !== name.toLowerCase())
+    agentMcpIds.value = agentMcpIds.value.filter(id => !isSameServerName(id, name))
   }
 
   async function loadMcpProfiles(): Promise<void> {
