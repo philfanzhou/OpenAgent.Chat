@@ -107,8 +107,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       return
     }
 
-    clearAuthState()
-    showLogin('登录已过期，请重新登录。')
+    expireSession()
   }
 
   async function renewAccessToken(): Promise<boolean> {
@@ -146,6 +145,12 @@ export function useAuthentication(options: AuthenticationOptions) {
     authView.value = 'login'
     authReason.value = reason
     replaceLocationHash(LOGIN_HASH)
+  }
+
+  /** 会话过期的统一出口（静默续期失败或收到 401）：清理本地凭据并回到登录页。 */
+  function expireSession(): void {
+    clearAuthState()
+    showLogin('登录已过期，请重新登录。')
   }
 
   async function establishSession(returnHash = WORKSPACE_HASH): Promise<void> {
@@ -258,8 +263,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     if (status === 401) {
       void renewAccessToken().then(renewed => {
         if (!renewed) {
-          clearAuthState()
-          showLogin('登录已过期，请重新登录。')
+          expireSession()
         }
       })
     } else if (status === 403 && authView.value === 'workspace') {
