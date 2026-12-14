@@ -47,7 +47,7 @@ describe('versioned message actions', () => {
 
   it('blocks active, unconfirmed and tool messages', () => {
     expect(mayBranch({ ...record, status: 'Running' })).toBe(false)
-    expect(mayBranch({ ...record, turns: [{ state: 'interrupted', operations: [{ state: 'pending' }] }] })).toBe(false)
+    expect(mayBranch({ ...record, turns: [{ id: 'turn', state: 'interrupted', operations: [{ id: 'a', name: 'test', state: 'pending' }] }] })).toBe(false)
     expect(prepareBranch(record, record.messages![1]!, 'branch')).toBeUndefined()
   })
 

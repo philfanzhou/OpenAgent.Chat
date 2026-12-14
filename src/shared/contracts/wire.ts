@@ -107,6 +107,7 @@ export interface BranchSource {
 }
 
 export interface ConversationRecordDto {
+  turns?: import('./turns').ExecutionTurn[]
   conversationId: string
   tenantId: string
   userId: string
@@ -125,7 +126,6 @@ export interface ConversationRecordDto {
   messageCount: number
   title?: string
   branchSource?: BranchSource
-  turns?: { state: string; operations?: { state: string }[] }[]
   messages?: ConversationMessageDto[]
   contextSummaries?: ContextSummaryDto[]
 }
