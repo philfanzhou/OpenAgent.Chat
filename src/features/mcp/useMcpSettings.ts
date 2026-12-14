@@ -19,6 +19,10 @@ interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
 
+/**
+ * MCP server settings state: loads server profiles, keeps the editor draft,
+ * manages Agent bindings, and runs connection tests with stale-result guarding.
+ */
 export function useMcpSettings(options: SettingsOptions) {
   const showMcpEditor = ref(false)
 
