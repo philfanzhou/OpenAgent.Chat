@@ -157,6 +157,7 @@ const {
   deleteConversation,
   resetConversations,
 } = conversationState
+const { visible, search, filter, loading, failed, next, busy, failures, legacy } = directory
 
 const chatStreaming = useChatStreaming({
   selectedAgentId,
@@ -174,7 +175,6 @@ const chatStreaming = useChatStreaming({
   notifyError,
 })
 const { message, send, retry, canRetry, stopStreaming } = chatStreaming
-const { visible, search, filter, loading, failed, next, busy, failures, legacy } = directory
 
 // Keep drafts scoped to this authenticated workspace, including uploads still in progress.
 const drafts = new Map<string | undefined, { text: string; files: typeof pendingFiles.value }>()
