@@ -1,5 +1,4 @@
-import type { ConversationRecord } from './types'
-import type { ConversationMessage } from './types'
+import type { ConversationRecord, ConversationMessage } from './types'
 
 /**
  * The server can return a stale first-turn snapshot while a cancelled stream
