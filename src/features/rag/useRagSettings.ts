@@ -6,6 +6,9 @@ import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { createEmptyRagConfig } from '../../shared/ragConfig'
 import { api } from './api'
 
+/**
+ * Create a blank RAG instance draft with the default retrieval settings.
+ */
 export function createDefaultRag(): RagInstanceConfig {
   return { id: '', name: '', enabled: true, type: 'ragflow', collectionName: 'default', apiEndpoint: '', apiKeySecretRef: '', apiKey: '' }
 }

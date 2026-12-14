@@ -5,6 +5,9 @@ import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
 
+/**
+ * Create a blank MCP server profile draft with the default connection settings.
+ */
 export function createDefaultMcp(): McpServerConfig {
   return { name: '', url: '', type: 'Http', protocolVersion: null }
 }
