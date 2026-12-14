@@ -99,7 +99,16 @@ export interface FileAsset {
   createdAt: string
 }
 
+export type BranchOperation = 'branch' | 'edit' | 'regenerate'
+export interface BranchSource {
+  conversationId: string
+  messageId: string
+  operation: BranchOperation
+}
+
 export interface ConversationRecordDto {
+  branchSource?: BranchSource
+  turns?: { state: string; operations?: { state: string }[] }[]
   conversationId: string
   tenantId: string
   userId: string

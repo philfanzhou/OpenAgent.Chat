@@ -1,6 +1,6 @@
-import { getTenantId, request } from '../../shared/api/http'
+import { getTenantId, jsonInit, request } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
-import type { ConversationRecordDto, MessageFileMetadata } from '../../shared/contracts/wire'
+import type { BranchSource, ConversationRecordDto, MessageFileMetadata } from '../../shared/contracts/wire'
 import type { ConversationMessage, ConversationRecord, MessageFile } from '../../shared/presentation/conversation'
 
 /** 本地会话标题的最大字符数。 */
@@ -36,6 +36,14 @@ function toMessageFile(file: MessageFileMetadata): MessageFile {
 }
 
 export const api = {
+  createBranch(source: BranchSource, requestId: string) {
+    const { conversationId, messageId, operation } = source
+    return request<{ conversationId: string; source: BranchSource; created: boolean; fileIds?: string[] }>(
+      `/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/branches`,
+      jsonInit('POST', { messageId, operation, requestId }),
+    )
+  },
+
   listConversations(): Promise<ConversationRecord[]> {
     return request<ConversationRecordDto[]>('/api/v1/agent/conversations?skip=0&take=1000').then(records => records.map(normalizeConversation))
   },

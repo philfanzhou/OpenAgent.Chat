@@ -1,0 +1,93 @@
+import { ref } from 'vue'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../features/conversations/api'
+import { mayBranch, prepareBranch, quoteDraft } from '../features/conversations/branch'
+import { buildDisplayMessages } from '../messagePresentation'
+import type { ConversationMessage, ConversationRecord } from '../types'
+import { useMessageBranches } from './useMessageBranches'
+
+vi.mock('../features/conversations/api', () => ({ api: { createBranch: vi.fn(), getConversation: vi.fn() } }))
+vi.mock('element-plus', () => ({ ElMessage: { warning: vi.fn() } }))
+const question: ConversationMessage = {
+  messageId: 'q', role: 'user', content: 'question', sequence: 1, timestamp: '',
+  files: [{ fileId: 'f', fileName: 'file.csv', mediaType: 'text/csv', length: 1 }],
+}
+const answer: ConversationMessage = { messageId: 'a', role: 'assistant', content: 'answer', sequence: 4, timestamp: '' }
+const record = {
+  conversationId: 'parent', status: 'Completed', messages: [
+    question,
+    { ...answer, messageId: 'call', sequence: 2, toolName: 'test', toolCallId: 'x', content: '' },
+    { ...answer, messageId: 'result', sequence: 3, role: 'tool', toolName: 'test', toolCallId: 'x' },
+    answer,
+  ],
+} as ConversationRecord
+
+function setup() {
+  const selected = ref<ConversationRecord | null>(record)
+  const sendInput = vi.fn(async () => {})
+  const notify = vi.fn()
+  const branches = useMessageBranches({
+    selected, streaming: ref(false), model: ref('model'),
+    open: async target => { selected.value = target },
+    sendInput, locate: vi.fn(), notify,
+  })
+  return { branches, sendInput, selected, notify }
+}
+
+beforeEach(() => vi.resetAllMocks())
+describe('versioned message actions', () => {
+  it('preserves the draft and uses the actual answer ID instead of the collapsed call', () => {
+    expect(quoteDraft('draft', answer)).toBe('draft\n\n> answer\n\n')
+    const displayed = buildDisplayMessages(record.messages!)
+    const plan = prepareBranch(record, displayed[1]!, 'regenerate')
+    expect(plan?.source.messageId).toBe('a')
+    expect(plan?.question).toBe(question)
+    expect(plan?.attachments).toEqual(['file.csv'])
+  })
+
+  it('blocks active, unconfirmed and tool messages', () => {
+    expect(mayBranch({ ...record, status: 'Running' })).toBe(false)
+    expect(mayBranch({ ...record, turns: [{ state: 'interrupted', operations: [{ state: 'pending' }] }] })).toBe(false)
+    expect(prepareBranch(record, record.messages![1]!, 'branch')).toBeUndefined()
+  })
+
+  it('keeps edits separate and sends once on double confirmation', async () => {
+    const { branches, sendInput } = setup()
+    branches.begin(question, 'edit')
+    branches.pending.value!.text = 'edited'
+    const source = branches.pending.value!.source
+    vi.mocked(api.createBranch).mockResolvedValue({ conversationId: 'child', created: true, source, fileIds: ['f'] })
+    vi.mocked(api.getConversation).mockResolvedValue({ ...record, conversationId: 'child', version: 1, branchSource: source })
+    await Promise.all([branches.confirm(), branches.confirm()])
+    expect(question.content).toBe('question')
+    expect(api.createBranch).toHaveBeenCalledTimes(1)
+    expect(sendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: 'edited', files: question.files }))
+  })
+
+  it('retains the request ID after a lost response and never resends on replay', async () => {
+    const { branches, sendInput, notify } = setup()
+    branches.begin(answer, 'regenerate')
+    const source = branches.pending.value!.source
+    vi.mocked(api.createBranch).mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ conversationId: 'child', created: false, source })
+    vi.mocked(api.getConversation).mockResolvedValue({ ...record, conversationId: 'child', version: 1, branchSource: source })
+    await branches.confirm()
+    expect(notify).toHaveBeenCalledOnce()
+    await branches.confirm()
+    const calls = vi.mocked(api.createBranch).mock.calls
+    expect(calls[0]![1]).toEqual(calls[1]![1])
+    expect(sendInput).not.toHaveBeenCalled()
+  })
+
+  it('never sends for a pure fork or an unavailable attachment', async () => {
+    for (const operation of ['branch', 'edit'] as const) {
+      const { branches, sendInput } = setup()
+      branches.begin(question, operation)
+      const source = branches.pending.value!.source
+      vi.mocked(api.createBranch).mockResolvedValue({ conversationId: 'child', created: true, source, fileIds: ['lost'] })
+      vi.mocked(api.getConversation).mockResolvedValue({ ...record, conversationId: 'child', version: 1, branchSource: source })
+      await branches.confirm()
+      expect(sendInput).not.toHaveBeenCalled()
+    }
+  })
+})

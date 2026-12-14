@@ -10,6 +10,8 @@ import LoginPage from './components/LoginPage.vue'
 import MessageComposer from './components/MessageComposer.vue'
 import SettingsDialog from './app/SettingsDialog.vue'
 import { useAuthentication } from './composables/useAuthentication'
+import { useMessageBranches } from './composables/useMessageBranches'
+import { actionNames, quoteDraft } from './features/conversations/branch'
 import { useChatStreaming } from './composables/useChatStreaming'
 import { useConversationState } from './composables/useConversationState'
 import { resolveConversationModelProfile } from './features/models/conversationModelProfile'
@@ -173,10 +175,32 @@ const chatStreaming = useChatStreaming({
   refreshConversations,
   notifyError,
 })
-const { message, send, retry, canRetry, stopStreaming, clearDraft } = chatStreaming
+const { message, send, retry, canRetry, stopStreaming } = chatStreaming
+
+// Keep drafts scoped to this authenticated workspace, including uploads still in progress.
+const drafts = new Map<string | undefined, { text: string; files: typeof pendingFiles.value }>()
+watch(() => selectedConversation.value?.conversationId, (id, previous) => {
+  drafts.set(previous, { text: message.value, files: pendingFiles.value })
+  const draft = drafts.get(id)
+  message.value = draft?.text ?? ''
+  pendingFiles.value = draft?.files ?? []
+}, { flush: 'sync' })
 
 const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
 const showInteractionDebug = ref(false)
+const { pending, busy, available, begin, confirm, returnToSource } = useMessageBranches({
+  selected: selectedConversation,
+  streaming: selectedConversationStreaming,
+  model: selectedLlmProfileId,
+  open: async record => {
+    const live = conversations.value.find(c => c.conversationId === record.conversationId && conversationStreams.isStreaming(c.conversationId))
+    if (!live) replaceConversation(record)
+    await selectConversation(live ?? record)
+  },
+  sendInput: chatStreaming.sendBranchInput,
+  locate: id => chatMessagesRef.value?.locateMessage(id) ?? Promise.resolve(false),
+  notify: notifyError,
+})
 
 function handleSend(): void {
   // 发送后强制回到底部并恢复自动跟随；流式期间用户上滑阅读不会被拉回。
@@ -224,7 +248,6 @@ function newConversation(): void {
   clearSelectedConversation()
   // 新会话强制回到 Auto 意图路由，避免继承上一个会话选中的 Agent。
   if (connectionMode.value === 'router') selectedAgentId.value = AUTO_AGENT_ID
-  clearDraft()
 }
 
 function resetWorkspace(): void {
@@ -233,6 +256,7 @@ function resetWorkspace(): void {
   selectedLlmProfileId.value = ''
   selectedRuntimeId.value = ''
   resetConversations()
+  drafts.clear()
   clearPendingFiles()
   clearMarkdownImageCache()
   message.value = ''
@@ -312,8 +336,11 @@ onBeforeUnmount(() => {
       <ChatHeader :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="llmProfiles" :selected-llm-profile-id="selectedLlmProfileId" :allow-auto="connectionMode === 'router'" :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme" />
 
       <div class="workspace-grid" :class="{ 'context-collapsed': contextCollapsed }">
-        <section class="chat-card">
-          <ChatMessages ref="chatMessagesRef" :messages="currentMessages" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" @suggest="message = $event" @download="downloadFile" @retry="retry" />
+        <section class="chat-card" :class="{ branched: selectedConversation?.branchSource }">
+          <el-button v-if="selectedConversation?.branchSource" text :disabled="busy" @click="returnToSource">
+            {{ actionNames[selectedConversation.branchSource.operation] }} · 返回原消息 ↗
+          </el-button>
+          <ChatMessages ref="chatMessagesRef" :can-branch="available" @branch="begin" @quote="message = quoteDraft(message, $event)" :messages="currentMessages" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" @suggest="message = $event" @download="downloadFile" @retry="retry" />
           <MessageComposer :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
         </section>
         <aside class="context-panel">
@@ -328,6 +355,21 @@ onBeforeUnmount(() => {
       <button v-if="contextCollapsed" class="panel-restore context-restore" type="button" aria-label="展开上下文面板" title="展开上下文面板" @click="toggleContext">‹</button>
     </el-main>
   </el-container>
+
+  <el-dialog v-if="pending" :model-value="true" :title="actionNames[pending.source.operation]" width="min(520px, 94vw)"
+    :show-close="!busy" :close-on-click-modal="false" :close-on-press-escape="!busy" @close="pending = undefined">
+    <p v-if="pending.source.operation === 'branch'">复制到所选消息为止的对话。原会话和工具记录保留，不会调用模型或工具。</p>
+    <template v-else>
+      <p>新分支保留这次提问之前的对话，排除原回答。确认后发送一次提问，可能再次执行外部操作。</p>
+      <el-input v-model="pending.text" type="textarea" :rows="5" aria-label="待发送内容"
+        :readonly="pending.source.operation === 'regenerate' || busy" />
+    </template>
+    <p>随分支保留的附件 · {{ pending.attachments.join('、') || '无' }}</p>
+    <template #footer>
+      <el-button :disabled="busy" @click="pending = undefined">取消</el-button>
+      <el-button type="primary" :loading="busy" @click="confirm">{{ pending.source.operation === 'branch' ? '仅创建分支' : '确认并发送' }}</el-button>
+    </template>
+  </el-dialog>
 
   <SettingsDialog :context="settingsDialogContext" />
   <InteractionDebugDialog v-model:open="showInteractionDebug" :conversation-id="selectedConversation?.conversationId ?? null" :conversation-title="selectedConversation?.title" />

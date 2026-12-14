@@ -121,6 +121,8 @@ function mergeAssistantMessage(
   const merged = current
     ? {
         ...current,
+        // A merged tool trace can start on an assistant call. Branch from the persisted answer instead.
+        branchAnchorId: message.branchAnchorId ?? message.messageId,
         content: appendText(current.content, message.content),
         // 携带末行序号：乐观消息序号从内存最大序号推算，合并组停在首行序号
         // 会让推算值落后于服务端行号，历史合并时错插/漏配（见 buildDisplayMessages）。

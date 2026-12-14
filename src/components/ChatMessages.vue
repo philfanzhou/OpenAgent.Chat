@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import type { BranchOperation } from '../shared/contracts/wire'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api'
 import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../compactionPresentation'
@@ -20,6 +21,7 @@ const props = defineProps<{
   currentUser: CurrentUserContext | null
   streaming: boolean
   canRetry?: boolean
+  canBranch?: boolean
   /** 当前会话 ID：文件预览弹窗懒加载内容时需要。 */
   conversationId?: string
   /** 已解析的 markdown 图片 blob URL（见 useFileHandling.markdownImageUrls）。 */
@@ -30,6 +32,8 @@ const emit = defineEmits<{
   suggest: [value: string]
   download: [file: MessageFile]
   retry: []
+  quote: [message: ConversationMessage]
+  branch: [message: ConversationMessage, operation: BranchOperation]
 }>()
 
 const suggestions = [
@@ -373,7 +377,18 @@ watch(
   },
 )
 
-defineExpose({ scrollToBottom })
+async function locateMessage(id: string) {
+  await nextTick()
+  await new Promise(resolve => requestAnimationFrame(resolve))
+  const row = messagesScrollbar.value?.wrapRef?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+  if (!row) return false
+  stickToBottom.value = false
+  row.scrollIntoView({ block: 'center' })
+  row.focus({ preventScroll: true })
+  return true
+}
+
+defineExpose({ scrollToBottom, locateMessage })
 </script>
 
 <template>
@@ -392,7 +407,7 @@ defineExpose({ scrollToBottom })
     <template v-for="item in timelineRows" :key="item.messageId">
     <div
       v-if="item.timelineKind === 'message'"
-      class="message-row"
+      class="message-row" :data-message-id="item.branchAnchorId ?? item.messageId" tabindex="-1"
       :class="[item.role, { 'process-only': !hasMessageContent(item) && processActivities(item).length > 0 }]"
     >
       <div v-if="item.role === 'assistant'" class="assistant-mark" aria-hidden="true">
@@ -464,6 +479,15 @@ defineExpose({ scrollToBottom })
         </div>
 
         <div v-if="item.content || isStreamingItem(item)" class="message-bubble"><MarkdownContent :content="item.content" :streaming="isStreamingItem(item) && Boolean(item.content)" :resolve-image="imageLookup(item.messageId)" /></div>
+
+        <div v-if="(item.role === 'user' || item.role === 'assistant') && hasMessageContent(item) && !isStreamingItem(item)" class="branch-actions">
+          <el-button v-if="item.content" size="small" text @click="emit('quote', item)">引用</el-button>
+          <template v-if="canBranch && !item.toolCallId && !item.toolName && !messageError(item)">
+            <el-button size="small" text @click="emit('branch', item, 'branch')">创建分支</el-button>
+            <el-button v-if="item.role === 'user'" size="small" text @click="emit('branch', item, 'edit')">编辑重发</el-button>
+            <el-button v-else size="small" text @click="emit('branch', item, 'regenerate')">重新生成</el-button>
+          </template>
+        </div>
 
         <div v-if="shouldShowRuntime(item) || shouldShowUsage(item)" class="message-usage" aria-label="运行时与 Token 用量">
           <span v-if="shouldShowRuntime(item)" class="message-model" :title="'实际运行时 ' + runtimeLabel(item)">{{ runtimeLabel(item) }}</span>
@@ -563,3 +587,9 @@ defineExpose({ scrollToBottom })
     </template>
   </el-dialog>
 </template>
+
+<style scoped>
+.branch-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
+.branch-actions .el-button { color: var(--text-muted); margin-left: 0; }
+.message-row:focus { outline: 2px solid var(--accent); outline-offset: 4px; }
+</style>

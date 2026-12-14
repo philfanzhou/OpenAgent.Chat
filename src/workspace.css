@@ -1526,3 +1526,5 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
   .thinking-dots i,
   .status-spinner { animation: none; }
 }
+
+.chat-card.branched { grid-template-rows: auto minmax(0, 1fr) auto; }
