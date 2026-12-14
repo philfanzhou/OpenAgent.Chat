@@ -16,6 +16,10 @@ interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
 
+/**
+ * Per-Agent RAG settings state: keeps the RAG instance list, draft editor and
+ * enabled bindings, and exposes save/delete/test actions.
+ */
 export function useRagSettings(options: SettingsOptions) {
   const { config } = options
 

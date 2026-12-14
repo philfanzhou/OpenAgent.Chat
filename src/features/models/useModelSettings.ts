@@ -28,6 +28,10 @@ interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
 
+/**
+ * LLM provider profile settings state: loads saved profiles, keeps the draft
+ * editor and selected index in sync, and exposes save/delete/test actions.
+ */
 export function useModelSettings(options: SettingsOptions) {
   const llmProfiles = ref<LlmProviderProfile[]>([])
 
