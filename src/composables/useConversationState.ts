@@ -1,4 +1,5 @@
 import { computed, ref, shallowReactive, type Ref } from 'vue'
+import { useConversationDirectory } from './useConversationDirectory'
 import { ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import { randomUuid } from '../browserCrypto'
@@ -16,6 +17,7 @@ interface ConversationStateOptions {
   streams: ReturnType<typeof useConversationStreams>
   hydrateFilePreviews: (conversation: ConversationRecord) => Promise<void>
   notifyError: (error: unknown) => void
+  onDeleted?: (id: string) => void
   onSelectedConversationDeleted: () => void
   onConversationLoaded?: (conversation: ConversationRecord) => void
 }
@@ -62,12 +64,17 @@ export function useConversationState(options: ConversationStateOptions) {
     }
   }
 
-  async function refreshConversations(showError = true): Promise<void> {
-    try {
-      mergeConversationList(await api.listConversations())
-    } catch (error) {
-      if (showError) options.notifyError(error)
-    }
+  function remove(id: string) {
+    conversationDetailRequests.delete(id)
+    conversations.value = conversations.value.filter(item => item.conversationId !== id)
+    if (selectedConversation.value?.conversationId === id) options.onSelectedConversationDeleted()
+    options.onDeleted?.(id)
+  }
+
+  const directory = useConversationDirectory(conversations, mergeConversationList, remove, options.notifyError)
+
+  function refreshConversations(showError = true): Promise<void> {
+    return directory.load(false, showError)
   }
 
   async function restoreSelectedConversation(): Promise<void> {
@@ -132,20 +139,21 @@ export function useConversationState(options: ConversationStateOptions) {
       const settled = options.streams.cancelConversation(item.conversationId, 'delete')
       if (settled) await settled
       await api.deleteConversation(item.conversationId)
-      conversations.value = conversations.value.filter(value => value.conversationId !== item.conversationId)
-      if (selectedConversation.value?.conversationId === item.conversationId) options.onSelectedConversationDeleted()
+      remove(item.conversationId)
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
   function resetConversations(): void {
+    directory.reset()
     conversations.value = []
     selectedConversation.value = null
     conversationDetailRequests.clear()
   }
 
   return {
+    directory,
     conversations,
     selectedConversation,
     conversationDetailRequests,

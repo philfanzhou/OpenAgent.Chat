@@ -26,7 +26,6 @@ const selectedAgentId = ref(AUTO_AGENT_ID)
 const selectedLlmProfileId = ref('')
 const selectedRuntimeId = ref(localStorage.getItem('openagent.runtime.selected') || '')
 watch(selectedRuntimeId, id => localStorage.setItem('openagent.runtime.selected', id))
-const search = ref('')
 const workspaceLoading = ref(false)
 const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
 const conversationStreams = useConversationStreams()
@@ -130,6 +129,7 @@ const conversationState = useConversationState({
   streams: conversationStreams,
   hydrateFilePreviews,
   notifyError,
+  onDeleted: id => drafts.delete(id),
   onSelectedConversationDeleted: () => newConversation(),
   onConversationLoaded: conversation => {
     // 切回历史会话时，把模型选择栏恢复为该会话之前实际使用的模型，
@@ -148,7 +148,7 @@ const {
   selectedConversationStreaming,
   conversationStatusText,
   currentUsageSummary,
-  mergeConversationList,
+  directory,
   replaceConversation,
   refreshConversations,
   restoreSelectedConversation,
@@ -173,7 +173,17 @@ const chatStreaming = useChatStreaming({
   refreshConversations,
   notifyError,
 })
-const { message, send, retry, canRetry, stopStreaming, clearDraft } = chatStreaming
+const { message, send, retry, canRetry, stopStreaming } = chatStreaming
+const { visible, search, filter, loading, failed, next, busy, failures, legacy } = directory
+
+// Keep drafts scoped to this authenticated workspace, including uploads still in progress.
+const drafts = new Map<string | undefined, { text: string; files: typeof pendingFiles.value }>()
+watch(() => selectedConversation.value?.conversationId, (id, previous) => {
+  drafts.set(previous, { text: message.value, files: pendingFiles.value })
+  const draft = drafts.get(id)
+  message.value = draft?.text ?? ''
+  pendingFiles.value = draft?.files ?? []
+}, { flush: 'sync' })
 
 const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
 const showInteractionDebug = ref(false)
@@ -224,7 +234,6 @@ function newConversation(): void {
   clearSelectedConversation()
   // 新会话强制回到 Auto 意图路由，避免继承上一个会话选中的 Agent。
   if (connectionMode.value === 'router') selectedAgentId.value = AUTO_AGENT_ID
-  clearDraft()
 }
 
 function resetWorkspace(): void {
@@ -233,6 +242,7 @@ function resetWorkspace(): void {
   selectedLlmProfileId.value = ''
   selectedRuntimeId.value = ''
   resetConversations()
+  drafts.clear()
   clearPendingFiles()
   clearMarkdownImageCache()
   message.value = ''
@@ -243,10 +253,10 @@ async function loadWorkspace(): Promise<void> {
   workspaceLoading.value = true
   try {
     await settings.runtimeSettings.load()
-    const [agentResult, llmResult, conversationResult, userResult] = await Promise.allSettled([
+    const [agentResult, llmResult, , userResult] = await Promise.allSettled([
       api.listAgents(),
       api.listLlmProfiles(),
-      api.listConversations(),
+      refreshConversations(),
       api.getCurrentUser(),
     ])
     if (agentResult.status === 'fulfilled') agents.value = agentResult.value
@@ -255,8 +265,6 @@ async function loadWorkspace(): Promise<void> {
       llmProfiles.value = llmResult.value
       if (!llmProfiles.value.some(item => item.id === selectedLlmProfileId.value)) selectedLlmProfileId.value = llmProfiles.value[0]?.id || ''
     } else notifyError(llmResult.reason)
-    if (conversationResult.status === 'fulfilled') mergeConversationList(conversationResult.value)
-    else if (!conversationStreams.activeConversationIds().length) conversations.value = []
     if (userResult.status === 'fulfilled') currentUser.value = userResult.value
     if ((connectionMode.value === 'engine' && selectedAgentId.value === AUTO_AGENT_ID)
       || (selectedAgentId.value !== AUTO_AGENT_ID && !agents.value.some(item => item.agentId === selectedAgentId.value))) {
@@ -305,7 +313,9 @@ onBeforeUnmount(() => {
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
-    <ChatSidebar :conversations="conversations" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" @select="selectConversation" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
+    <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
+      :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change"
+      @more="directory.load(true)" @retry="directory.load(Boolean(next))" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading || loading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" @select="selectConversation" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
     <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar">›</button>
 
     <el-main class="main-panel">

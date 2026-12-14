@@ -1,6 +1,6 @@
 import type { ConversationRecord } from './types'
 
-export type ConversationGroupLabel = '今天' | '昨天' | '更早'
+export type ConversationGroupLabel = '置顶' | '今天' | '昨天' | '更早'
 
 export interface ConversationGroup {
   label: ConversationGroupLabel
@@ -34,7 +34,7 @@ export function groupConversationsByDay(items: ConversationRecord[], now = new D
   const groups = new Map<ConversationGroupLabel, ConversationRecord[]>()
   for (const item of items) {
     const date = resolveDate(item)
-    const label = resolveGroupLabel(date, now, yesterday)
+    const label = item.pinned ? '置顶' : resolveGroupLabel(date, now, yesterday)
     const bucket = groups.get(label)
     if (bucket) {
       bucket.push(item)

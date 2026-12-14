@@ -100,6 +100,9 @@ export interface FileAsset {
 }
 
 export interface ConversationRecordDto {
+  pinned?: boolean
+  favorite?: boolean
+  archived?: boolean
   conversationId: string
   tenantId: string
   userId: string

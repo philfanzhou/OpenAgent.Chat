@@ -1,4 +1,4 @@
-import { getTenantId, request } from '../../shared/api/http'
+import { ApiError, getTenantId, jsonInit, request } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
 import type { ConversationRecordDto, MessageFileMetadata } from '../../shared/contracts/wire'
 import type { ConversationMessage, ConversationRecord, MessageFile } from '../../shared/presentation/conversation'
@@ -35,7 +35,36 @@ function toMessageFile(file: MessageFileMetadata): MessageFile {
   }
 }
 
+export interface ConversationChange {
+  title?: string
+  pinned?: boolean
+  archived?: boolean
+  favorite?: boolean
+  delete?: boolean
+}
+const directoryPath = '/api/v1/agent/conversation-directory'
+type Page = { items: ConversationRecordDto[]; nextCursor?: string | null }
+
 export const api = {
+  async directory(keyword: string, filter: string, cursor?: string) {
+    const params = new URLSearchParams({ keyword, archived: String(filter === 'archived'), favorite: String(filter === 'favorite') })
+    if (cursor) params.set('cursor', cursor)
+    try {
+      const page = await request<Page>(directoryPath + '?' + params)
+      return { items: page.items.map(normalizeConversation), next: page.nextCursor, legacy: false }
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error
+      // Rolling upgrades retain the old list and single delete until the directory route is deployed.
+      return { items: await api.listConversations(), next: null, legacy: true }
+    }
+  },
+
+  changeConversations(conversationIds: string[], change: ConversationChange) {
+    return request<{ conversationId: string; error?: string }[]>(
+      directoryPath, jsonInit('POST', { conversationIds, ...change }),
+    )
+  },
+
   listConversations(): Promise<ConversationRecord[]> {
     return request<ConversationRecordDto[]>('/api/v1/agent/conversations?skip=0&take=1000').then(records => records.map(normalizeConversation))
   },
