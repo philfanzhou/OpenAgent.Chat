@@ -45,6 +45,10 @@ function createDefaultAgent(agentId: string, name: string): AgentConfigEntity {
   }
 }
 
+/**
+ * Settings panel state: wires the per-feature settings composables, loads and
+ * saves Agent configs, and manages panel and editor visibility.
+ */
 export function useSettings(options: SettingsOptions) {
   const runtimeSettings = useRuntimeSettings(options.selectedRuntimeId ?? ref(''), options.notifyError)
   const showSettings = ref(!(options.connectionMode.value === 'router' ? options.routerUrl.value : options.engineUrl.value))

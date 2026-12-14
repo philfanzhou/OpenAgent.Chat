@@ -25,6 +25,10 @@ interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
 
+/**
+ * Skill settings state: loads the skill catalog, keeps the skill draft and
+ * Markdown editor in sync, and exposes binding, upload, edit and delete actions.
+ */
 export function useSkillSettings(options: SettingsOptions) {
   const uploadingSkill = ref(false)
 
