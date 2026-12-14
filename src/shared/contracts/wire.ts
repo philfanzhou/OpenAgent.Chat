@@ -1,4 +1,4 @@
-export type ConversationStatus = 'Running' | 'Completed' | 'Failed' | 'Cancelled' | number
+export type ConversationStatus = 'Running' | 'Completed' | 'Failed' | 'Cancelled' | 'Interrupted' | number
 export type ConnectionMode = 'router' | 'engine'
 export const AUTO_AGENT_ID = '__auto__'
 
@@ -100,6 +100,7 @@ export interface FileAsset {
 }
 
 export interface ConversationRecordDto {
+  turns?: import('./turns').ExecutionTurn[]
   conversationId: string
   tenantId: string
   userId: string
@@ -345,6 +346,8 @@ export interface RuntimeExecutionInfo {
 }
 
 export interface StreamEvent {
+  turnId?: string
+  step?: import('./turns').TurnStep
   compaction?: ContextSummaryDto
   runtime?: RuntimeExecutionInfo
   queueMilliseconds?: number

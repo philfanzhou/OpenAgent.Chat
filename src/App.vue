@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from './api'
 import ChatHeader from './components/ChatHeader.vue'
@@ -9,6 +9,9 @@ import InteractionDebugDialog from './components/InteractionDebugDialog.vue'
 import LoginPage from './components/LoginPage.vue'
 import MessageComposer from './components/MessageComposer.vue'
 import SettingsDialog from './app/SettingsDialog.vue'
+import { useWorkspacePage } from './app/useWorkspacePage'
+import { useTaskBadge } from './app/useTaskBadge'
+import { taskOrigin, type ChatTask } from './features/chat/tasks'
 import { useAuthentication } from './composables/useAuthentication'
 import { useChatStreaming } from './composables/useChatStreaming'
 import { useConversationState } from './composables/useConversationState'
@@ -20,6 +23,8 @@ import { useSettings } from './composables/useSettings'
 import { formatCacheHitRate, formatContextUsage, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext } from './types'
 
+const TaskCenter = defineAsyncComponent(() => import('./features/chat/TaskCenter.vue'))
+const { page, openPage, returnToChat } = useWorkspacePage()
 const agents = ref<AgentSummary[]>([])
 const currentUser = ref<CurrentUserContext | null>(null)
 const selectedAgentId = ref(AUTO_AGENT_ID)
@@ -69,6 +74,12 @@ const {
   initializeAuthentication,
   disposeAuthentication,
 } = authentication
+
+const pendingTasks = useTaskBadge(
+  () => authView.value === 'workspace' && currentUser.value
+    ? JSON.stringify([activeEndpointUrl.value, currentUser.value.tenantId, currentUser.value.userId]) : undefined,
+  () => page.value === 'tasks',
+)
 
 const settings = useSettings({
   agents,
@@ -173,10 +184,40 @@ const chatStreaming = useChatStreaming({
   refreshConversations,
   notifyError,
 })
-const { message, send, retry, canRetry, stopStreaming, clearDraft } = chatStreaming
+const { message, send, retry, canRetry, stopStreaming } = chatStreaming
+
+// Keep drafts scoped to this authenticated workspace, including uploads still in progress.
+const drafts = new Map<string | undefined, { text: string; files: typeof pendingFiles.value }>()
+watch(() => selectedConversation.value?.conversationId, (id, previous) => {
+  drafts.set(previous, { text: message.value, files: pendingFiles.value })
+  const draft = drafts.get(id)
+  message.value = draft?.text ?? ''
+  pendingFiles.value = draft?.files ?? []
+}, { flush: 'sync' })
 
 const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
 const showInteractionDebug = ref(false)
+
+let locating = 0
+watch(page, () => { locating++ })
+
+async function locateTask(task: ChatTask) {
+  const request = ++locating
+  try {
+    const active = conversations.value.find(record => record.conversationId === task.conversationId)
+    const record = active && conversationStreams.isStreaming(task.conversationId)
+      ? active : await api.getConversation(task.conversationId)
+    if (page.value !== 'tasks' || locating !== request) return
+    const input = taskOrigin(task, record)
+    if (!input) return ElMessage.info('该轮次还没有可定位的原消息')
+    returnToChat()
+    if (selectedConversation.value?.conversationId !== task.conversationId) await selectConversation(record)
+    if (selectedConversation.value?.conversationId !== task.conversationId) return
+    if (!await chatMessagesRef.value?.locateMessage(input.messageId)) ElMessage.info('原消息已不可见')
+  } catch (error) {
+    if (locating === request) notifyError(error)
+  }
+}
 
 function handleSend(): void {
   // 发送后强制回到底部并恢复自动跟随；流式期间用户上滑阅读不会被拉回。
@@ -221,18 +262,20 @@ function toggleTheme(): void {
 }
 
 function newConversation(): void {
+  returnToChat()
   clearSelectedConversation()
   // 新会话强制回到 Auto 意图路由，避免继承上一个会话选中的 Agent。
   if (connectionMode.value === 'router') selectedAgentId.value = AUTO_AGENT_ID
-  clearDraft()
 }
 
 function resetWorkspace(): void {
+  returnToChat()
   currentUser.value = null
   agents.value = []
   selectedLlmProfileId.value = ''
   selectedRuntimeId.value = ''
   resetConversations()
+  drafts.clear()
   clearPendingFiles()
   clearMarkdownImageCache()
   message.value = ''
@@ -305,10 +348,15 @@ onBeforeUnmount(() => {
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
-    <ChatSidebar :conversations="conversations" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" @select="selectConversation" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
+    <ChatSidebar :conversations="conversations" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" :pending-tasks="pendingTasks" @tasks="openPage('tasks')" @select="returnToChat(); selectConversation($event)" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
     <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar">›</button>
 
-    <el-main class="main-panel">
+    <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" style="top: 42%" type="button"
+      aria-label="任务中心" title="任务中心" @click="openPage('tasks')">☷{{ pendingTasks || '' }}</button>
+    <el-main v-if="page === 'tasks'" style="height:100vh; overflow:auto; padding:0; background:var(--bg)">
+      <TaskCenter :conversations="conversations" @back="returnToChat" @locate="locateTask" @pending="pendingTasks = $event" />
+    </el-main>
+    <el-main v-show="page === 'chat'" class="main-panel">
       <ChatHeader :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="llmProfiles" :selected-llm-profile-id="selectedLlmProfileId" :allow-auto="connectionMode === 'router'" :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme" />
 
       <div class="workspace-grid" :class="{ 'context-collapsed': contextCollapsed }">
