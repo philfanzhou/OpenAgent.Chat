@@ -40,12 +40,12 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   function toggleRagBinding(instance: RagInstanceConfig, enabled: boolean): void {
-    const current = config.value?.config.rag || createEmptyRagConfig()
-    const ids = new Set(current.enabledRagInstanceIds)
+    const ragConfig = config.value?.config.rag || createEmptyRagConfig()
+    const ids = new Set(ragConfig.enabledRagInstanceIds)
     if (enabled) ids.add(instance.id)
     else ids.delete(instance.id)
     instance.enabled = enabled
-    if (config.value) config.value.config.rag = { ...current, enabled: ids.size > 0, enabledRagInstanceIds: Array.from(ids), instances: ragInstances.value.map(item => ({ ...item })) }
+    if (config.value) config.value.config.rag = { ...ragConfig, enabled: ids.size > 0, enabledRagInstanceIds: Array.from(ids), instances: ragInstances.value.map(item => ({ ...item })) }
   }
 
   function selectRag(index: number): void {
@@ -100,19 +100,19 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   async function deleteRag(): Promise<void> {
-    const current = ragInstances.value[selectedRagIndex.value]
-    if (!current || !options.selectedAgentId.value) return
+    const instance = ragInstances.value[selectedRagIndex.value]
+    if (!instance || !options.selectedAgentId.value) return
     try {
-      await ElMessageBox.confirm(`确认移除 RAG「${current.name || current.id}」吗？`, '移除 RAG', { type: 'warning' })
-      await api.deleteRag(current.id, options.selectedAgentId.value)
+      await ElMessageBox.confirm(`确认移除 RAG「${instance.name || instance.id}」吗？`, '移除 RAG', { type: 'warning' })
+      await api.deleteRag(instance.id, options.selectedAgentId.value)
       ragInstances.value.splice(selectedRagIndex.value, 1)
       selectedRagIndex.value = ragInstances.value.length ? 0 : -1
       if (selectedRagIndex.value >= 0) selectRag(selectedRagIndex.value)
       // 同步清理当前 Agent 配置里的启用记录，避免失效 ID 随 saveConfig 持久化。
       const rag = config.value?.config.rag
       if (rag) {
-        rag.enabledRagInstanceIds = rag.enabledRagInstanceIds.filter(id => id !== current.id)
-        rag.instances = rag.instances.filter(item => item.id !== current.id)
+        rag.enabledRagInstanceIds = rag.enabledRagInstanceIds.filter(id => id !== instance.id)
+        rag.instances = rag.instances.filter(item => item.id !== instance.id)
       }
       ElMessage.success('RAG 已移除')
     } catch (error) {

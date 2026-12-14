@@ -127,15 +127,15 @@ export function useMcpSettings(options: SettingsOptions) {
 
 
   async function removeMcp(index: number): Promise<void> {
-    const current = mcpServers.value[index]
-    if (!current) return
+    const server = mcpServers.value[index]
+    if (!server) return
     try {
-      await ElMessageBox.confirm(`确认移除 MCP「${current.name}」吗？`, '移除 MCP', { type: 'warning' })
-      await api.deleteMcpProfile(current.name)
+      await ElMessageBox.confirm(`确认移除 MCP「${server.name}」吗？`, '移除 MCP', { type: 'warning' })
+      await api.deleteMcpProfile(server.name)
       mcpServers.value.splice(index, 1)
       selectedMcpIndex.value = mcpServers.value.length ? Math.min(index, mcpServers.value.length - 1) : -1
       if (selectedMcpIndex.value >= 0) selectMcp(selectedMcpIndex.value)
-      removeMcpBinding(current.name)
+      removeMcpBinding(server.name)
       ElMessage.success('MCP 配置已删除；已绑定的 Agent 需要重新选择配置')
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
