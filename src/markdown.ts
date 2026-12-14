@@ -29,13 +29,25 @@ const defaultLinkOpen = renderer.renderer.rules.link_open
 const defaultAutolink = renderer.renderer.rules.autolink
 const defaultFence = renderer.renderer.rules.fence
 
+type RenderRule = NonNullable<typeof defaultLinkOpen>
+
+/** Run a captured default markdown-it rule when present, otherwise fall back to the plain token renderer. */
+function applyDefaultRule(
+  rule: RenderRule | undefined,
+  tokens: Parameters<RenderRule>[0],
+  index: number,
+  options: Parameters<RenderRule>[2],
+  environment: Parameters<RenderRule>[3],
+  self: Parameters<RenderRule>[4],
+): string {
+  return rule ? rule(tokens, index, options, environment, self) : self.renderToken(tokens, index, options)
+}
+
 renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
   const token = tokens[index]
   if (!token) return ''
   const language = token.info.trim().split(/\s+/, 1)[0] || 'code'
-  const codeHtml = defaultFence
-    ? defaultFence(tokens, index, options, environment, self)
-    : self.renderToken(tokens, index, options)
+  const codeHtml = applyDefaultRule(defaultFence, tokens, index, options, environment, self)
   return `<div class="markdown-code-block" data-code-block>`
     + `<div class="markdown-code-toolbar">`
     + `<span class="markdown-code-language">${escapeHtml(language)}</span>`
@@ -51,17 +63,13 @@ renderer.renderer.rules.link_open = (tokens, index, options, environment, self) 
   if (!token || !hasSafeHref(token)) return ''
   token.attrSet('target', '_blank')
   token.attrSet('rel', 'noopener noreferrer')
-  return defaultLinkOpen
-    ? defaultLinkOpen(tokens, index, options, environment, self)
-    : self.renderToken(tokens, index, options)
+  return applyDefaultRule(defaultLinkOpen, tokens, index, options, environment, self)
 }
 
 renderer.renderer.rules.autolink = (tokens, index, options, environment, self) => {
   const token = tokens[index]
   if (!token || !hasSafeHref(token)) return ''
-  return defaultAutolink
-    ? defaultAutolink(tokens, index, options, environment, self)
-    : self.renderToken(tokens, index, options)
+  return applyDefaultRule(defaultAutolink, tokens, index, options, environment, self)
 }
 
 export function renderMarkdown(content: string): string {
