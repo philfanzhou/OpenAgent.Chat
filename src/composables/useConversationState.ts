@@ -20,6 +20,10 @@ interface ConversationStateOptions {
   onConversationLoaded?: (conversation: ConversationRecord) => void
 }
 
+/**
+ * Conversation list state: tracks the conversation collection, selection and
+ * loading status, and exposes refresh, select and delete actions.
+ */
 export function useConversationState(options: ConversationStateOptions) {
   const conversations = ref<ConversationRecord[]>([])
   const selectedConversation = ref<ConversationRecord | null>(null)

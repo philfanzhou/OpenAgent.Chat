@@ -37,6 +37,10 @@ function lastUserMessage(messages: ConversationMessage[] = []): ConversationMess
   return undefined
 }
 
+/**
+ * Chat streaming state: sends and retries turns, consumes streamed response
+ * events, and exposes draft, reconnect and stop controls.
+ */
 export function useChatStreaming(options: ChatStreamingOptions) {
   const message = ref('')
 
