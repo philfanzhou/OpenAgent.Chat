@@ -59,6 +59,13 @@ async function copyCode(text: string): Promise<void> {
   if (!copied) throw new Error('Clipboard is unavailable')
 }
 
+/** Restore the copy action label after the transient copied/failed feedback. */
+function scheduleCopyButtonReset(button: HTMLButtonElement): void {
+  window.setTimeout(() => {
+    if (button.isConnected) button.textContent = '复制'
+  }, 1500)
+}
+
 async function onCodeAction(event: MouseEvent): Promise<void> {
   const target = event.target instanceof Element ? event.target : null
   const button = target?.closest<HTMLButtonElement>('[data-code-action]')
@@ -78,14 +85,10 @@ async function onCodeAction(event: MouseEvent): Promise<void> {
   try {
     await copyCode(code)
     button.textContent = '已复制'
-    window.setTimeout(() => {
-      if (button.isConnected) button.textContent = '复制'
-    }, 1500)
+    scheduleCopyButtonReset(button)
   } catch {
     button.textContent = '复制失败'
-    window.setTimeout(() => {
-      if (button.isConnected) button.textContent = '复制'
-    }, 1500)
+    scheduleCopyButtonReset(button)
   }
 }
 </script>
