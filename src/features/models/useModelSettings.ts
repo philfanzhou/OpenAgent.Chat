@@ -9,6 +9,10 @@ import { api } from './api'
 const DEFAULT_LLM_CONTEXT_TOKENS = 128000
 const DEFAULT_LLM_TEMPERATURE = 0.7
 
+/**
+ * Create a blank LLM provider profile draft pre-filled with the default model
+ * settings.
+ */
 export function createDefaultLlm(): LlmProviderProfile {
   return {
     id: '',
