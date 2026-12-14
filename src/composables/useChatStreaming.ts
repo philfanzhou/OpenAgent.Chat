@@ -93,12 +93,12 @@ export function useChatStreaming(options: ChatStreamingOptions) {
       || (options.selectedAgentId.value === AUTO_AGENT_ID
         ? options.selectedConversation.value?.agentId
         : options.selectedAgentId.value)
-    const local = resume || options.selectedConversation.value || makeLocalConversation(requestedAgentId || '', requestContent)
+    const localConversation = resume || options.selectedConversation.value || makeLocalConversation(requestedAgentId || '', requestContent)
     if (isNewConversation) {
-      local.messages = []
-      local.messageCount = 0
-      options.selectedConversation.value = local
-      options.conversations.value = [local, ...options.conversations.value.filter(item => item.conversationId !== local.conversationId)]
+      localConversation.messages = []
+      localConversation.messageCount = 0
+      options.selectedConversation.value = localConversation
+      options.conversations.value = [localConversation, ...options.conversations.value.filter(item => item.conversationId !== localConversation.conversationId)]
     }
     const conversation = resume || options.selectedConversation.value
     if (!conversation) return
