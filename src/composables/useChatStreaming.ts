@@ -293,6 +293,10 @@ export function useChatStreaming(options: ChatStreamingOptions) {
           // 不能把非法字面量直接写进会话状态。
           const doneStatus = event.status === 'error' ? 'Failed' : (event.status || 'Completed')
           conversation.status = doneStatus as ConversationRecord['status']
+          if (event.contextWindow) {
+            assistantMessage.metadata = { ...assistantMessage.metadata, contextWindow: event.contextWindow }
+          }
+          assistantMessage.traceId = event.traceId || assistantMessage.traceId
           assistantMessage.tokenUsage = event.usage ?? undefined
           assistantMessage.modelId = event.modelId ?? undefined
         } else if (event.type === 'error') {

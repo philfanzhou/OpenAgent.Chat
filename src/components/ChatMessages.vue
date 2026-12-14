@@ -52,7 +52,7 @@ const messagesScrollbar = ref<MessagesScrollbar | null>(null)
 const stickToBottom = ref(true)
 const timelineItems = computed(() => buildConversationTimeline(
   props.messages,
-  props.contextSummaries || [],
+  [...new Map(props.contextSummaries?.map(item => [item.compressionId, item])).values()],
 ))
 type TimelineRow =
   | (ConversationMessage & { timelineKind: 'message' })
@@ -522,10 +522,10 @@ defineExpose({ scrollToBottom })
           <span class="context-summary-status" :class="compactionStatusClass(item.contextSummary)">{{ compactionDisplay(item.contextSummary).status }}</span>
         </summary>
         <div class="context-summary-expanded">
-          <div v-if="!item.contextSummary.isRuntimeEvent" class="context-summary-meta">
-            <span>范围 <strong>{{ item.contextSummary.originalStartSequence || '—' }}–{{ item.contextSummary.originalEndSequence || '—' }}</strong></span>
+          <div class="context-summary-meta">
+            <span v-if="!item.contextSummary.isRuntimeEvent">范围 <strong>{{ item.contextSummary.originalStartSequence || '—' }}–{{ item.contextSummary.originalEndSequence || '—' }}</strong></span>
             <span>压缩前 <strong>{{ compactionBeforeTokenText(item.contextSummary) }}</strong></span>
-            <span>压缩后 <strong>{{ formatTokenCount(compactionTokens(item.contextSummary).after) }} tokens</strong></span>
+            <span>压缩后 <strong>{{ compactionTokens(item.contextSummary).after == null ? '—' : formatTokenCount(compactionTokens(item.contextSummary).after!) + ' tokens' }}</strong></span>
             <span>保留 <strong>{{ compactionTokens(item.contextSummary).retainedPercent }}</strong></span>
           </div>
           <div class="context-summary-body"><MarkdownContent :content="compactionDisplay(item.contextSummary).detail" /></div>

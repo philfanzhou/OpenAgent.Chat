@@ -25,7 +25,14 @@ export interface CurrentUserContext {
 }
 
 /** 会话消息元数据（后端 ConversationMessageMetadata 的 wire 形态，camelCase）。 */
+export interface ContextWindowSnapshot {
+  used: number
+  size: number
+  source: string
+}
+
 export interface ConversationMessageMetadata {
+  contextWindow?: ContextWindowSnapshot | null
   files?: MessageFileMetadata[] | null
   reasoning?: string | null
   /** 中止/失败状态：ConversationStatus 的字符串名（'Cancelled' / 'Failed'）。 */
@@ -122,6 +129,11 @@ export interface ConversationRecordDto {
 }
 
 export interface ContextSummaryDto {
+  modelId?: string | null
+  windowBefore?: ContextWindowSnapshot | null
+  windowAfter?: ContextWindowSnapshot | null
+  windowBeforeAt?: string | null
+  windowAfterAt?: string | null
   isRuntimeEvent?: boolean
   runtimeSessionId?: string | null
   runtimeCompactionId?: string | null
@@ -345,6 +357,7 @@ export interface RuntimeExecutionInfo {
 }
 
 export interface StreamEvent {
+  contextWindow?: ContextWindowSnapshot | null
   compaction?: ContextSummaryDto
   runtime?: RuntimeExecutionInfo
   queueMilliseconds?: number
