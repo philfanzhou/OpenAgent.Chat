@@ -7,6 +7,14 @@ import { composeSkillMarkdown, parseSkillMarkdown } from './markdown'
 
 const MAX_SKILL_PACKAGE_BYTES = 4 * 1024 * 1024
 
+const DEFAULT_SKILL_NAME = 'my-skill'
+
+const DEFAULT_SKILL_DESCRIPTION = 'Describe what this Skill does'
+
+const DEFAULT_SKILL_INSTRUCTIONS = '# Instructions\n\n'
+
+const DEFAULT_SKILL_MARKDOWN = `---\nname: ${DEFAULT_SKILL_NAME}\ndescription: ${DEFAULT_SKILL_DESCRIPTION}\n---\n\n${DEFAULT_SKILL_INSTRUCTIONS}`
+
 interface SettingsOptions {
 
   notifyError: (error: unknown) => void
@@ -19,7 +27,7 @@ export function useSkillSettings(options: SettingsOptions) {
 
   const showSkillTextEditor = ref(false)
 
-  const skillMarkdownDraft = ref('---\nname: my-skill\ndescription: Describe what this Skill does\n---\n\n# Instructions\n\n')
+  const skillMarkdownDraft = ref(DEFAULT_SKILL_MARKDOWN)
 
   const skillEditorMode = ref<'form' | 'markdown'>('form')
 
@@ -96,9 +104,9 @@ export function useSkillSettings(options: SettingsOptions) {
   function openSkillTextEditor(): void {
     editingSkillId.value = ''
     skillEditorMode.value = 'form'
-    skillEditorName.value = 'my-skill'
-    skillEditorDescription.value = 'Describe what this Skill does'
-    skillEditorInstructions.value = '# Instructions\n\n'
+    skillEditorName.value = DEFAULT_SKILL_NAME
+    skillEditorDescription.value = DEFAULT_SKILL_DESCRIPTION
+    skillEditorInstructions.value = DEFAULT_SKILL_INSTRUCTIONS
     skillMarkdownDraft.value = currentSkillMarkdown()
     showSkillTextEditor.value = true
   }
