@@ -11,6 +11,11 @@ function isSafeLink(url: string): boolean {
   return protocol === 'http' || protocol === 'https' || protocol === 'mailto' || protocol === 'blob'
 }
 
+/** 链接与自动链接 token 的 href 是否落在协议白名单内；缺省 href 视为相对链接。 */
+function hasSafeHref(token: { attrGet(name: string): string | null }): boolean {
+  return isSafeLink(token.attrGet('href') ?? '')
+}
+
 const renderer = new MarkdownIt({
   breaks: true,
   html: false,
@@ -43,9 +48,7 @@ renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
 // 渲染层防御：即使 validateLink 被绕过/移除，也绝不把危险协议渲染成 href。
 renderer.renderer.rules.link_open = (tokens, index, options, environment, self) => {
   const token = tokens[index]
-  if (!token) return ''
-  const href = token.attrGet('href') ?? ''
-  if (!isSafeLink(href)) return ''
+  if (!token || !hasSafeHref(token)) return ''
   token.attrSet('target', '_blank')
   token.attrSet('rel', 'noopener noreferrer')
   return defaultLinkOpen
@@ -55,9 +58,7 @@ renderer.renderer.rules.link_open = (tokens, index, options, environment, self) 
 
 renderer.renderer.rules.autolink = (tokens, index, options, environment, self) => {
   const token = tokens[index]
-  if (!token) return ''
-  const href = token.attrGet('href') ?? ''
-  if (!isSafeLink(href)) return ''
+  if (!token || !hasSafeHref(token)) return ''
   return defaultAutolink
     ? defaultAutolink(tokens, index, options, environment, self)
     : self.renderToken(tokens, index, options)
