@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { renderMarkdown } from '../markdown'
 import { rewriteMarkdownImages } from '../markdownAssets'
+import { copyWithExecCommand } from '../shared/clipboard'
 import { escapeHtml } from '../shared/html'
 
 const props = defineProps<{
@@ -47,16 +48,7 @@ async function copyCode(text: string): Promise<void> {
     return
   }
 
-  const input = document.createElement('textarea')
-  input.value = text
-  input.setAttribute('readonly', '')
-  input.style.position = 'fixed'
-  input.style.opacity = '0'
-  document.body.appendChild(input)
-  input.select()
-  const copied = document.execCommand('copy')
-  input.remove()
-  if (!copied) throw new Error('Clipboard is unavailable')
+  if (!copyWithExecCommand(document, text)) throw new Error('Clipboard is unavailable')
 }
 
 /** Restore the copy action label after the transient copied/failed feedback. */
