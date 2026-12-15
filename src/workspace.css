@@ -1256,7 +1256,6 @@ html[data-theme='dark'] .context-panel { background: var(--bg-sink); }
 .section-heading p { max-width: 660px; margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
 .section-actions { display: flex; gap: 6px; flex-shrink: 0; }
 
-.connection-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .identity-status { margin: 4px 0 12px; }
 .identity-status .el-descriptions__table {
   border: 1px solid var(--border);
@@ -1506,7 +1505,6 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
   .settings-dialog .el-dialog__body { height: calc(100vh - 78px); }
   .settings-tabs > .el-tabs__header { width: 112px; }
   .settings-section { padding: 16px 12px 28px; }
-  .connection-form,
   .agent-form-grid { grid-template-columns: 1fr; }
   .keyboard-hint,
   .connection-caption { display: none; }

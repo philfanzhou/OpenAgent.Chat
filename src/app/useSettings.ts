@@ -12,7 +12,7 @@ import { shouldFallbackAgentSelection } from '../shared/agentSelection'
 import { getTenantId } from '../shared/api/http'
 import { randomUuid } from '../shared/browserCrypto'
 import { isSafeConfigId } from '../shared/configId'
-import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type ConnectionMode, type McpServerConfig, type SkillCatalogItem } from '../shared/contracts/types'
+import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type McpServerConfig, type SkillCatalogItem } from '../shared/contracts/types'
 import { createEmptyRagConfig } from '../shared/ragConfig'
 
 export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'rag' | 'role-access'
@@ -22,9 +22,6 @@ interface SettingsOptions {
   selectedAgentId: Ref<string>
   selectedRuntimeId?: Ref<string>
   selectedLlmProfileId: Ref<string>
-  connectionMode: Ref<ConnectionMode>
-  routerUrl: Ref<string>
-  engineUrl: Ref<string>
   notifyError: (error: unknown) => void
 }
 
@@ -50,7 +47,7 @@ function createDefaultAgent(agentId: string, name: string): AgentConfigEntity {
  */
 export function useSettings(options: SettingsOptions) {
   const runtimeSettings = useRuntimeSettings(options.selectedRuntimeId ?? ref(''), options.notifyError)
-  const showSettings = ref(!(options.connectionMode.value === 'router' ? options.routerUrl.value : options.engineUrl.value))
+  const showSettings = ref(false)
 
   const activeSettings = ref<SettingsPanel>('gateway')
 
@@ -92,7 +89,7 @@ export function useSettings(options: SettingsOptions) {
     try {
       const refreshed = await api.listAgents()
       options.agents.value = refreshed
-      if (shouldFallbackAgentSelection(options.connectionMode.value, options.selectedAgentId.value, refreshed)) {
+      if (shouldFallbackAgentSelection(options.selectedAgentId.value, refreshed)) {
         switchSelectedAgent(refreshed[0]?.agentId || '')
       }
       if (options.selectedAgentId.value && options.selectedAgentId.value !== AUTO_AGENT_ID && activeSettings.value === 'agent') {

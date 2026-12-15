@@ -1,155 +1,28 @@
 import { randomUuid } from '../browserCrypto'
-import type { ConnectionMode } from '../contracts/types'
 
-const legacyBaseUrlStorageKey = 'openagent.engine.base-url'
-const routerStorageKey = 'openagent.router.base-url'
-const engineStorageKey = 'openagent.direct-engine.base-url'
-const connectionModeStorageKey = 'openagent.connection.mode'
-const tokenStorageKey = 'openagent.auth.access-token'
-const tokenTypeStorageKey = 'openagent.auth.token-type'
-const tokenExpiryStorageKey = 'openagent.auth.expires-at'
-const tokenEndpointStorageKey = 'openagent.auth.endpoint'
-const refreshTokenStorageKey = 'openagent.auth.refresh-token'
-const tenantStorageKey = 'openagent.auth.tenant-id'
 const MAX_ERROR_MESSAGE_LENGTH = 500
 const UPLOAD_TIMEOUT_MS = 600_000
 const BINARY_FETCH_TIMEOUT_MS = 300_000
 export const AUTH_FAILURE_EVENT = 'openagent:auth-failure'
-export function normalizeBaseUrl(value: string): string {
-  return value.trim().replace(/\/$/, '')
-}
 
-export function normalizeServiceUrl(value: string): string {
-  const trimmed = value.trim()
-  if (!/^https?:\/\//i.test(trimmed)) throw new Error('Invalid service URL')
-  const url = new URL(trimmed)
-  if (url.username || url.password || url.search || url.hash) throw new Error('Invalid service URL')
-  return url.href.replace(/\/+$/, '')
-}
+let csrf = ''
+let tenantId = ''
 
-export function getConnectionMode(): ConnectionMode {
-  const mode = localStorage.getItem(connectionModeStorageKey)
-  if (mode) return mode === 'engine' ? 'engine' : 'router'
-  if (localStorage.getItem(routerStorageKey) || localStorage.getItem(legacyBaseUrlStorageKey)) return 'router'
-  if (localStorage.getItem(engineStorageKey)) return 'engine'
-  return 'router'
-}
-
-export function setConnectionMode(value: ConnectionMode): void {
-  localStorage.setItem(connectionModeStorageKey, value)
-}
-
-export function getRouterBaseUrl(): string {
-  return localStorage.getItem(routerStorageKey)
-    || localStorage.getItem(legacyBaseUrlStorageKey)
-    || ''
-}
-
-export function setRouterBaseUrl(value: string): void {
-  localStorage.setItem(routerStorageKey, normalizeBaseUrl(value))
-  localStorage.removeItem(legacyBaseUrlStorageKey)
-}
-
-export function getEngineBaseUrl(): string {
-  return localStorage.getItem(engineStorageKey) || ''
-}
-
-export function setEngineBaseUrl(value: string): void {
-  localStorage.setItem(engineStorageKey, normalizeBaseUrl(value))
-}
-
-/** 已保存的 token 端点是否与当前生效的服务地址一致：没有记录端点时视为一致。 */
-function matchesActiveEndpoint(): boolean {
-  const tokenEndpoint = sessionStorage.getItem(tokenEndpointStorageKey)
-  return !tokenEndpoint || tokenEndpoint === normalizeBaseUrl(activeBaseUrl())
-}
-
-export function getAccessToken(): string {
-  const expiresAt = Number(sessionStorage.getItem(tokenExpiryStorageKey) || 0)
-  if (expiresAt > 0 && Date.now() >= expiresAt) {
-    clearExpiredAccessToken()
-    return ''
-  }
-  if (!matchesActiveEndpoint()) return ''
-  return sessionStorage.getItem(tokenStorageKey) || ''
-}
-
-export function getTokenType(): string {
-  return sessionStorage.getItem(tokenTypeStorageKey) || ''
-}
-
-export function getAccessTokenExpiresAt(): number {
-  return Number(sessionStorage.getItem(tokenExpiryStorageKey) || 0)
-}
-
-export function getRefreshToken(): string {
-  if (!matchesActiveEndpoint()) return ''
-  return sessionStorage.getItem(refreshTokenStorageKey) || ''
-}
-
-export function setRefreshToken(value: string): void {
-  if (value.trim()) sessionStorage.setItem(refreshTokenStorageKey, value.trim())
-  else sessionStorage.removeItem(refreshTokenStorageKey)
-}
-
-export function setAccessToken(value: string, tokenType = 'Basic', expiresIn?: number): void {
-  if (value.trim()) {
-    sessionStorage.setItem(tokenStorageKey, value.trim())
-    sessionStorage.setItem(tokenTypeStorageKey, tokenType.trim() || 'Basic')
-    sessionStorage.setItem(tokenEndpointStorageKey, normalizeBaseUrl(requireBaseUrl()))
-    if (expiresIn && Number.isFinite(expiresIn) && expiresIn > 0) {
-      sessionStorage.setItem(tokenExpiryStorageKey, String(Date.now() + expiresIn * 1000))
-    } else {
-      sessionStorage.removeItem(tokenExpiryStorageKey)
-    }
-  } else {
-    clearAuthentication()
-  }
-}
-
-export function clearAuthentication(): void {
-  clearExpiredAccessToken()
-  sessionStorage.removeItem(refreshTokenStorageKey)
-}
-
-function clearExpiredAccessToken(): void {
-  sessionStorage.removeItem(tokenStorageKey)
-  sessionStorage.removeItem(tokenTypeStorageKey)
-  sessionStorage.removeItem(tokenExpiryStorageKey)
+export function setSessionContext(value = '', tenant = ''): void {
+  csrf = value
+  tenantId = tenant
 }
 
 export function getTenantId(): string {
-  return localStorage.getItem(tenantStorageKey) || 'development'
-}
-
-export function setTenantId(value: string): void {
-  localStorage.setItem(tenantStorageKey, value.trim())
-}
-
-function activeBaseUrl(): string {
-  return getConnectionMode() === 'router' ? getRouterBaseUrl() : getEngineBaseUrl()
-}
-
-function requireBaseUrl(): string {
-  const mode = getConnectionMode()
-  const value = activeBaseUrl()
-  if (!value) throw new Error(`请先在设置中输入 ${mode === 'router' ? 'Router' : 'Engine'} 地址`)
-  return value
+  return tenantId
 }
 
 function headers(extra: HeadersInit = {}): Headers {
-  const result = new Headers({ Accept: 'application/json' })
-  // Headers 实例与 [key, value] 数组形态没有可枚举属性，不能用对象展开合并。
-  if (extra instanceof Headers) {
-    extra.forEach((value, key) => result.set(key, value))
-  } else if (Array.isArray(extra)) {
-    for (const [key, value] of extra) result.set(key, value)
-  } else {
-    for (const [key, value] of Object.entries(extra)) result.set(key, value)
-  }
-  const token = getAccessToken()
-  const tokenType = getTokenType() || 'Basic'
-  if (token) result.set('Authorization', `${tokenType} ${token}`)
+  const result = new Headers(extra)
+  if (!result.has('Accept')) result.set('Accept', 'application/json')
+  result.delete('Authorization')
+  result.set('X-OpenAgent-Request', '1')
+  if (csrf) result.set('X-CSRF-Token', csrf)
   result.set('X-Trace-Id', randomUuid())
   return result
 }
@@ -157,14 +30,14 @@ function headers(extra: HeadersInit = {}): Headers {
 /** 非流式请求的默认超时：网关/连接黑洞时避免 UI 无限期 pending。上传走独立的更长超时。 */
 const defaultTimeoutMs = 120_000
 
-/** 绝对 URL 的统一请求入口：注入认证头与 X-Trace-Id，非 2xx 一律抛 ApiError。 */
-export async function requestUrl(url: string, init: RequestInit = {}, timeoutMs = defaultTimeoutMs): Promise<Response> {
+export async function send(url: string, init: RequestInit = {}, timeoutMs = defaultTimeoutMs): Promise<Response> {
+  if (!/^\/(?:api\/|bff\/|health(?:\/|$)|ready$)/.test(url)) throw new Error('无效的 API 路径')
   // 调用方自带 signal（如流式/取消）时不叠加超时；fetch 失败时原始异常照常抛出。
   const signal = init.signal
   const controller = signal ? undefined : new AbortController()
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined
   try {
-    const response = await fetch(url, { ...init, headers: headers(init.headers), signal: signal ?? controller?.signal })
+    const response = await fetch(url, { ...init, credentials: 'same-origin', redirect: 'error', headers: headers(init.headers), signal: signal ?? controller?.signal })
     if (!response.ok) throw await readError(response)
     return response
   } catch (error) {
@@ -242,11 +115,6 @@ async function readError(response: Response): Promise<ApiError> {
   } catch {
     return new ApiError(fallback, response.status)
   }
-}
-
-/** 相对当前服务（Router/Engine）路径的请求。 */
-export function send(path: string, init: RequestInit = {}, timeoutMs = defaultTimeoutMs): Promise<Response> {
-  return requestUrl(`${requireBaseUrl()}${path}`, init, timeoutMs)
 }
 
 /** JSON 请求体样板（POST/PUT/PATCH）。 */

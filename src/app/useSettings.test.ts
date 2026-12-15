@@ -5,7 +5,7 @@ import { api as mcpApi } from '../features/mcp/api'
 import { api as modelsApi } from '../features/models/api'
 import { api as ragApi } from '../features/rag/api'
 import { getTenantId } from '../shared/api/http'
-import type { AgentConfigEntity, AgentSummary, ConnectionMode } from '../shared/contracts/types'
+import type { AgentConfigEntity, AgentSummary } from '../shared/contracts/types'
 import { useSettings } from './useSettings'
 
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
@@ -14,7 +14,6 @@ vi.mock('../shared/api/http', async importOriginal => ({ ...await importOriginal
 function settings() {
   const options = {
     agents: ref<AgentSummary[]>([]), selectedAgentId: ref('agent-1'), selectedLlmProfileId: ref(''),
-    connectionMode: ref<ConnectionMode>('engine'), routerUrl: ref(''), engineUrl: ref('http://engine'),
     notifyError: vi.fn(),
   }
   return { state: useSettings(options), options }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, AUTH_FAILURE_EVENT, clearAuthentication, fetchHealthReport, getAccessToken, getConnectionMode, getEngineBaseUrl, getRouterBaseUrl, getTenantId, setAccessToken, setConnectionMode, setEngineBaseUrl, setRouterBaseUrl, setTenantId } from './api'
+import { api, ApiError, AUTH_FAILURE_EVENT, fetchHealthReport, setSessionContext } from './api'
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>()
@@ -18,98 +18,30 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', new MemoryStorage())
   vi.stubGlobal('sessionStorage', new MemoryStorage())
   vi.restoreAllMocks()
+  setSessionContext()
   vi.useRealTimers()
 })
 
 describe('workspace API', () => {
-  it('requires a connection instead of guessing local backend addresses', () => {
-    expect(getRouterBaseUrl()).toBe('')
-    expect(getEngineBaseUrl()).toBe('')
-    expect(getTenantId()).toBe('development')
-  })
-
-  it('uses the saved connection mode instead of deployment settings', () => {
-    expect(getConnectionMode()).toBe('router')
-    setConnectionMode('engine')
-    expect(getConnectionMode()).toBe('engine')
-    setConnectionMode('router')
-    expect(getConnectionMode()).toBe('router')
-  })
-
-  it('sends only authentication credentials to catalog requests', async () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('http://router.example/')
-    setAccessToken('encoded-user', 'Basic')
-    setTenantId('tenant-1')
-    const fetchMock = vi.fn().mockResolvedValue(new Response('[]', {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    await api.listAgents()
-
-    expect(fetchMock).toHaveBeenCalledOnce()
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('http://router.example/api/v1/agent/agents')
-    const requestHeaders = init.headers as Headers
-    expect(requestHeaders.get('Authorization')).toBe('Basic encoded-user')
-    expect(requestHeaders.has('X-Tenant-Id')).toBe(false)
-    expect(requestHeaders.get('X-Trace-Id')).toBeTruthy()
-  })
-
-  it('keeps tokens out of localStorage and binds them to the authenticated endpoint', () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('https://router.example')
-    setAccessToken('session-only-token', 'Bearer', 60)
-
-    expect(getAccessToken()).toBe('session-only-token')
-    expect(localStorage.getItem('openagent.auth.access-token')).toBeNull()
-
-    setRouterBaseUrl('https://other-router.example')
-    expect(getAccessToken()).toBe('')
-  })
-
-  it('drops expired session tokens', () => {
-    setRouterBaseUrl('https://router.example')
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-08-17T00:00:00Z'))
-    setAccessToken('short-lived-token', 'Bearer', 1)
-    vi.setSystemTime(new Date('2026-08-17T00:00:02Z'))
-
-    expect(getAccessToken()).toBe('')
-    expect(sessionStorage.getItem('openagent.auth.access-token')).toBeNull()
-  })
-
-  it('ignores endpoint-bound tokens when no backend is configured', () => {
+  it('uses same-origin requests even with legacy endpoint and credentials present', async () => {
+    localStorage.setItem('openagent.router.base-url', 'https://stale.example')
     sessionStorage.setItem('openagent.auth.access-token', 'old-token')
-    sessionStorage.setItem('openagent.auth.refresh-token', 'old-refresh')
-    sessionStorage.setItem('openagent.auth.endpoint', 'https://previous.example')
-    expect(getAccessToken()).toBe('')
-  })
-
-  it('does not send a client tenant header with bearer tokens', async () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('https://router.example')
-    setTenantId('stale-client-tenant')
-    setAccessToken('signed-token', 'Bearer')
-    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }))
+    setSessionContext('csrf-value', 'tenant-1')
+    const fetchMock = vi.fn().mockResolvedValue(new Response('[]'))
     vi.stubGlobal('fetch', fetchMock)
-
-    await api.getCurrentUser()
-
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    const requestHeaders = init.headers as Headers
-    expect(requestHeaders.get('Authorization')).toBe('Bearer signed-token')
-    expect(requestHeaders.has('X-Tenant-Id')).toBe(false)
+    await api.listAgents()
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/v1/agent/agents')
+    expect(init.credentials).toBe('same-origin')
+    const headers = new Headers(init.headers)
+    expect(headers.get('X-OpenAgent-Request')).toBe('1')
+    expect(headers.get('X-CSRF-Token')).toBe('csrf-value')
+    expect(headers.has('Authorization')).toBe(false)
+    expect(headers.has('X-Tenant-Id')).toBe(false)
+    expect(headers.get('X-Trace-Id')).toBeTruthy()
   })
 
   it.each([401, 403])('emits auth failure status %s without exposing a token from error details', async (status) => {
-    setConnectionMode('router')
-    setRouterBaseUrl('https://router.example')
     const dispatchEvent = vi.fn()
     class TestCustomEvent {
       constructor(public readonly type: string, public readonly init: { detail: unknown }) {}
@@ -126,12 +58,9 @@ describe('workspace API', () => {
     expect(error.message).not.toContain('secret-value')
     expect(dispatchEvent).toHaveBeenCalledOnce()
     expect(dispatchEvent.mock.calls[0]?.[0]).toMatchObject({ type: AUTH_FAILURE_EVENT, init: { detail: { status } } })
-    clearAuthentication()
   })
 
   it('parses SSE events from streaming chat', async () => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example/')
     const stream = [
       'event: reasoning',
       'data: {"content":"inspect first"}',
@@ -161,7 +90,7 @@ describe('workspace API', () => {
         modelId: 'provider-model',
       },
     ])
-    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('http://engine.example/api/v1/agent/chat/stream')
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/agent/chat/stream')
     const init = vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit
     expect(JSON.parse(String(init.body))).toMatchObject({
       context: { agentId: 'support', llmProfileId: 'openai-gpt4o' },
@@ -169,8 +98,6 @@ describe('workspace API', () => {
   })
 
   it('emits the router-selected agent before reading the SSE body', async () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('http://router.example')
     const stream = [
       'event: content',
       'data: {"content":"hello"}',
@@ -192,8 +119,6 @@ describe('workspace API', () => {
   })
 
   it('preserves streamed tool calls, results, and problem details for the message UI', async () => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example/')
     const stream = [
       'event: tool_call',
       'data: {"toolName":"write_file","toolCallId":"call-1","toolArguments":{"path":"report.md"}}',
@@ -221,8 +146,6 @@ describe('workspace API', () => {
   })
 
   it('binds streaming fetch cancellation to the supplied request signal', async () => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example/')
     const controller = new AbortController()
     const fetchMock = vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
@@ -238,8 +161,6 @@ describe('workspace API', () => {
   })
 
   it('uploads chat files as multipart data', async () => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example')
     const responseBody = {
       fileId: 'file-1', tenantId: 'development', ownerUserId: 'user-1', fileName: 'notes.md',
       mediaType: 'text/markdown', length: 12, sha256: 'abc', source: 'UserUpload', state: 'Ready', createdAt: '',
@@ -253,14 +174,12 @@ describe('workspace API', () => {
     const result = await api.uploadFile(new File(['# Notes'], 'notes.md', { type: 'text/markdown' }))
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('http://engine.example/api/v1/agent/files')
+    expect(url).toBe('/api/v1/agent/files')
     expect(init.body).toBeInstanceOf(FormData)
     expect(result.fileId).toBe('file-1')
   })
 
   it('includes gateway problem details and trace ID in errors', async () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('http://router.example')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       detail: 'No Engine is available',
       traceId: 'trace-1',
@@ -274,8 +193,6 @@ describe('workspace API', () => {
   })
 
   it('exposes the error code and the retry interval when the server is overloaded', async () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('http://router.example')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       title: 'RuntimeQueueFull',
       detail: 'Runtime capacity is busy. Retry after the indicated delay.',
@@ -297,8 +214,6 @@ describe('workspace API', () => {
   })
 
   it('reads Retry-After from the header and does not guess a code for other problems', async () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('http://router.example')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: 'Too many requests' }), {
       status: 429,
       statusText: 'Too Many Requests',
@@ -312,8 +227,6 @@ describe('workspace API', () => {
   })
 
   it('uploads skill packages as multipart data to the selected agent', async () => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example')
     const responseBody = {
       skill: { skillId: 'weather', name: 'weather', enabled: true, objectKey: 'skills/weather.zip', packageFormat: 'zip' },
       currentVersion: '2',
@@ -329,15 +242,13 @@ describe('workspace API', () => {
     const result = await api.uploadSkillPackage('support', file)
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('http://engine.example/api/v1/admin/skills/support/packages')
+    expect(url).toBe('/api/v1/admin/skills/support/packages')
     expect(init.body).toBeInstanceOf(FormData)
     expect(((init.body as FormData).get('file') as File).name).toBe(file.name)
     expect(result.storage).toBe('object-storage')
   })
 
   it('updates skill markdown in place through the source endpoint', async () => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example')
     const markdown = '---\nname: weather\ndescription: Refreshed\n---\n\n# Instructions\n'
     const responseBody = {
       skillId: 'weather',
@@ -354,15 +265,13 @@ describe('workspace API', () => {
     const result = await api.updateSkillSource('weather', markdown)
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('http://engine.example/api/v1/admin/skills/weather/source')
+    expect(url).toBe('/api/v1/admin/skills/weather/source')
     expect(init.method).toBe('PUT')
     expect(JSON.parse(String(init.body))).toEqual({ markdown })
     expect(result.description).toBe('Refreshed')
   })
 
   it('sends MCP and Skill bindings inside the Agent configuration', async () => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example')
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       agentId: 'support',
       name: 'Support',
@@ -392,34 +301,24 @@ describe('workspace API', () => {
       },
     })
 
-    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('http://engine.example/api/v1/admin/agents/support/config')
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/admin/agents/support/config')
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit
     const body = JSON.parse(String(init.body)) as { config: { mcp: { servers: Array<{ protocolVersion: string }>; }; skills: { enabledSkills: string[] } } }
     expect(body.config.mcp.servers[0].protocolVersion).toBe('2025-06-18')
     expect(body.config.skills.enabledSkills).toEqual(['weather'])
   })
 
-  it('migrates the previous single endpoint to the Router address', () => {
-    localStorage.setItem('openagent.engine.base-url', 'http://legacy-router.example')
-
-    expect(getRouterBaseUrl()).toBe('http://legacy-router.example')
-  })
-
   it('scopes file reads to the conversation id', async () => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example/')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('content', { status: 200 })))
 
     await expect(api.readFileText('file/1', 'conversation/1')).resolves.toBe('content')
 
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
-      'http://engine.example/api/v1/agent/files/file%2F1/content?conversationId=conversation%2F1',
+      '/api/v1/agent/files/file%2F1/content?conversationId=conversation%2F1',
     )
   })
 
   it('pages llm interactions with an encoded conversation id', async () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('http://router.example/')
     const fetchMock = vi.fn().mockResolvedValue(new Response('[]', {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -430,11 +329,11 @@ describe('workspace API', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
-      'http://router.example/api/v1/agent/conversations/conversation%2F1/llm-interactions?skip=40&take=100',
+      '/api/v1/agent/conversations/conversation%2F1/llm-interactions?skip=40&take=100',
     )
   })
 
-  it('parses the engine health report into typed items', async () => {
+  it('parses the Router health report into typed items', async () => {
     const report = {
       status: 'Healthy',
       service: 'agent-engine',
@@ -449,17 +348,15 @@ describe('workspace API', () => {
       headers: { 'Content-Type': 'application/json' },
     })))
 
-    const result = await fetchHealthReport('http://engine.example/')
+    const result = await fetchHealthReport()
 
     expect(result.status).toBe('Healthy')
     expect(result.items).toHaveLength(2)
     expect(result.items[0].key).toBe('redis')
-    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('http://engine.example/health/report')
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/health/report')
   })
 
   it('projects typed message metadata into top-level UI fields on conversation load', async () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('http://router.example/')
     const responseBody = {
       conversationId: 'c1',
       tenantId: 'tenant-1',
@@ -508,8 +405,6 @@ describe('workspace API', () => {
   })
 
   it('omits file projection when metadata carries only reasoning', async () => {
-    setConnectionMode('router')
-    setRouterBaseUrl('http://router.example/')
     const responseBody = {
       conversationId: 'c1',
       tenantId: 'tenant-1',
@@ -542,9 +437,6 @@ describe('workspace API', () => {
     expect(assistant?.files).toBeUndefined()
   })
   it('replays SSE through an authenticated read without resubmitting chat input', async () => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example')
-    setAccessToken('encoded-user', 'Basic')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
       'event: content\ndata: {"content":"已生成"}\n\nevent: done\ndata: {"conversationId":"conversation/1"}\n\n',
       { headers: { 'Content-Type': 'text/event-stream' } },
@@ -555,14 +447,12 @@ describe('workspace API', () => {
     expect(events.map(event => event.type)).toEqual(['content', 'done'])
     expect(events[0]?.content).toBe('已生成')
     const [url, init] = vi.mocked(fetch).mock.calls[0]!
-    expect(url).toBe('http://engine.example/api/v1/agent/conversations/conversation%2F1/stream')
-    expect((init!.headers as Headers).get('Authorization')).toBe('Basic encoded-user')
+    expect(url).toBe('/api/v1/agent/conversations/conversation%2F1/stream')
+    expect((init!.headers as Headers).get('Authorization')).toBeNull()
     expect(init!.body).toBeUndefined()
   })
 
   it('does not invent a completion event when reconnect requires a persisted snapshot', async () => {
-    setEngineBaseUrl('http://engine.example')
-    setConnectionMode('engine')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
     const events = []
     for await (const event of api.resumeChat('conversation-1')) events.push(event)
@@ -570,8 +460,6 @@ describe('workspace API', () => {
   })
 
   it.each([[0, 'Running'], [1, 'Completed'], [2, 'Failed'], [3, 'Cancelled']] as const)('normalizes persisted status %s for detail and list recovery', async (status, expected) => {
-    setConnectionMode('engine')
-    setEngineBaseUrl('http://engine.example')
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ conversationId: 'c1', status })))
       .mockResolvedValueOnce(new Response(JSON.stringify([{ conversationId: 'c1', status }]))))

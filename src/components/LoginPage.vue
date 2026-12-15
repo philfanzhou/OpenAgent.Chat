@@ -1,43 +1,25 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { AuthConfig, ConnectionMode } from '../types'
+import type { AuthConfig } from '../types'
 
 const props = defineProps<{
   authConfig: AuthConfig | null
   loading: boolean
   error?: string
   reason?: string
-  connectionMode: ConnectionMode
-  routerUrl: string
-  engineUrl: string
-  tenantId: string
 }>()
 
 const emit = defineEmits<{
   basicLogin: [credentials: { username: string; password: string }]
   oidcLogin: []
   retry: []
-  updateConnection: [value: { mode: ConnectionMode; routerUrl: string; engineUrl: string; tenantId: string }]
 }>()
 
 const username = ref('')
 const password = ref('')
 const showPassword = ref(false)
-const mode = ref(props.connectionMode)
-const router = ref(props.routerUrl)
-const engine = ref(props.engineUrl)
-const tenant = ref(props.tenantId)
-const needsConnection = computed(() => !(props.connectionMode === 'router' ? props.routerUrl : props.engineUrl).trim())
-const showConnection = ref(needsConnection.value || !props.authConfig)
 const usernameInput = ref<HTMLInputElement>()
 const isBasic = computed(() => props.authConfig?.mode === 'Basic')
-const isJwtBearer = computed(() => props.authConfig?.mode === 'JwtBearer')
-const isOidc = computed(() => isJwtBearer.value && props.authConfig?.keycloak?.enabled !== false)
-
-watch(() => props.authConfig, (config) => {
-  showConnection.value = !config
-})
-
 watch(() => props.loading, async (loading, wasLoading) => {
   if (!loading && wasLoading && isBasic.value) {
     password.value = ''
@@ -45,15 +27,6 @@ watch(() => props.loading, async (loading, wasLoading) => {
     usernameInput.value?.focus()
   }
 })
-
-function applyConnection(): void {
-  emit('updateConnection', {
-    mode: mode.value,
-    routerUrl: router.value,
-    engineUrl: engine.value,
-    tenantId: tenant.value,
-  })
-}
 
 function submit(): void {
   if (props.loading || !username.value.trim() || !password.value) return
@@ -75,33 +48,17 @@ function submit(): void {
         </svg>
       </div>
       <span class="eyebrow">OPENAGENT PLATFORM</span>
-      <h1>{{ needsConnection ? '连接工作台' : '登录工作台' }}</h1>
-      <p>{{ needsConnection ? '连接你的后台服务，然后登录并开始会话。' : '恢复你的会话，并通过统一身份边界访问 Agent 服务。' }}</p>
+      <h1>登录工作台</h1>
+      <p>登录后即可访问当前租户的 Agent 和历史会话。</p>
     </section>
 
     <section class="login-panel" aria-labelledby="login-title" :aria-busy="props.loading">
       <header>
         <div>
           <span class="eyebrow">SECURE ACCESS</span>
-          <h2 id="login-title">{{ needsConnection ? '设置连接' : '欢迎回来' }}</h2>
+          <h2 id="login-title">欢迎回来</h2>
         </div>
-        <button v-if="!needsConnection" class="connection-link" type="button" :aria-expanded="showConnection" @click="showConnection = !showConnection">
-          连接设置
-        </button>
       </header>
-
-      <form v-if="showConnection || needsConnection" class="login-connection" aria-label="连接设置" @submit.prevent="applyConnection">
-        <label>连接模式
-          <select v-model="mode">
-            <option value="router">Router（推荐）</option>
-            <option value="engine">Engine 直连</option>
-          </select>
-        </label>
-        <label v-if="mode === 'router'">Router 地址<input v-model="router" type="url" placeholder="https://api.example.com" autocomplete="url" spellcheck="false" required></label>
-        <label v-else>Engine 地址<input v-model="engine" type="url" placeholder="https://engine.example.com" autocomplete="url" spellcheck="false" required></label>
-        <label v-if="isBasic">租户 ID<input v-model="tenant" autocomplete="organization" spellcheck="false"></label>
-        <button class="secondary-action" type="submit" :disabled="props.loading">{{ props.loading ? '正在连接…' : '连接并继续' }}</button>
-      </form>
 
       <p v-if="props.reason" class="login-notice" role="status">{{ props.reason }}</p>
       <p v-if="props.error" class="login-error" role="alert" aria-live="assertive">{{ props.error }}</p>
@@ -122,27 +79,21 @@ function submit(): void {
         </button>
       </form>
 
-      <div v-else-if="isOidc" class="oidc-login">
-        <p>继续后将跳转到企业身份提供方。OpenAgent 只在当前标签页会话中保存访问 token。</p>
+      <div v-else-if="props.authConfig?.mode === 'JwtBearer'" class="oidc-login">
+        <p>继续后将跳转到企业身份提供方，完成登录后自动返回工作台。</p>
         <button class="primary-action" type="button" :disabled="props.loading" @click="emit('oidcLogin')">
           <span v-if="props.loading" class="button-spinner" aria-hidden="true" />
           {{ props.loading ? '正在跳转…' : '使用企业账号继续' }}
         </button>
       </div>
 
-      <div v-else-if="isJwtBearer" class="login-unavailable">
-        <p>Keycloak 未启用，请在服务端 Authentication:EnableKeycloak 中开启。</p>
-        <button class="primary-action" type="button" :disabled="props.loading" @click="emit('retry')">重新检测</button>
-      </div>
-
-      <div v-else-if="!showConnection && !needsConnection" class="login-unavailable">
-        <p>无法读取服务的认证配置。请检查连接地址和服务状态。</p>
+      <div v-else class="login-unavailable">
         <button class="primary-action" type="button" :disabled="props.loading" @click="emit('retry')">重新检测</button>
       </div>
 
       <footer>
-        <span>认证仅建立身份；角色、Agent ACL 与租户授权由服务端独立判定。</span>
-        <span>凭据和 token 不写入 localStorage。</span>
+        <span>角色、Agent 访问权限和租户由服务端判定。</span>
+        <span v-if="isBasic">开发联调模式，请勿输入真实密码。</span>
       </footer>
     </section>
   </main>
@@ -158,21 +109,17 @@ function submit(): void {
 .login-panel { width: min(460px, calc(100% - 40px)); margin: auto; padding: 36px; border: 1px solid var(--border); border-radius: 18px; background: var(--bg); box-shadow: var(--shadow-lg); }
 .login-panel header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
 .login-panel h2 { margin: 5px 0 0; font-size: 28px; letter-spacing: -.025em; }
-.connection-link { padding: 4px 0; border: 0; color: var(--text-muted); background: transparent; cursor: pointer; }
-.connection-link:hover, .connection-link:focus-visible { color: var(--accent-hover); }
-.login-connection { display: grid; gap: 12px; margin: -6px 0 20px; padding: 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-subtle); }
-.login-connection label, .login-form-page > label { display: grid; gap: 6px; color: var(--text-secondary); font-size: 13px; font-weight: 600; }
-.login-connection input, .login-connection select, .login-form-page input { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--r-sm); outline: 0; background: var(--bg); }
-.login-connection input:focus, .login-connection select:focus, .login-form-page input:focus { border-color: var(--border-focus); box-shadow: 0 0 0 3px var(--accent-soft); }
+.login-form-page > label { display: grid; gap: 6px; color: var(--text-secondary); font-size: 13px; font-weight: 600; }
+.login-form-page input { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--r-sm); outline: 0; background: var(--bg); }
+.login-form-page input:focus { border-color: var(--border-focus); box-shadow: 0 0 0 3px var(--accent-soft); }
 .login-form-page { display: grid; gap: 9px; }
 .password-control { position: relative; }
 .password-control input { padding-right: 66px; }
 .password-control button { position: absolute; top: 5px; right: 5px; min-height: 32px; padding: 0 9px; border: 0; border-radius: 6px; color: var(--text-muted); background: var(--bg-subtle); cursor: pointer; }
-.primary-action, .secondary-action { min-height: 42px; border: 0; border-radius: var(--r-sm); font-weight: 600; cursor: pointer; }
+.primary-action { min-height: 42px; border: 0; border-radius: var(--r-sm); font-weight: 600; cursor: pointer; }
 .primary-action { display: inline-flex; align-items: center; justify-content: center; gap: 9px; margin-top: 10px; color: #fff; background: var(--accent); }
 .primary-action:hover:not(:disabled) { background: var(--accent-hover); }
 .primary-action:disabled { cursor: not-allowed; opacity: .58; }
-.secondary-action { border: 1px solid var(--border); color: var(--text); background: var(--bg); }
 .login-notice, .login-error { margin: 0 0 16px; padding: 11px 12px; border-radius: var(--r-sm); font-size: 13px; }
 .login-notice { border: 1px solid var(--warn-border); color: var(--warn); background: var(--warn-soft); }
 .login-error { border: 1px solid var(--danger-border); color: var(--danger); background: var(--danger-soft); }

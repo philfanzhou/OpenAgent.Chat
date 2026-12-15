@@ -1,5 +1,4 @@
 export type ConversationStatus = 'Running' | 'Completed' | 'Failed' | 'Cancelled' | number
-export type ConnectionMode = 'router' | 'engine'
 export const AUTO_AGENT_ID = '__auto__'
 
 export interface AgentSummary {
@@ -288,23 +287,9 @@ export interface RagTestResult {
 }
 
 export interface AuthConfig {
-  mode: 'Basic' | 'JwtBearer' | string
-  keycloak?: { enabled: boolean }
-  password: { enabled: boolean; endpoint: string }
-  anonymous: { enabled: boolean }
-  oidc?: {
-    authority: string
-    clientId: string
-    audience: string
-    scopes: string[]
-  } | null
-}
-
-export interface AuthTokenResponse {
-  access_token: string
-  token_type?: string
-  expires_in?: number
-  refresh_token?: string
+  mode: 'Basic' | 'JwtBearer'
+  authenticated: boolean
+  csrf?: string
 }
 
 export interface AgentConfigEntity {

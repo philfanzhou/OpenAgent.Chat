@@ -1,13 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { api, fetchHealthReport, getConnectionMode, getEngineBaseUrl, getRouterBaseUrl } from '../api'
+import { api, fetchHealthReport } from '../api'
 import { loadHealthCheckCache, mergeChecksWithSeed, saveHealthCheckCache, type CheckGroup, type CheckItem, type CheckStatus } from '../healthCheckCache'
 import { errorMessage } from '../shared/errorMessage'
-import type { HealthReport } from '../types'
 
-const mode = ref(getConnectionMode())
-const engineUrl = ref(getEngineBaseUrl())
-const routerUrl = ref(getRouterBaseUrl())
 const running = ref(false)
 const checks = ref<CheckItem[]>([])
 const expanded = ref<Record<string, boolean>>({})
@@ -21,7 +17,7 @@ const groupMeta: Record<CheckGroup, { label: string; eyebrow: string }> = {
   infrastructure: { label: '基础设施', eyebrow: 'INFRASTRUCTURE' },
   data: { label: '数据与能力', eyebrow: 'DATA & CAPABILITIES' },
 }
-const groupOrder: CheckGroup[] = ['services', 'infrastructure', 'data']
+const groupOrder: CheckGroup[] = ['services', 'data']
 
 const overall = computed(() => {
   const done = checks.value.filter(item => item.status === 'ok' || item.status === 'warn' || item.status === 'error')
@@ -61,25 +57,12 @@ function pendingItem(key: string, group: CheckGroup, name: string): CheckItem {
 }
 
 function seeded(): CheckItem[] {
-  const services: CheckItem[] = [
-    pendingItem('engine', 'services', 'Engine 服务'),
-    ...(mode.value === 'router'
-      ? [pendingItem('router', 'services', 'Router 服务')]
-      : []),
+  return [
+    pendingItem('router', 'services', 'Router 服务'),
     pendingItem('identity', 'services', '认证身份'),
-  ]
-  const infra: CheckItem[] = [
-    pendingItem('redis', 'infrastructure', 'Redis'),
-    pendingItem('database', 'infrastructure', 'PostgreSQL'),
-    pendingItem('file-storage', 'infrastructure', '文件存储'),
-  ]
-  const data: CheckItem[] = [
-    pendingItem('agent-config', 'data', 'Agent 配置'),
     pendingItem('catalog', 'data', 'Agent 目录'),
     pendingItem('conversations', 'data', '会话存储'),
-    pendingItem('llm-config', 'data', '模型配置'),
   ]
-  return [...services, ...infra, ...data]
 }
 
 function index(key: string): number {
@@ -101,44 +84,9 @@ function toggle(key: string): void {
   expanded.value[key] = !expanded.value[key]
 }
 
-async function probeEngine(): Promise<void> {
-  let report: HealthReport
-  try {
-    if (!engineUrl.value) throw new Error('未配置 Engine 直连地址，无法检测 Engine 依赖')
-    report = await fetchHealthReport(engineUrl.value)
-  } catch (error) {
-    patch('engine', { status: 'error', detail: errorMessage(error, 'Engine 无法直连') })
-    for (const key of ['redis', 'database', 'file-storage', 'agent-config', 'llm-config']) {
-      patch(key, { status: 'na', detail: 'Engine 不可达，无法检测' })
-    }
-    return
-  }
-  patch('engine', { status: mapStatus(report.status), detail: `${engineUrl.value} · 总耗时 ${report.totalDurationMs ?? '—'} ms` })
-  const known: Record<string, string> = {
-    redis: 'redis',
-    database: 'database',
-    'file-object-storage': 'file-storage',
-    'agent-config': 'agent-config',
-    'model-config': 'llm-config',
-  }
-  for (const [source, target] of Object.entries(known)) {
-    const item = report.items.find(item => item.key === source)
-    if (!item) {
-      patch(target, { status: 'na', detail: 'Engine 未返回该检查项' })
-      continue
-    }
-    patch(target, {
-      status: item.data?.enabled === false ? 'na' : mapStatus(item.status),
-      detail: item.detail || item.status,
-      latencyMs: item.latencyMs,
-      data: item.data,
-    })
-  }
-}
-
 async function probeRouter(): Promise<void> {
   try {
-    const report = await fetchHealthReport(routerUrl.value)
+    const report = await fetchHealthReport()
     const entry = report.items.find(item => item.key === 'router-ready')
     patch('router', {
       status: mapStatus(report.status),
@@ -175,24 +123,19 @@ async function probeGateway(): Promise<void> {
 }
 
 async function run(): Promise<void> {
-  mode.value = getConnectionMode()
-  engineUrl.value = getEngineBaseUrl()
-  routerUrl.value = getRouterBaseUrl()
   running.value = true
   checks.value = seeded().map(item => ({ ...item, status: 'running' }))
   try {
-    const tasks = [probeEngine(), probeGateway()]
-    if (mode.value === 'router') tasks.push(probeRouter())
-    await Promise.all(tasks)
+    await Promise.all([probeGateway(), probeRouter()])
   } finally {
     running.value = false
     ranAt.value = new Date().toISOString()
-    saveHealthCheckCache(localStorage, { ranAt: ranAt.value, checks: checks.value })
+    saveHealthCheckCache(sessionStorage, { ranAt: ranAt.value, checks: checks.value })
   }
 }
 
 onMounted(() => {
-  const cache = loadHealthCheckCache(localStorage)
+  const cache = loadHealthCheckCache(sessionStorage)
   if (cache) {
     checks.value = mergeChecksWithSeed(seeded(), cache.checks)
     ranAt.value = cache.ranAt
@@ -205,7 +148,7 @@ onMounted(() => {
 <template>
   <div class="health-check">
     <div class="section-heading">
-      <div><span class="eyebrow">SYSTEM CHECK</span><h3>健康检查</h3><p>从浏览器逐项验证 Engine、基础设施与数据面状态，结果可直接用于联调报告。</p></div>
+      <div><span class="eyebrow">SYSTEM CHECK</span><h3>健康检查</h3><p>通过 BFF 检测 Router、当前身份和工作台数据。</p></div>
       <el-button type="primary" :loading="running" @click="run">运行全部</el-button>
     </div>
 

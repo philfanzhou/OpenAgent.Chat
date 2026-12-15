@@ -1,40 +1,92 @@
 # OpenAgent.Chat
 
-Vue 3 + TypeScript + Vite 单页工作台。支持连接 OpenAgent Router 或直连 Engine：Router 负责意图选路、Engine 服务发现和第三方 Agent 转发；直连模式用于单 Engine 开发联调。
+Vue 3 工作台和 Node.js BFF 共用一个源。开发时 BFF 挂载 Vite，生产时由同一进程提供构建好的 SPA 和 API。只需部署一个镜像。
+
+```text
+浏览器 ── HTTPS / Cookie ──► OpenAgent.Chat BFF ── 用户的 Bearer Token ──► Router
+                                  │
+                                  └── OIDC Discovery、授权码交换、刷新、撤销
+```
 
 ## 本地开发
 
+使用 Node.js 22.14+ 和 package.json 指定的 pnpm。先准备一个可访问的 Development Router，然后运行
+
 ```bash
-pnpm install
+corepack enable
+pnpm install --frozen-lockfile
+cp .env.example .env.local
 pnpm dev
 ```
 
-登录页默认连接 Router `http://localhost:5001`。Development 可填写任意非空账号密码建立 Basic 联调身份；该方式不校验真实密码，不能用于生产。Production 使用企业 IdP 的 OIDC Authorization Code + PKCE，API 仅接受经过 issuer、audience、签名和有效期校验的 JWT Bearer token。
+打开 http://localhost:5173 。示例使用本机 Router 的开发密码入口，**请勿输入真实密码**。只有 `pnpm dev` 且入口为本机时才允许显式开启 `DEV_BASIC=true`。BFF 将开发凭据提交至 Router 的 `/api/v1/auth/password/token`，仅在服务端使用返回的 Basic 凭据。
 
-连接地址、模式与租户配置可保存在 `localStorage`；凭据、OIDC 临时参数、access token 和 refresh token 只进入当前标签页的 `sessionStorage`。OIDC 会在 access token 到期前自动续期，token 绑定到登录时的服务地址，切换地址必须重新登录；退出会清除 token、OIDC state/PKCE verifier、会话数据与未发送内容。
+本地联调 SSO 时删除 `DEV_BASIC`，在 `.env.local` 填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `TLS_CERT`、`TLS_KEY` 文件路径及 `PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
 
-## 验证
+## SSO 和运行时配置
+
+以 `https://chat.example.com` 为例，在 IdP 注册支持 Authorization Code + PKCE S256 的客户端，使用 query 回调模式。注册登录回调 `https://chat.example.com/bff/callback` 和退出返回地址 `https://chat.example.com/`。给客户端授予 Router 需要的 API scope 和 audience，保留现有租户、角色及用户声明映射。启用 Refresh Token，按提供方要求申请相应 scope。
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `PUBLIC_ORIGIN` | 浏览器访问的完整源，含非默认端口，不含路径。生产使用 HTTPS。开发默认 `http://localhost:5173` |
+| `ROUTER_URL` | BFF 可达的固定 Router 基址，可含网关前缀。建议 HTTPS，HTTP 仅限可信内部网络。开发默认 `http://127.0.0.1:5001` |
+| `OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。BFF 用它发现端点及 JWKS |
+| `OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
+| `OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
+| `OIDC_SCOPES` | 空格分隔，默认 `openid profile email`，必须包含 `openid` |
+| `PORT` | 生产 HTTP 监听端口，默认 8080。开发使用 PUBLIC_ORIGIN 中的端口 |
+
+## 请求和会话
+
+- SPA 调用 `GET /api/v1/auth/config` 获取登录模式、会话状态及已登录会话的 CSRF 随机值。浏览器只在内存中持有这个校验值。访问凭据、刷新凭据及 PKCE verifier 留在 BFF。首次加载会删除旧版标签页中遗留的认证数据。
+- `POST /bff/login` 创建有效期 5 分钟的一次性登录记录，返回 IdP 跳转地址。浏览器跳转到 IdP 后通过 `GET /bff/callback` 返回。BFF 校验登录 Cookie、state、nonce 和 ID Token 签名等，成功后签发新的随机会话 ID。Cookie 使用 `__Host-` 前缀、HttpOnly、Secure、SameSite=Lax 和 Path=/。
+- 浏览器 API 需要 `X-OpenAgent-Request: 1`，写入还需 Origin 与 PUBLIC_ORIGIN 一致。已登录的代理请求和退出操作必须携带对应会话的 `X-CSRF-Token`。不开放跨域访问。回调与存活探针有独立入口。
+- BFF 仅转发 `/api/v1/agent/*`、`/api/v1/admin/*`、`/health`、`/ready` 和 `/health/report`。Router 用当前用户的 Access Token 判定身份、租户、角色及 ACL。前端继续通过 `/api/v1/agent/me` 读取身份。浏览器不能指定上游、覆盖认证头或指定租户。原来的 Engine 直连和依赖探测入口已移除。
+- 有刷新凭据时，下一个请求会在 Access Token 临近到期时触发续期。同一会话的并发请求共享刷新结果。已建立的 SSE 不受续期干扰。刷新失败或 Router 返回 401 时重新登录，403 保留会话。不重放聊天、上传等写请求。
+- `POST /bff/logout` 先删除会话并清理 Cookie，再按 IdP 支持情况尝试撤销 Refresh Token 和跳转到结束会话端点。跳转使用 client_id，部分 IdP 会显示退出确认页。下次登录请求带上 `prompt=login`。
+- **单实例部署**。会话在进程内存中存放，绝对有效期 8 小时。最多同时保存 10,000 个登录会话与 2,000 个待回调记录，定期清理。进程重启、滚动替换会要求重新登录。当前没有共享会话库，不能在多副本间随机分发请求。
+
+## 构建与部署
 
 ```bash
-pnpm test
-pnpm build
-```
-
-工作台内的“健康检查”页会从浏览器验证当前 Router 或 Engine 的 Live、Ready、Agent Catalog、Identity 和 Conversations。架构、接口和安全边界见 [平台工作台文档](https://github.com/philfanzhou/OpenAgent/blob/dev/docs/modules/chat-workspace.md)。
-
-## 生产边界
-
-生产环境必须通过 Router 接入可验证的企业身份提供方。登录页不解释角色、Agent ACL 或租户权限；401 会清理会话并跳转登录，403 保留身份并展示禁止访问状态。直连 Engine 会绕过 Router 的意图识别、服务发现、外部 Provider 和 Router 权限边界，只适合受控网络或开发联调。
-
-## 容器镜像
-
-```bash
+pnpm check       # Vitest、vue-tsc 和 Vite 生产构建
+pnpm preview     # 从 .env.local 读取 SSO 配置，运行生产服务
+# 已通过环境变量配置时也可直接 pnpm start
 docker build -t openagent-chat:local .
-docker run --rm -p 8090:80 openagent-chat:local
 ```
 
-打开 http://localhost:8090，在登录页选择 Router 或 Engine 并填写服务地址。同一镜像可以用于多个部署环境。
+生产环境示例 `.env.production` 如下。替换示例域名与客户端信息，密钥通过部署平台注入。容器内的 localhost 仅指向容器自身。
 
-CI 在 pull request 上执行单元测试、类型检查、生产构建和 Nginx 容器冒烟测试。通过验证的 main 提交发布为 `ghcr.io/philfanzhou/openagent.chat:sha-<完整提交号>`。推送 `v` 开头的版本标签时发布对应版本镜像。也可以从 [Releases](https://github.com/philfanzhou/OpenAgent.Chat/releases) 下载镜像归档和校验文件，运行 `sha256sum -c openagent-chat.tar.gz.sha256` 再执行 `docker load -i openagent-chat.tar.gz`。
+```dotenv
+PUBLIC_ORIGIN=https://chat.example.com
+ROUTER_URL=http://router:5001
+OIDC_ISSUER=https://sso.example.com/realms/openagent
+OIDC_CLIENT_ID=openagent-chat
+OIDC_SCOPES=openid profile email
+```
+
+```bash
+docker run --rm --env-file .env.production -e OIDC_CLIENT_SECRET \
+  --network openagent -p 127.0.0.1:8090:8080 openagent-chat:local
+```
+
+示例假设 Router 已加入名为 `openagent` 的 Docker 网络。将入口的 HTTPS 流量全部转发到 `127.0.0.1:8090`，保留 Origin、Cookie、请求路径及查询参数。旧部署的容器端口从 80 改为 8080。入口不要记录回调查询串、Cookie 或认证头。禁用 API 缓存、SSE 缓冲和上传缓冲，按附件上限配置请求体大小及超时。以已有 TLS 站点中的 Nginx 为例
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8090;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 600s;
+    client_max_body_size 110m;
+    access_log off;
+}
+```
+
+`GET /bff/live` 仅检查 Chat 进程。登录后从设置页验证 Router Live、Ready、健康报告、当前身份、Agent 目录和会话。CI 还会构建镜像并检查 SPA 深链接、静态资源、匿名请求和 CSRF 拒绝路径。自动化集成测试使用本地模拟 IdP 和 Router，无需外部账号或服务。
+
+通过验证的 main 提交发布为 `ghcr.io/philfanzhou/openagent.chat:sha-<完整提交号>`。版本标签发布对应镜像。也可以从 [Releases](https://github.com/philfanzhou/OpenAgent.Chat/releases) 下载镜像归档和校验文件，运行 `sha256sum -c openagent-chat.tar.gz.sha256` 后执行 `docker load -i openagent-chat.tar.gz`。
 
 项目采用 [MIT 许可证](LICENSE)。
