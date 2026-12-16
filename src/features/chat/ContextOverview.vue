@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ContextSummary, ConversationMessage } from '../types'
-import { buildCompactionDisplay, buildCompactionTokenDisplay, observed } from '../compactionPresentation'
-import { formatTokenCount } from '../tokenUsage'
+import type { ContextSummary, ConversationMessage } from '../../shared/contracts/types'
+import { buildCompactionDisplay, buildCompactionTokenDisplay, observed } from '../../shared/presentation/compactionPresentation'
+import { formatTokenCount } from '../../shared/presentation/tokenUsage'
 
 const props = defineProps<{ messages: ConversationMessage[]; summaries?: ContextSummary[]; selectedModel?: string }>()
 const latest = computed(() => props.summaries?.filter(item => item.isRuntimeEvent).at(-1))

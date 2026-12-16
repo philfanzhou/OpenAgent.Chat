@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { api } from './api'
+import { api } from './features/files/api'
 import {
   clearImagePreviewCache,
   createImageResolver,
