@@ -5,8 +5,16 @@ import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
 
+/**
+ * Create a blank MCP server profile draft with the default connection settings.
+ */
 export function createDefaultMcp(): McpServerConfig {
   return { name: '', url: '', type: 'Http', protocolVersion: null }
+}
+
+/** MCP server names are compared case-insensitively: bindings and profiles can differ in case. */
+function isSameServerName(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase()
 }
 
 interface SettingsOptions {
@@ -14,6 +22,10 @@ interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
 
+/**
+ * MCP server settings state: loads server profiles, keeps the editor draft,
+ * manages Agent bindings, and runs connection tests with stale-result guarding.
+ */
 export function useMcpSettings(options: SettingsOptions) {
   const showMcpEditor = ref(false)
 
@@ -36,8 +48,8 @@ export function useMcpSettings(options: SettingsOptions) {
   let mcpTestSequence = 0
 
   const boundMcpServers = computed(() => agentMcpIds.value.map(id =>
-    mcpServers.value.find(item => item.name.toLowerCase() === id.toLowerCase())
-    || mcpBindingOptions.value.find(item => item.name.toLowerCase() === id.toLowerCase())
+    mcpServers.value.find(item => isSameServerName(item.name, id))
+    || mcpBindingOptions.value.find(item => isSameServerName(item.name, id))
     || { name: id, url: '', type: 'Http' as const }))
 
   function toggleMcpBinding(server: McpServerConfig, enabled: boolean): void {
@@ -45,10 +57,10 @@ export function useMcpSettings(options: SettingsOptions) {
       removeMcpBinding(server.name)
       return
     }
-    if (!agentMcpIds.value.some(id => id.toLowerCase() === server.name.toLowerCase())) {
+    if (!agentMcpIds.value.some(id => isSameServerName(id, server.name))) {
       agentMcpIds.value = [...agentMcpIds.value, server.name]
     }
-    if (!mcpServers.value.some(item => item.name.toLowerCase() === server.name.toLowerCase())) {
+    if (!mcpServers.value.some(item => isSameServerName(item.name, server.name))) {
       mcpServers.value = [...mcpServers.value, server]
     }
   }
@@ -66,7 +78,7 @@ export function useMcpSettings(options: SettingsOptions) {
   }
 
   function removeMcpBinding(name: string): void {
-    agentMcpIds.value = agentMcpIds.value.filter(id => id.toLowerCase() !== name.toLowerCase())
+    agentMcpIds.value = agentMcpIds.value.filter(id => !isSameServerName(id, name))
   }
 
   async function loadMcpProfiles(): Promise<void> {
@@ -122,15 +134,15 @@ export function useMcpSettings(options: SettingsOptions) {
 
 
   async function removeMcp(index: number): Promise<void> {
-    const current = mcpServers.value[index]
-    if (!current) return
+    const server = mcpServers.value[index]
+    if (!server) return
     try {
-      await ElMessageBox.confirm(`确认移除 MCP「${current.name}」吗？`, '移除 MCP', { type: 'warning' })
-      await api.deleteMcpProfile(current.name)
+      await ElMessageBox.confirm(`确认移除 MCP「${server.name}」吗？`, '移除 MCP', { type: 'warning' })
+      await api.deleteMcpProfile(server.name)
       mcpServers.value.splice(index, 1)
       selectedMcpIndex.value = mcpServers.value.length ? Math.min(index, mcpServers.value.length - 1) : -1
       if (selectedMcpIndex.value >= 0) selectMcp(selectedMcpIndex.value)
-      removeMcpBinding(current.name)
+      removeMcpBinding(server.name)
       ElMessage.success('MCP 配置已删除；已绑定的 Agent 需要重新选择配置')
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)

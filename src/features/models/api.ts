@@ -1,9 +1,13 @@
 import { jsonInit, request } from '../../shared/api/http'
-import type { LlmProviderProfile, LlmTestResult } from '../../shared/contracts/types'
+import type { ModelChoice, LlmProviderProfile, LlmTestResult } from '../../shared/contracts/types'
 
 const root = '/api/v1/admin/llm'
 
 export const api = {
+  availableModels(): Promise<{ models: ModelChoice[]; managementEnabled: boolean }> {
+    return request('/api/v1/agent/models')
+  },
+
   listLlmProfiles(): Promise<LlmProviderProfile[]> {
     return request<LlmProviderProfile[]>(root)
   },

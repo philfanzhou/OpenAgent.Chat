@@ -1,14 +1,15 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { api, type ConversationChange } from '../features/conversations/api'
-import { isDialogDismiss } from '../shared/dialogDismiss'
-import type { ConversationRecord } from '../types'
+import { api as defaultApi, type ConversationChange } from './api'
+import { isDialogDismiss } from '../../shared/dialogDismiss'
+import type { ConversationRecord } from '../../shared/contracts/types'
 
 export function useConversationDirectory(
   conversations: Ref<ConversationRecord[]>,
   merge: (items: ConversationRecord[]) => void,
   remove: (id: string) => void,
   notifyError: (error: unknown) => void,
+  api = defaultApi,
 ) {
   const search = ref('')
   const filter = ref('active')
@@ -19,6 +20,14 @@ export function useConversationDirectory(
   const failed = ref(false)
   const busy = ref(false)
   const failures = ref<string[]>([])
+  let retryPatch: ConversationChange | undefined
+  let view = 0
+  function clearFailures() {
+    view++
+    failures.value = []
+    retryPatch = undefined
+  }
+
   let generation = 0
   let workspace = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -57,6 +66,7 @@ export function useConversationDirectory(
   }
 
   watch([search, filter], () => {
+    clearFailures()
     generation++
     clearTimeout(timer)
     ids.value = []
@@ -66,22 +76,40 @@ export function useConversationDirectory(
     timer = setTimeout(() => void load(), 260)
   }, { flush: 'sync' })
 
-  async function change(selected: string[], patch: ConversationChange) {
+  function retryFailed() {
+    if (retryPatch) return submit([...failures.value], { ...retryPatch }, true)
+  }
+
+  function change(ids: string[], patch: ConversationChange) {
+    return submit([...ids], { ...patch }, false)
+  }
+
+  async function submit(selected: string[], patch: ConversationChange, retry: boolean) {
     if (!selected.length || busy.value) return
     const session = workspace
+    const startView = view
     busy.value = true
     try {
-      if (patch.delete) await ElMessageBox.confirm('确认删除选中的 ' + selected.length + ' 个会话吗？', '删除会话', { type: 'warning' })
+      if (patch.delete) await ElMessageBox.confirm(retry
+        ? '确认重新删除以下会话？' + selected.join('、')
+        : '确认删除选中的 ' + selected.length + ' 个会话吗？', '删除会话', { type: 'warning' })
       if (patch.title !== undefined) {
         const input = await ElMessageBox.prompt('会话名称', '重命名', {
           inputValue: patch.title, inputValidator: text => Boolean(text?.trim() && text.length <= 512) || '请填写 1–512 个字符',
         })
         patch.title = input.value.trim()
       }
-      if (session !== workspace) return
+      if (session !== workspace || startView !== view) return
+      if (!retry) {
+        const shown = new Set(visible.value.map(item => item.conversationId))
+        if (selected.some(id => !shown.has(id))) return
+      }
       const results = await api.changeConversations(selected, patch)
       if (session !== workspace) return
-      failures.value = results.filter(r => r.error).map(r => r.conversationId)
+      if (startView === view) {
+        failures.value = results.filter(r => r.error && selected.includes(r.conversationId)).map(r => r.conversationId)
+        retryPatch = failures.value.length ? patch : undefined
+      }
       for (const { conversationId, error } of results) {
         if (error) continue
         if (patch.delete) remove(conversationId)
@@ -103,12 +131,12 @@ export function useConversationDirectory(
     search.value = ''
     filter.value = 'active'
     ids.value = []
-    failures.value = []
+    clearFailures()
     next.value = null
     failed.value = busy.value = loading.value = legacy.value = false
     generation++
     clearTimeout(timer)
   }
   onScopeDispose(() => { generation++; workspace++; clearTimeout(timer) }, true)
-  return { visible, search, filter, next, loading, failed, busy, failures, legacy, change, load, reset }
+  return { visible, search, filter, next, loading, failed, busy, failures, legacy, change, retryFailed, load, reset }
 }

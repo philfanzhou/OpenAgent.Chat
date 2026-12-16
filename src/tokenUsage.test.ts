@@ -20,11 +20,16 @@ describe('token usage presentation', () => {
     expect(formatTokenUsage(undefined)).toBe('暂不可用')
   })
 
-  it('uses provider total input plus output for the current context window', () => {
-    expect(formatContextUsage({ promptTokens: 1200, completionTokens: 34, totalTokens: 1234 }, 4000))
-      .toBe('1,234 / 4,000 (30.9%)')
-    expect(formatContextUsage({ promptTokens: 1200, completionTokens: 34, totalTokens: 1234 }, 0))
-      .toBeUndefined()
+  it('uses the latest runtime window after compaction and excludes legacy occupancy from spend', () => {
+    const messages = [8000, 12000].map(used => ({
+      ...response('r' + used, used, 0, used),
+      metadata: { contextWindow: { used, size: 32000, source: 'acp.usage_update' } },
+    }))
+    expect(formatContextUsage(messages)).toBe('12,000 / 32,000 (37.5%)')
+    expect(summarizeConversationUsage(messages).usage).toBeUndefined()
+    expect(formatContextUsage([response('legacy', 8000, 0, 8000)])).toBeUndefined()
+    messages.push({ ...messages[1]!, metadata: { contextWindow: { used: 4000, size: 32000, source: 'acp.usage_update' } } })
+    expect(formatContextUsage(messages)).toContain('12.5%')
   })
 
   it('sums each persisted assistant response once', () => {
@@ -40,18 +45,17 @@ describe('token usage presentation', () => {
     expect(summary.usage).toMatchObject({ promptTokens: 30, completionTokens: 10, totalTokens: 40 })
   })
 
-  it('marks the conversation total unavailable when any response lacks usage', () => {
+  it('counts only reported usage and shows the missing output estimate separately', () => {
     const missing = response('response-2', 0, 0, 0)
     delete missing.tokenUsage
 
     const summary = summarizeConversationUsage([response('response-1', 10, 4, 14), missing])
 
-    // 未上报 usage 的回复改为内容长度预估，面板不再整体隐藏。
     expect(summary.available).toBe(true)
-    expect(summary.estimated).toBe(true)
     expect(summary.unavailableCount).toBe(1)
     expect(summary.usage!.promptTokens).toBe(10)
-    expect(summary.usage!.totalTokens).toBe(14 + estimateTokens('response'))
+    expect(summary.usage!.totalTokens).toBe(14)
+    expect(summary.estimatedOutput).toBe(estimateTokens('response'))
   })
 
   it('estimates tokens from content length with CJK awareness', () => {
@@ -68,8 +72,8 @@ describe('token usage presentation', () => {
     const summary = summarizeConversationUsage([response('done-1', 10, 4, 14), streaming])
 
     expect(summary.available).toBe(true)
-    expect(summary.estimated).toBe(true)
-    expect(summary.usage!.completionTokens).toBe(4 + estimateTokens(streaming.content))
+    expect(summary.usage!.completionTokens).toBe(4)
+    expect(summary.estimatedOutput).toBe(estimateTokens(streaming.content))
   })
 
   it('does not count stored tool-call messages as responses', () => {
@@ -96,8 +100,8 @@ describe('token usage presentation', () => {
     expect(formatCacheHitRate(800, null)).toBeUndefined()
   })
 
-  it('clamps cache hit rate at 100 percent', () => {
-    expect(formatCacheHitRate(600, 500)).toBe('100.0%')
+  it('hides incompatible cache counters', () => {
+    expect(formatCacheHitRate(600, 500)).toBeUndefined()
   })
 })
 
