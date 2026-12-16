@@ -908,6 +908,20 @@ html[data-theme='dark'] .message-row ::selection { background: rgba(16, 163, 127
 .file-preview-text { margin: 0; color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .file-preview-hint { padding: 40px 0; color: var(--text-faint); font-size: 12px; text-align: center; }
 
+/* Inline HTML artifacts (charts, visual reports) rendered in place inside the assistant message */
+.inline-html-list { display: flex; width: 100%; flex-direction: column; gap: 10px; margin-top: 12px; }
+.inline-html { overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); }
+.inline-html-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-subtle); }
+.inline-html-bar strong { overflow: hidden; flex: 1; min-width: 0; color: var(--text); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.inline-html-bar small { color: var(--text-faint); font-size: 11px; }
+.inline-html-actions { display: flex; flex: 0 0 auto; gap: 4px; }
+.inline-html-btn { display: grid; width: 24px; height: 24px; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--r-pill); color: var(--text-muted); background: transparent; font-size: 13px; line-height: 1; cursor: pointer; transition: color var(--dur) var(--ease), background-color var(--dur) var(--ease); }
+.inline-html-btn:disabled { opacity: .4; cursor: default; }
+.inline-html-btn:not(:disabled):hover { color: var(--accent-hover); background: var(--accent-soft); }
+.inline-html-frame { display: block; width: 100%; border: 0; background: #fff; transition: height var(--dur) var(--ease); }
+.inline-html-loading, .inline-html-failed { display: grid; height: 120px; place-items: center; color: var(--text-faint); font-size: 12px; }
+.inline-html-failed { color: var(--text-muted); }
+
 /* Message error */
 .message-error {
   display: flex;

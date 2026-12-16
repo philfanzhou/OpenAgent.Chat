@@ -38,6 +38,7 @@ import { clearImagePreviewCache } from './features/files/markdownAssets'
 provide(chatFilePreview, {
   InlineMarkdown,
   FilePreviewDialog: defineAsyncComponent(() => import('./components/FilePreviewDialog.vue')),
+  InlineHtmlArtifact: defineAsyncComponent(() => import('./components/InlineHtmlArtifact.vue')),
   clearImagePreviewCache,
 })
 
