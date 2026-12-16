@@ -57,6 +57,12 @@ try {
           ? { userId: 'u', tenantId: 't', isAuthenticated: true, username: 'Demo' }
           : u.endsWith('/config')
             ? { mode: 'Basic' }
+            : u.endsWith('/conversation-directory')
+              ? { items: [c] }
+            : u.endsWith('/models')
+              ? { models: [], managementEnabled: false }
+            : u.endsWith('/tasks')
+              ? { items: [], pendingCount: 0 }
             : u.endsWith('conversations')
               ? [c]
               : u.endsWith('sample')
@@ -74,6 +80,7 @@ try {
       await cdp.send('HeapProfiler.collectGarbage')
       console.log({
         ms,
+        rows: await page.locator(".message-row").count(),
         bytes,
         resources: await page.evaluate(() => performance.getEntriesByType('resource').length),
         api: req.length,

@@ -1,9 +1,15 @@
 import type { FileAsset } from '../../shared/contracts/wire'
 
-export interface PendingFile {
-  id: string
-  file: File
-  state: 'uploading' | 'ready' | 'failed'
-  asset?: FileAsset
-  error?: string
+export type CatalogSource = 'uploads' | 'outputs' | 'shares'
+export type ShareStatus = 'active' | 'revoked' | 'expired' | 'exhausted'
+
+export interface CatalogItem extends Pick<FileAsset, 'fileId' | 'fileName' | 'mediaType' | 'length' | 'createdAt'> {
+  source: CatalogSource
+  conversationId?: string | null
+  messageId?: string | null
+  shareId?: string | null
+  expiresAt?: string | null
+  status?: ShareStatus | null
 }
+
+export * from '../../shared/presentation/pendingFile'

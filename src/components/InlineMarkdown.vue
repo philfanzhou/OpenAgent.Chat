@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createImageResolver, extractImageRefs, isSelfContainedImageRef } from '../markdownAssets'
 import type { MessageFile } from '../types'
-import MarkdownContent from './MarkdownContent.vue'
+import MarkdownContent from '../shared/presentation/MarkdownContent.vue'
 
 const props = defineProps<{
   content: string

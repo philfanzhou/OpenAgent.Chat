@@ -308,6 +308,7 @@ html[data-theme='dark'] .identity-button:hover { background: #2f2f2f; }
 
 /* ---------- Topbar ---------- */
 .topbar {
+  container: header / inline-size;
   display: flex;
   height: var(--topbar-h);
   flex: 0 0 var(--topbar-h);
@@ -335,9 +336,26 @@ html[data-theme='dark'] .identity-button:hover { background: #2f2f2f; }
   letter-spacing: .1em;
   text-transform: uppercase;
 }
-.topbar-actions { display: flex; min-width: 0; gap: 6px; align-items: center; flex: 0 1 auto; }
-/* 下拉框允许在空间不足时收缩到 150px（文字省略号），保证右侧刷新/主题/设置按钮任何宽度下都可见。 */
-.topbar-actions .agent-select { width: 248px; flex: 0 1 auto; min-width: 150px; }
+.topbar-copy { flex: 1 1 0; overflow: hidden; }
+.topbar-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+.topbar-actions .agent-select { width: clamp(150px, 18cqi, 248px); min-width: 0; }
+.topbar-actions .runtime-picker { width: clamp(120px, 14cqi, 190px); }
+.topbar-actions .el-button { margin-left: 0; flex-shrink: 0; }
+.topbar-actions .el-dropdown { display: none; }
+@container header (max-width: 950px) {
+  .topbar-actions .runtime-picker, .topbar-actions .secondary-action { display: none; }
+  .topbar-actions .el-dropdown { display: inline-flex; }
+  .topbar-actions .agent-select { width: clamp(130px, 25cqi, 210px); }
+  .topbar-actions .connection-pill { font-size: 0; padding: 0; gap: 0; border: none; background: transparent; }
+}
+@container header (max-width: 620px) {
+  .topbar-copy { display: none; }
+  .topbar-actions { width: 100%; gap: 6px; }
+  .topbar-actions .agent-select { flex: 1 1 0; }
+}
+@container header (max-width: 430px) {
+  .topbar-actions .connection-pill { display: none; }
+}
 
 /* ---------- Route strip ---------- */
 .route-strip {
@@ -1476,7 +1494,6 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
 /* usePanelLayout persists desktop widths as inline root variables. */
 @media (max-width: 1080px) {
   :root { --workspace-context: 210px !important; }
-  .topbar-actions .agent-select { width: 190px; }
 }
 
 @media (max-width: 860px) {
@@ -1526,3 +1543,5 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
   .thinking-dots i,
   .status-spinner { animation: none; }
 }
+
+.chat-card.branched { grid-template-rows: auto minmax(0, 1fr) auto; }

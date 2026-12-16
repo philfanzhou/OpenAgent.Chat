@@ -1,10 +1,12 @@
 import type {
-  ContextSummaryDto, ConversationMessageDto, ConversationRecordDto, PlanSnapshot,
+  ContextSummaryDto, ConversationMessageDto, ConversationRecordDto, PlanSnapshot, ToolApprovalDto,
 } from '../contracts/wire'
 
 export interface ConversationRecord extends ConversationRecordDto {
   messages?: ConversationMessage[]
   contextSummaries?: ContextSummary[]
+  /** UI-only 工具审批状态：由组件自行拉取 + 流事件维护（不挂在会话详情 wire 契约上）。 */
+  approvals?: ToolApprovalDto[]
 }
 
 export interface ContextSummary extends ContextSummaryDto {
@@ -12,6 +14,8 @@ export interface ContextSummary extends ContextSummaryDto {
 }
 
 export interface ConversationMessage extends ConversationMessageDto {
+  /** Last persisted assistant row represented by a collapsed sequence of tool calls. */
+  branchAnchorId?: string
   /** UI-only admission progress; never persisted as assistant content. */
   executionStatus?: 'queued' | 'started'
   /** UI-only 任务计划快照：从 update_plan 工具结果 / plan_updated 事件投影。 */

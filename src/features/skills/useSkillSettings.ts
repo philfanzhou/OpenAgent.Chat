@@ -7,11 +7,28 @@ import { composeSkillMarkdown, parseSkillMarkdown } from './markdown'
 
 const MAX_SKILL_PACKAGE_BYTES = 4 * 1024 * 1024
 
+const DEFAULT_SKILL_NAME = 'my-skill'
+
+const DEFAULT_SKILL_DESCRIPTION = 'Describe what this Skill does'
+
+const DEFAULT_SKILL_INSTRUCTIONS = '# Instructions\n\n'
+
+const DEFAULT_SKILL_MARKDOWN = `---\nname: ${DEFAULT_SKILL_NAME}\ndescription: ${DEFAULT_SKILL_DESCRIPTION}\n---\n\n${DEFAULT_SKILL_INSTRUCTIONS}`
+
+/** Skill IDs are compared case-insensitively: catalog IDs and bound IDs can differ in case. */
+function isSameSkillId(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase()
+}
+
 interface SettingsOptions {
 
   notifyError: (error: unknown) => void
 }
 
+/**
+ * Skill settings state: loads the skill catalog, keeps the skill draft and
+ * Markdown editor in sync, and exposes binding, upload, edit and delete actions.
+ */
 export function useSkillSettings(options: SettingsOptions) {
   const uploadingSkill = ref(false)
 
@@ -19,7 +36,7 @@ export function useSkillSettings(options: SettingsOptions) {
 
   const showSkillTextEditor = ref(false)
 
-  const skillMarkdownDraft = ref('---\nname: my-skill\ndescription: Describe what this Skill does\n---\n\n# Instructions\n\n')
+  const skillMarkdownDraft = ref(DEFAULT_SKILL_MARKDOWN)
 
   const skillEditorMode = ref<'form' | 'markdown'>('form')
 
@@ -44,9 +61,9 @@ export function useSkillSettings(options: SettingsOptions) {
   const enabledSkillIds = computed(() => new Set(skillDraft.value.enabledSkills))
 
   const boundSkills = computed(() => skillDraft.value.enabledSkills.map(id =>
-    skillCatalog.value.find(item => item.skillId.toLowerCase() === id.toLowerCase())
-    || skillBindingOptions.value.find(item => item.skillId.toLowerCase() === id.toLowerCase())
-    || skillDraft.value.instances.find(item => item.skillId.toLowerCase() === id.toLowerCase())
+    skillCatalog.value.find(item => isSameSkillId(item.skillId, id))
+    || skillBindingOptions.value.find(item => isSameSkillId(item.skillId, id))
+    || skillDraft.value.instances.find(item => isSameSkillId(item.skillId, id))
     || { skillId: id, name: id, enabled: true }))
 
   function isSkillEnabled(skillId: string): boolean {
@@ -74,7 +91,7 @@ export function useSkillSettings(options: SettingsOptions) {
   }
 
   function removeSkillBinding(skillId: string): void {
-    skillDraft.value.enabledSkills = skillDraft.value.enabledSkills.filter(id => id.toLowerCase() !== skillId.toLowerCase())
+    skillDraft.value.enabledSkills = skillDraft.value.enabledSkills.filter(id => !isSameSkillId(id, skillId))
   }
 
   async function loadSkillCatalog(): Promise<void> {
@@ -96,11 +113,19 @@ export function useSkillSettings(options: SettingsOptions) {
   function openSkillTextEditor(): void {
     editingSkillId.value = ''
     skillEditorMode.value = 'form'
-    skillEditorName.value = 'my-skill'
-    skillEditorDescription.value = 'Describe what this Skill does'
-    skillEditorInstructions.value = '# Instructions\n\n'
+    skillEditorName.value = DEFAULT_SKILL_NAME
+    skillEditorDescription.value = DEFAULT_SKILL_DESCRIPTION
+    skillEditorInstructions.value = DEFAULT_SKILL_INSTRUCTIONS
     skillMarkdownDraft.value = currentSkillMarkdown()
     showSkillTextEditor.value = true
+  }
+
+  /** 用解析成功的 SKILL.md 内容回填表单模式编辑器字段。 */
+  function applyParsedSkill(parsed: NonNullable<ReturnType<typeof parseSkillMarkdown>>): void {
+    skillEditorName.value = parsed.name
+    skillEditorDescription.value = parsed.description
+    skillEditorInstructions.value = parsed.body
+    skillEditorMode.value = 'form'
   }
 
   function switchSkillEditorMode(): void {
@@ -114,10 +139,7 @@ export function useSkillSettings(options: SettingsOptions) {
       ElMessage.warning('当前 Markdown 无法解析，请修正 frontmatter 或继续使用源码模式')
       return
     }
-    skillEditorName.value = parsed.name
-    skillEditorDescription.value = parsed.description
-    skillEditorInstructions.value = parsed.body
-    skillEditorMode.value = 'form'
+    applyParsedSkill(parsed)
   }
 
   async function editSkill(skill: SkillCatalogItem): Promise<void> {
@@ -127,10 +149,7 @@ export function useSkillSettings(options: SettingsOptions) {
       skillMarkdownDraft.value = source.markdown
       const parsed = parseSkillMarkdown(source.markdown)
       if (parsed) {
-        skillEditorName.value = parsed.name
-        skillEditorDescription.value = parsed.description
-        skillEditorInstructions.value = parsed.body
-        skillEditorMode.value = 'form'
+        applyParsedSkill(parsed)
       } else {
         skillEditorMode.value = 'markdown'
       }
@@ -145,7 +164,7 @@ export function useSkillSettings(options: SettingsOptions) {
     if (extension !== 'zip' && extension !== 'md') throw new Error('Skill 只能上传 .zip 或单文件 .md')
     if (file.size === 0 || file.size > MAX_SKILL_PACKAGE_BYTES) throw new Error('Skill 文件必须在 1B 到 4MB 之间')
     const installed = await api.uploadSkillCatalog(file)
-    skillCatalog.value = [installed.skill, ...skillCatalog.value.filter(item => item.skillId.toLowerCase() !== installed.skill.skillId.toLowerCase())]
+    skillCatalog.value = [installed.skill, ...skillCatalog.value.filter(item => !isSameSkillId(item.skillId, installed.skill.skillId))]
     ElMessage.success('Skill 已校验并写入 OSS 解压目录；请在 Agent 中选择绑定')
   }
 
@@ -168,8 +187,8 @@ export function useSkillSettings(options: SettingsOptions) {
     try {
       await ElMessageBox.confirm(`确认删除 Skill「${skill.name}」吗？删除后所有 Agent 的该绑定都会失效。`, '删除 Skill', { type: 'warning' })
       await api.deleteSkillCatalog(skill.skillId)
-      skillCatalog.value = skillCatalog.value.filter(item => item.skillId.toLowerCase() !== skill.skillId.toLowerCase())
-      skillDraft.value.enabledSkills = skillDraft.value.enabledSkills.filter(id => id.toLowerCase() !== skill.skillId.toLowerCase())
+      skillCatalog.value = skillCatalog.value.filter(item => !isSameSkillId(item.skillId, skill.skillId))
+      skillDraft.value.enabledSkills = skillDraft.value.enabledSkills.filter(id => !isSameSkillId(id, skill.skillId))
       ElMessage.success('Skill 已从目录删除')
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
@@ -189,7 +208,7 @@ export function useSkillSettings(options: SettingsOptions) {
         // 编辑已有 Skill 时原地替换 SKILL.md：包内其余文件保持不变。
         const updated = await api.updateSkillSource(editingSkillId.value, skillMarkdownDraft.value)
         skillCatalog.value = skillCatalog.value.map(item =>
-          item.skillId.toLowerCase() === updated.skillId.toLowerCase() ? updated : item)
+          isSameSkillId(item.skillId, updated.skillId) ? updated : item)
         ElMessage.success('Skill 内容已更新，包内其余文件保持不变')
       } else {
         await uploadSkillFile(new File([skillMarkdownDraft.value], `${frontmatter.name}.md`, { type: 'text/markdown' }))

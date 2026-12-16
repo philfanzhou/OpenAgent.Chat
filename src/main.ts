@@ -1,5 +1,5 @@
 import { createApp } from 'vue'
-import { ElAside, ElButton, ElContainer, ElDialog, ElInput, ElLoading, ElMain, ElOption, ElScrollbar, ElSelect, ElTag } from 'element-plus'
+import { ElRadioGroup, ElRadioButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElAside, ElButton, ElContainer, ElDialog, ElInput, ElLoading, ElMain, ElOption, ElScrollbar, ElSelect, ElTag } from 'element-plus'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 // Geist fonts — Latin/numbers (SIL OFL, commercial-free)
@@ -15,6 +15,11 @@ import './workspace.css'
 import App from './App.vue'
 
 createApp(App)
+  .use(ElRadioGroup)
+  .use(ElRadioButton)
+  .use(ElDropdown)
+  .use(ElDropdownItem)
+  .use(ElDropdownMenu)
   .use(ElAside)
   .use(ElButton)
   .use(ElContainer)

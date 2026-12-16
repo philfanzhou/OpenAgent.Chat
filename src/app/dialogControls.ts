@@ -12,8 +12,6 @@ import {
   ElFormItem,
   ElInputNumber,
   ElPagination,
-  ElRadioButton,
-  ElRadioGroup,
   ElResult,
   ElSkeleton,
   ElSwitch,
@@ -37,8 +35,6 @@ export function installDialogControls(app: App) {
     .use(ElFormItem)
     .use(ElInputNumber)
     .use(ElPagination)
-    .use(ElRadioButton)
-    .use(ElRadioGroup)
     .use(ElResult)
     .use(ElSkeleton)
     .use(ElSwitch)
