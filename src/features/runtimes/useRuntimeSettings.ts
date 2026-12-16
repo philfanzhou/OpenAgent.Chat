@@ -8,6 +8,10 @@ const DEFAULT_TURN_TIMEOUT_SECONDS = 1800
 
 const fresh = (): RuntimeProfile => ({ id: '', name: '', provider: 'OpenCode', turnTimeoutSeconds: DEFAULT_TURN_TIMEOUT_SECONDS })
 
+/**
+ * Runtime profile settings state: merges saved and available profiles into the
+ * selectable list and manages the create/edit draft, save and delete actions.
+ */
 export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: unknown) => void) {
   const profiles = ref<RuntimeProfile[]>([])
   const selectableProfiles = ref<RuntimeProfile[]>([])

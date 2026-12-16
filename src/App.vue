@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from './api'
+import { chatFilePreview } from './features/chat/filePreview'
 import ChatHeader from './components/ChatHeader.vue'
 import ChatMessages from './components/ChatMessages.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
@@ -15,11 +16,15 @@ import { useConversationState } from './composables/useConversationState'
 import { useConversationDrafts } from './composables/useConversationDrafts'
 import { useConversationStreams } from './composables/useConversationStreams'
 import { useFileHandling } from './composables/useFileHandling'
-import { usePanelLayout } from './composables/usePanelLayout'
+import { usePanelLayout } from './app/usePanelLayout'
 import { useSettings } from './composables/useSettings'
 import { buildDisplayMessages } from './messagePresentation'
+import { shouldFallbackAgentSelection } from './shared/agentSelection'
+import { errorMessage } from './shared/errorMessage'
 import { formatCacheHitRate, formatContextUsage, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './types'
+
+provide(chatFilePreview, api)
 
 const agents = ref<AgentSummary[]>([])
 const currentUser = ref<CurrentUserContext | null>(null)
@@ -241,7 +246,7 @@ watch(connectionMode, mode => {
 })
 
 function notifyError(error: unknown): void {
-  ElMessage.error(error instanceof Error ? error.message : '请求失败')
+  ElMessage.error(errorMessage(error, '请求失败'))
 }
 
 function applyTheme(): void {
@@ -314,8 +319,7 @@ async function loadWorkspace(): Promise<void> {
     if (llmResult.status === 'rejected') notifyError(llmResult.reason)
     if (conversationResult.status === 'fulfilled') mergeConversationList(conversationResult.value)
     else if (!conversationStreams.activeConversationIds().length) conversations.value = []
-    if ((connectionMode.value === 'engine' && selectedAgentId.value === AUTO_AGENT_ID)
-      || (selectedAgentId.value !== AUTO_AGENT_ID && !agents.value.some(item => item.agentId === selectedAgentId.value))) {
+    if (shouldFallbackAgentSelection(connectionMode.value, selectedAgentId.value, agents.value)) {
       selectedAgentId.value = agents.value[0]?.agentId || ''
       config.value = null
       // 兜底切换后清掉旧 Agent 的能力绑定草稿，避免旧绑定写入新 Agent。

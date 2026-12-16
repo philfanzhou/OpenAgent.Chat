@@ -194,12 +194,24 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     return true
   }
 
+  /** 行内保存一行用户：同一时刻只允许一行保存，写冲突时统一刷新并提示。 */
+  async function runRowSave(user: UserRoleAssignment, action: () => Promise<void>): Promise<void> {
+    if (savingUserId.value) return
+    savingUserId.value = user.id
+    try {
+      await action()
+    } catch (error) {
+      if (!(await recoverFromStaleWrite(error))) ElMessage.error(failure(error))
+    } finally {
+      savingUserId.value = null
+    }
+  }
+
   /** 行内改角色：待登录的预分配只能换成别的角色，已登录的用户还可以清除角色。 */
   async function changeRole(user: UserRoleAssignment, roleId: string): Promise<void> {
     const next = roleId || null
     if (savingUserId.value || applyingBulk.value || next === (user.roleId ?? null)) return
-    savingUserId.value = user.id
-    try {
+    await runRowSave(user, async () => {
       if (user.pending) {
         if (next) await roleAccessApi.setInvitationRole(user, next)
       } else {
@@ -213,11 +225,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
       if (user.pending) ElMessage.success(`已把 ${user.username} 的预分配角色改为「${roleName(next)}」`)
       else if (next) ElMessage.success(`已把 ${user.username} 的角色设为「${roleName(next)}」`)
       else ElMessage.success(`已清除 ${user.username} 的角色`)
-    } catch (error) {
-      if (!(await recoverFromStaleWrite(error))) ElMessage.error(failure(error))
-    } finally {
-      savingUserId.value = null
-    }
+    })
   }
 
   /** 把勾选的用户设为某个角色；选「清除角色」时跳过待登录的预分配。 */
@@ -262,17 +270,11 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     } catch {
       return
     }
-    if (savingUserId.value) return
-    savingUserId.value = user.id
-    try {
+    await runRowSave(user, async () => {
       await roleAccessApi.deleteInvitation(user)
       ElMessage.success(`已删除对 ${user.username} 的预分配`)
       await refreshUsers()
-    } catch (error) {
-      if (!(await recoverFromStaleWrite(error))) ElMessage.error(failure(error))
-    } finally {
-      savingUserId.value = null
-    }
+    })
   }
 
   async function addInvitation(): Promise<void> {
