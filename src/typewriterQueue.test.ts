@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createTypewriterQueue } from './typewriterQueue'
+import { createTypewriterQueue } from './shared/streaming/typewriterQueue'
 
 afterEach(() => {
   vi.useRealTimers()
