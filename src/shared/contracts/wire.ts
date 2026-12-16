@@ -162,6 +162,11 @@ export interface ConversationRecordDto {
 }
 
 export interface ContextSummaryDto {
+  modelId?: string | null
+  windowBefore?: ContextWindowSnapshot | null
+  windowAfter?: ContextWindowSnapshot | null
+  windowBeforeAt?: string | null
+  windowAfterAt?: string | null
   isRuntimeEvent?: boolean
   runtimeSessionId?: string | null
   runtimeCompactionId?: string | null

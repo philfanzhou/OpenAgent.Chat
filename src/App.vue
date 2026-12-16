@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { api } from './api'
 import { chatFilePreview } from './features/chat/filePreview'
 import ChatHeader from './components/ChatHeader.vue'
+import ContextOverview from './features/chat/ContextOverview.vue'
 import ChatMessages from './components/ChatMessages.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
 import InteractionDebugDialog from './components/InteractionDebugDialog.vue'
@@ -21,7 +22,7 @@ import { useSettings } from './composables/useSettings'
 import { buildDisplayMessages } from './messagePresentation'
 import { shouldFallbackAgentSelection } from './shared/agentSelection'
 import { errorMessage } from './shared/errorMessage'
-import { formatCacheHitRate, formatContextUsage, formatTokenCount } from './tokenUsage'
+import { formatCacheHitRate, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './types'
 
 provide(chatFilePreview, api)
@@ -233,7 +234,6 @@ const routeMode = computed(() => connectionMode.value === 'engine'
     ? '自动意图路由'
     : '显式 Agent')
 
-const currentContextUsage = computed(() => formatContextUsage(currentMessages.value))
 const visibleMessageCount = computed(() => buildDisplayMessages(currentMessages.value)
   .filter(m => m.role === 'user' || m.role === 'assistant').length)
 const usage = computed(() => currentUsageSummary.value.usage)
@@ -380,9 +380,13 @@ onBeforeUnmount(() => {
           <div class="context-panel-head"><span class="context-label">INSPECTOR</span><button class="panel-collapse-btn" type="button" aria-label="收起上下文面板" title="收起" @click="toggleContext">›</button></div>
           <section><span class="context-label">ROUTING</span><strong>{{ routeMode }}</strong><p>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '由意图识别 Agent 分析请求并选择目标。' : (selectedAgent?.description || selectedAgentId) }}</p><dl><div><dt>Agent</dt><dd>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '自动选择' : (selectedAgent?.name || selectedAgentId) }}</dd></div><div><dt>模型</dt><dd>{{ modelChoices.find(item => item.id === selectedLlmProfileId)?.modelId || 'Agent 配置的模型' }}</dd></div></dl></section>
           <section><span class="context-label">IDENTITY</span><dl><div><dt>用户名</dt><dd>{{ currentUser?.username || '未设置' }}</dd></div><div><dt>邮箱</dt><dd :title="currentUser?.email">{{ currentUser?.email || '未设置' }}</dd></div><div><dt>ID</dt><dd :title="currentUser?.userId">{{ currentUser?.userId || 'Guest' }}</dd></div><div><dt>租户</dt><dd>{{ currentUser?.tenantId || tenantId || '—' }}</dd></div><div><dt>{{ activeEndpointLabel }}</dt><dd :title="activeEndpointUrl">{{ activeEndpointHost }}</dd></div></dl></section>
+          <ContextOverview
+            :messages="currentMessages"
+            :summaries="selectedConversation?.contextSummaries"
+            :selected-model="modelChoices.find(item => item.id === selectedLlmProfileId)?.modelId"
+          />
           <section><span class="context-label">CONVERSATION</span><dl><div><dt>消息</dt><dd>{{ visibleMessageCount }}</dd></div><div><dt>状态</dt><dd>{{ conversationStatusText }}</dd></div><div><dt>ID</dt><dd class="conversation-id" :title="selectedConversation?.conversationId">{{ selectedConversation?.conversationId || '尚未创建' }}</dd></div></dl>
             <div class="conversation-usage">
-              <div class="context-usage-row"><span>本轮上下文</span><strong>{{ currentContextUsage ?? '未上报' }}</strong></div>
               <div class="token-usage-head"><span>Token 实报</span><span class="token-usage-status">
                 覆盖 {{ currentUsageSummary.responseCount - currentUsageSummary.unavailableCount }}/{{ currentUsageSummary.responseCount }} 轮
               </span></div>
