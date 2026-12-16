@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElRadioButton, ElRadioGroup } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import type { ConversationChange } from './api'
 import { groupConversationsByDay } from './conversationGroups'
 import type { ConversationRecord, CurrentUserContext } from '../../shared/contracts/types'
 
@@ -8,6 +10,12 @@ const props = defineProps<{
   selectedConversationId?: string
   streamingConversationIds: string[]
   search: string
+  filter: string
+  hasMore: boolean
+  failed: boolean
+  busy: boolean
+  legacy: boolean
+  failures: string[]
   loading?: boolean
   statusText: string
   currentUser: CurrentUserContext | null
@@ -16,6 +24,11 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:search': [value: string]
   new: []
+  more: []
+  retry: []
+  'retry-failed': []
+  'update:filter': [filter: string]
+  change: [ids: string[], patch: ConversationChange]
   settings: []
   logout: []
   refresh: []
@@ -25,13 +38,20 @@ const emit = defineEmits<{
   'resize-start': [event: PointerEvent]
 }>()
 
-const filteredConversations = computed(() => {
-  const keyword = props.search.trim().toLowerCase()
-  if (!keyword) return props.conversations
-  return props.conversations.filter(item => `${item.title || ''} ${item.conversationId}`.toLowerCase().includes(keyword))
+const selecting = ref(false)
+const checked = ref<string[]>([])
+const conversationGroups = computed(() => groupConversationsByDay(props.conversations))
+watch(() => [props.search, props.filter], () => { checked.value = [] })
+watch(() => props.failures, () => { checked.value = [] })
+watch(() => props.conversations, items => {
+  const visible = new Set(items.map(item => item.conversationId))
+  checked.value = checked.value.filter(id => visible.has(id))
 })
+watch(() => props.legacy, () => { selecting.value = false; checked.value = [] })
 
-const conversationGroups = computed(() => groupConversationsByDay(filteredConversations.value))
+function update(item: ConversationRecord, patch: ConversationChange) {
+  emit('change', [item.conversationId], patch)
+}
 
 const displayUserName = computed(() => {
   const username = props.currentUser?.username?.trim()
@@ -73,17 +93,52 @@ function formatTime(value: string): string {
       </button>
     </div>
     <el-input :model-value="props.search" clearable placeholder="搜索对话" class="search-input" @update:model-value="emit('update:search', $event)" />
-    <div class="conversation-heading"><div><span class="section-label">对话</span><strong>{{ filteredConversations.length }}</strong></div><el-button text class="sidebar-refresh" :loading="props.loading" @click="emit('refresh')">同步</el-button></div>
+    <div v-if="!legacy" class="directory-bar">
+      <el-radio-group size="small" :model-value="filter" @update:model-value="emit('update:filter', String($event))">
+        <el-radio-button value="active">对话</el-radio-button>
+        <el-radio-button value="favorite">收藏</el-radio-button>
+        <el-radio-button value="archived">归档</el-radio-button>
+      </el-radio-group>
+      <el-button text size="small" @click="selecting = !selecting; checked = []">{{ selecting ? '完成' : '批量' }}</el-button>
+    </div>
+    <div v-if="selecting" class="directory-bar">
+      <span>已选 {{ checked.length }}</span>
+      <el-button size="small" :disabled="!checked.length || busy" @click="emit('change', checked, { archived: filter !== 'archived' })">{{ filter === 'archived' ? '恢复' : '归档' }}</el-button>
+      <el-button size="small" type="danger" plain :disabled="!checked.length || busy" @click="emit('change', checked, { delete: true })">删除</el-button>
+    </div>
+    <div v-if="failures.length" class="directory-warning" role="alert">未修改的会话：{{ failures.join('、') }}
+      <el-button v-if="!legacy" text size="small" :disabled="busy" @click="emit('retry-failed')">重试失败项</el-button></div>
+    <div class="conversation-heading"><div><span class="section-label">对话</span><strong>{{ props.conversations.length }}</strong></div><el-button text class="sidebar-refresh" :loading="props.loading" @click="emit('refresh')">同步</el-button></div>
     <el-scrollbar class="conversation-list" wrap-class="conversation-list-wrap">
       <div v-for="group in conversationGroups" :key="group.label" class="conversation-group">
         <div class="conversation-group-label">{{ group.label }}</div>
         <div v-for="item in group.items" :key="item.conversationId" class="conversation-item" :class="{ active: props.selectedConversationId === item.conversationId, streaming: props.streamingConversationIds.includes(item.conversationId) }" @click="emit('select', item)">
-          <div class="conversation-icon">{{ (item.title || '新').slice(0, 1) }}</div>
-          <div class="conversation-content"><div class="conversation-title">{{ item.title || '未命名会话' }}</div><div class="conversation-meta"><span v-if="props.streamingConversationIds.includes(item.conversationId)" class="conversation-streaming"><i />生成中</span><span v-else>{{ item.agentId || '自动路由' }}</span><time>{{ formatTime(item.updatedAt || item.lastMessageAt) }}</time></div></div>
-          <el-button text class="conversation-more" aria-label="删除会话" title="删除会话" @click.stop="emit('delete', item)">×</el-button>
+          <input v-if="selecting" v-model="checked" type="checkbox" :aria-label="'选择 ' + item.title" :value="item.conversationId"
+            :disabled="busy || streamingConversationIds.includes(item.conversationId) || (checked.length >= 100 && !checked.includes(item.conversationId))" @click.stop>
+          <div v-else class="conversation-icon">{{ (item.title || '新').slice(0, 1) }}</div>
+          <div class="conversation-content"><div class="conversation-title"><span v-if="item.favorite" aria-label="已收藏">★ </span>{{ item.title || '未命名会话' }}</div><div class="conversation-meta"><span v-if="props.streamingConversationIds.includes(item.conversationId)" class="conversation-streaming"><i />生成中</span><span v-else>{{ item.agentId || '自动路由' }}</span><time>{{ formatTime(item.updatedAt || item.lastMessageAt) }}</time></div></div>
+          <el-dropdown v-if="!selecting" trigger="click" placement="bottom-end" @click.stop>
+            <el-button text class="conversation-more" aria-label="会话操作" :disabled="busy || streamingConversationIds.includes(item.conversationId)" @click.stop>…</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <template v-if="!legacy">
+                  <el-dropdown-item @click="update(item, { title: item.title ?? '' })">重命名</el-dropdown-item>
+                  <el-dropdown-item @click="update(item, { pinned: !item.pinned })">{{ item.pinned ? '取消置顶' : '置顶' }}</el-dropdown-item>
+                  <el-dropdown-item @click="update(item, { favorite: !item.favorite })">{{ item.favorite ? '取消收藏' : '收藏' }}</el-dropdown-item>
+                  <el-dropdown-item @click="update(item, { archived: !item.archived })">{{ item.archived ? '恢复' : '归档' }}</el-dropdown-item>
+                </template>
+                <el-dropdown-item :divided="!legacy" @click="legacy ? emit('delete', item) : update(item, { delete: true })">删除会话</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </div>
-      <div v-if="!filteredConversations.length" class="empty-conversations"><div class="empty-orb">✦</div><strong>还没有对话</strong><span>新建一个对话开始吧</span></div>
+      <div v-if="failed" class="empty-conversations">加载失败<el-button text @click="emit('retry')">重试</el-button></div>
+      <div v-else-if="loading" class="empty-conversations">正在加载…</div>
+      <div v-else-if="!props.conversations.length" class="empty-conversations">
+        <strong>{{ search.trim() || filter !== 'active' ? '没有匹配的会话' : '还没有对话' }}</strong>
+      </div>
+      <el-button v-else-if="hasMore" text @click="emit('more')">加载更多</el-button>
     </el-scrollbar>
     <footer class="sidebar-footer">
       <button class="identity-button" type="button" @click="emit('settings')">
@@ -101,3 +156,9 @@ function formatTime(value: string): string {
     <div class="sidebar-resize" @pointerdown="emit('resize-start', $event)" />
   </el-aside>
 </template>
+
+<style scoped>
+.directory-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; padding: 4px 12px; font-size: 12px; }
+.directory-warning { color: var(--el-color-danger); font-size: 12px; overflow-wrap: anywhere; max-height: 80px; overflow: auto; padding: 6px 12px; }
+.conversation-more { position: static; }
+</style>

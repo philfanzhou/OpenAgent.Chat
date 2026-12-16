@@ -35,7 +35,6 @@ const selectedRuntimeId = ref('')
 const modelChoices = ref<ModelChoice[]>([])
 const managementEnabled = ref(false)
 let workspaceVersion = 0
-const search = ref('')
 const workspaceLoading = ref(false)
 const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
 const conversationStreams = useConversationStreams()
@@ -155,7 +154,7 @@ const {
   selectedConversationStreaming,
   conversationStatusText,
   currentUsageSummary,
-  mergeConversationList,
+  directory,
   replaceConversation,
   refreshConversations,
   restoreSelectedConversation,
@@ -180,6 +179,7 @@ const chatStreaming = useChatStreaming({
   refreshConversations,
   notifyError,
 })
+const { visible, search, filter, loading, failed, next, busy, failures, legacy } = directory
 const { message, send, retry, canRetry, stopStreaming } = chatStreaming
 const drafts = useConversationDrafts({
   selected: selectedConversation, text: message, files: pendingFiles,
@@ -308,17 +308,15 @@ async function loadWorkspace(): Promise<void> {
   const version = workspaceVersion
   workspaceLoading.value = true
   try {
-    const [agentResult, llmResult, conversationResult] = await Promise.allSettled([
+    const [agentResult, llmResult] = await Promise.allSettled([
       api.listAgents(),
       loadChoices(),
-      api.listConversations(),
+      refreshConversations(),
     ])
     if (version !== workspaceVersion) return
     if (agentResult.status === 'fulfilled') agents.value = agentResult.value
     else notifyError(agentResult.reason)
     if (llmResult.status === 'rejected') notifyError(llmResult.reason)
-    if (conversationResult.status === 'fulfilled') mergeConversationList(conversationResult.value)
-    else if (!conversationStreams.activeConversationIds().length) conversations.value = []
     if (shouldFallbackAgentSelection(connectionMode.value, selectedAgentId.value, agents.value)) {
       selectedAgentId.value = agents.value[0]?.agentId || ''
       config.value = null
@@ -365,7 +363,9 @@ onBeforeUnmount(() => {
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
-    <ChatSidebar :conversations="conversations" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" @select="selectConversation" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
+    <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
+      :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change" @retry-failed="directory.retryFailed"
+      @more="directory.load(true)" @retry="directory.load(Boolean(next))" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading || loading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" @select="selectConversation" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
     <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar">›</button>
 
     <el-main class="main-panel">

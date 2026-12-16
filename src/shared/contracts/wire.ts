@@ -149,6 +149,9 @@ export interface ConversationRecordDto {
   status: ConversationStatus
   /** 乐观并发版本，始终序列化。 */
   version: number
+  pinned?: boolean
+  favorite?: boolean
+  archived?: boolean
   isDeletedByUser: boolean
   deletedAt?: string | null
   traceId?: string | null

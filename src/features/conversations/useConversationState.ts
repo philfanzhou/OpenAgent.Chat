@@ -1,3 +1,4 @@
+import { useConversationDirectory } from './useConversationDirectory'
 import { computed, ref, shallowReactive, type Ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import type { api as conversationsApi } from './api'
@@ -70,12 +71,17 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     }
   }
 
-  async function refreshConversations(showError = true): Promise<void> {
-    try {
-      mergeConversationList(await api.listConversations())
-    } catch (error) {
-      if (showError) options.notifyError(error)
-    }
+  function remove(id: string) {
+    conversationDetailRequests.delete(id)
+    conversations.value = conversations.value.filter(item => item.conversationId !== id)
+    if (selectedConversation.value?.conversationId === id) options.onSelectedConversationDeleted()
+    options.onDeleted?.(id)
+  }
+
+  const directory = useConversationDirectory(conversations, mergeConversationList, remove, options.notifyError, api)
+
+  function refreshConversations(showError = true): Promise<void> {
+    return directory.load(false, showError)
   }
 
   /** 审批不在会话详情 wire 契约上：加载/选中会话时单独拉取并挂到视图模型。 */
@@ -152,15 +158,14 @@ export function useConversationState(options: ConversationStateOptions, api: typ
       const settled = options.streams.cancelConversation(item.conversationId, 'delete')
       if (settled) await settled
       await api.deleteConversation(item.conversationId)
-      conversations.value = conversations.value.filter(value => value.conversationId !== item.conversationId)
-      if (selectedConversation.value?.conversationId === item.conversationId) options.onSelectedConversationDeleted()
-      options.onDeleted?.(item.conversationId)
+      remove(item.conversationId)
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
   function resetConversations(): void {
+    directory.reset()
     conversations.value = []
     selectedConversation.value = null
     conversationDetailRequests.clear()
@@ -176,6 +181,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     selectedConversationStreaming,
     conversationStatusText,
     currentUsageSummary,
+    directory,
     mergeConversationList,
     replaceConversation,
     refreshConversations,
