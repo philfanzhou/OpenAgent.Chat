@@ -68,6 +68,7 @@ watch(
   ([open]) => {
     if (open) void load()
   },
+  { immediate: true },
 )
 
 function notifyFailure(): void {

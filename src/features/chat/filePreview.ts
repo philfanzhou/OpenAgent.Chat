@@ -1,6 +1,7 @@
-import type { InjectionKey } from 'vue'
+import type { Component, InjectionKey } from 'vue'
 
 export const chatFilePreview: InjectionKey<{
-  loadFilePreview(fileId: string, conversationId: string): Promise<string>
-  readFileText(fileId: string, conversationId: string): Promise<string>
+  InlineMarkdown: Component
+  FilePreviewDialog: Component
+  clearImagePreviewCache: () => void
 }> = Symbol('chatFilePreview')

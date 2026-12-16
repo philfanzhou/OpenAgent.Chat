@@ -1,3 +1,4 @@
+import { schedulePreview } from './previewQueue'
 export { extractImageRefs, rewriteMarkdownImages } from '../../shared/presentation/markdownImages'
 import { api } from './api'
 import type { MessageFile } from '../../shared/presentation/conversation'
@@ -36,6 +37,11 @@ function basename(path: string): string {
 /** blob URL 缓存：同一 fileId/objectKey 在会话内只拉取一次；失败条目移除以便重试。 */
 const blobUrlCache = new Map<string, Promise<string>>()
 
+/** Reuse an inline preview when opening its attachment. The conversation owns that URL. */
+export function cachedInlineImage(conversationId: string, fileId: string) {
+  return blobUrlCache.get(`file:${conversationId}:${fileId}`)
+}
+
 /** 清理鉴权图片的 blob URL，切换身份时避免旧会话内容残留在页面内存中。 */
 export function clearImagePreviewCache(): void {
   for (const pending of blobUrlCache.values()) {
@@ -48,7 +54,7 @@ async function cacheBlob(key: string, loader: () => Promise<string>): Promise<st
   let cached = blobUrlCache.get(key)
   if (!cached) {
     cached = loader().catch(error => {
-      blobUrlCache.delete(key)
+      if (blobUrlCache.get(key) === cached) blobUrlCache.delete(key)
       throw error
     })
     blobUrlCache.set(key, cached)
@@ -57,6 +63,7 @@ async function cacheBlob(key: string, loader: () => Promise<string>): Promise<st
 }
 
 export interface MarkdownImageResolverContext {
+  signal?: AbortSignal
   conversationId?: string
   /** 被预览 markdown 自身的对象键，相对引用以它的父目录为基准解析。 */
   selfObjectKey?: string
@@ -87,15 +94,15 @@ export function createImageResolver(context: MarkdownImageResolverContext): Mark
 
     const sibling = byName.get(basename(src).toLowerCase())
     if (sibling?.fileId && context.conversationId) {
-      return cacheBlob(`file:${sibling.fileId}`, () =>
-        api.loadFilePreview(sibling.fileId!, context.conversationId!))
+      return cacheBlob(`file:${context.conversationId}:${sibling.fileId}`, () =>
+        schedulePreview(() => api.loadFilePreview(sibling.fileId!, context.conversationId!, context.signal), context.signal))
     }
 
     if (context.selfObjectKey) {
       const objectKey = resolveRelativeObjectKey(context.selfObjectKey, src)
       if (objectKey) {
-        return cacheBlob(`obj:${objectKey}`, () =>
-          api.loadObjectPreview(objectKey, context.conversationId))
+        return cacheBlob(`obj:${context.conversationId}:${objectKey}`, () =>
+          schedulePreview(() => api.loadObjectPreview(objectKey, context.conversationId, context.signal), context.signal))
       }
     }
     return undefined

@@ -209,7 +209,7 @@ export function uploadForm<T>(path: string, file: File): Promise<T> {
 }
 
 /** 拉取二进制并转为对象 URL（预览用）。 */
-export async function fetchObjectUrl(path: string): Promise<string> {
-  const response = await send(path, {}, BINARY_FETCH_TIMEOUT_MS)
+export async function fetchObjectUrl(path: string, signal?: AbortSignal): Promise<string> {
+  const response = await send(path, { signal }, BINARY_FETCH_TIMEOUT_MS)
   return URL.createObjectURL(await response.blob())
 }

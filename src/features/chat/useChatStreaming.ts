@@ -33,7 +33,6 @@ export interface ChatStreamingOptions {
   selectedConversationStreaming: ComputedRef<boolean>
   pendingFiles: Ref<PendingFile[]>
   streams: ReturnType<typeof useConversationStreams>
-  hydrateFilePreviews: (conversation: ConversationRecord) => Promise<void>
   replaceConversation: (detail: ConversationRecord, previousConversationId?: string) => void
   refreshConversations: (showError?: boolean) => Promise<void>
   notifyError: (error: unknown) => void
@@ -184,7 +183,6 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       currentConversation: ConversationRecord,
     ): Promise<void> {
       const persisted = await api.getConversation(targetConversationId)
-      await options.hydrateFilePreviews(persisted)
       await attachPersistedApprovals(persisted, targetConversationId, currentConversation.approvals)
       if (streamedAssistant) {
         persisted.messages = mergeAssistantSnapshot(
@@ -394,7 +392,6 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       try {
         const persisted = await api.getConversation(conversationId)
         if (resume && !receivedEvent && persisted.status === 'Running') throw new Error('当前会话没有可重连的执行，请重试')
-        await options.hydrateFilePreviews(persisted)
         await attachPersistedApprovals(persisted, conversationId, conversation.approvals)
         persisted.messages = mergeAssistantSnapshot(
           mergeOptimisticUserMessages(persisted.messages || [], conversation.messages || []),
@@ -481,7 +478,6 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       const persistedInput = lastUserMessage(persisted.messages)
       if (blocksRetry(persisted.turns?.at(-1)) || persisted.status === 'Interrupted' || persisted.status === 'Running'
         || (persisted.status === 'Completed' && persistedInput?.sequence === input.sequence && persistedInput?.content === input.content)) {
-        await options.hydrateFilePreviews(persisted)
         await attachPersistedApprovals(persisted, conversation.conversationId, conversation.approvals)
         options.replaceConversation(persisted, conversation.conversationId)
         await reconnect(persisted)

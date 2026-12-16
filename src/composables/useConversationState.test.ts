@@ -24,7 +24,7 @@ function setup() {
   const streams = useConversationStreams()
   const state = useConversationState({
     selectedAgentId: ref(''), selectedLlmProfileId: ref(''), streams,
-    hydrateFilePreviews: async () => {}, notifyError, onSelectedConversationDeleted: vi.fn(), onConversationLoaded: loaded,
+    notifyError, onSelectedConversationDeleted: vi.fn(), onConversationLoaded: loaded,
   })
   return { state, loaded, notifyError, streams }
 }

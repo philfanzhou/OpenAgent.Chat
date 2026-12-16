@@ -18,7 +18,6 @@ export interface ConversationStateOptions {
     isStreaming(id: string | undefined): boolean
     cancelConversation(id: string, reason: 'delete'): Promise<void> | undefined
   }
-  hydrateFilePreviews: (conversation: ConversationRecord) => Promise<void>
   notifyError: (error: unknown) => void
   onSelectedConversationDeleted: () => void
   onDeleted?: (id: string) => void
@@ -103,7 +102,6 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     } else {
       try {
         const detail = await api.getConversation(storedConversationId)
-        await options.hydrateFilePreviews(detail)
         await hydrateApprovals(detail)
         if (selectedConversation.value || sessionStorage.getItem(selectedConversationStorageKey) !== storedConversationId) return
         selectedConversation.value = detail
@@ -121,7 +119,6 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     sessionStorage.setItem(selectedConversationStorageKey, item.conversationId)
     options.selectedAgentId.value = item.agentId || options.selectedAgentId.value
     if (options.streams.isStreaming(item.conversationId) || (item.messages?.length && item.status !== 'Running')) {
-      await options.hydrateFilePreviews(item)
       if (!item.approvals) await hydrateApprovals(item)
       if (selectedConversation.value?.conversationId === item.conversationId) options.onConversationLoaded?.(item)
       return
@@ -130,7 +127,6 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     conversationDetailRequests.set(item.conversationId, requestId)
     try {
       const detail = await api.getConversation(item.conversationId)
-      await options.hydrateFilePreviews(detail)
       await hydrateApprovals(detail)
       if (conversationDetailRequests.get(item.conversationId) !== requestId
         || options.streams.isStreaming(item.conversationId)) return

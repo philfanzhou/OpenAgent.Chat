@@ -80,7 +80,6 @@ async function setup(modelProfileId = 'profile-1', runtimeId = 'saved-runtime',
     selectedConversationStreaming: computed(() => false),
     pendingFiles: ref([]),
     streams,
-    hydrateFilePreviews: async () => {},
     replaceConversation: (detail, previous) => {
       const list = conversations.value
       const index = list.findIndex(item =>

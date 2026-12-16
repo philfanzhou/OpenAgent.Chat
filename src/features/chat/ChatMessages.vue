@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { inject } from 'vue'
+import { computed, inject, shallowRef, onMounted, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { around, extend, locateRow } from './messageWindow'
 import { chatFilePreview } from './filePreview'
 import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../../shared/presentation/compactionPresentation'
-import { isHtmlFile, isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
+import { isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
-import { isSelfContainedImageRef, markdownImageCacheKey } from '../../shared/presentation/markdownImages'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from './messagePresentation'
 import { prettyJsonText } from '../../shared/prettyJson'
 import { reportedUsage, formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
@@ -18,7 +17,7 @@ import TurnReceipts from './TurnReceipts.vue'
 import type { ConversationTurnDto, ToolApprovalDto } from '../../shared/contracts/wire'
 import PlanChecklist from './PlanChecklist.vue'
 
-const api = inject(chatFilePreview)!
+const { InlineMarkdown, FilePreviewDialog, clearImagePreviewCache } = inject(chatFilePreview)!
 const props = defineProps<{
   canBranch?: boolean
   messages: ConversationMessage[]
@@ -31,8 +30,6 @@ const props = defineProps<{
   canRetry?: boolean
   /** 当前会话 ID：文件预览弹窗懒加载内容时需要。 */
   conversationId?: string
-  /** 已解析的 markdown 图片 blob URL（见 useFileHandling.markdownImageUrls）。 */
-  markdownImageUrls?: Map<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -59,9 +56,6 @@ interface MessagesScrollbar {
 
 // 距底部小于该阈值视为“贴着底部”，继续自动跟随新内容。
 const BOTTOM_STICK_THRESHOLD = 48
-// 向上滚动后的冷却期：期间不允许贴底判定重新接管，避免小幅上滑被抵消。
-const REENGAGE_COOLDOWN_MS = 400
-
 const messagesScrollbar = ref<MessagesScrollbar | null>(null)
 const stickToBottom = ref(true)
 const timelineItems = computed(() => buildConversationTimeline(
@@ -195,56 +189,37 @@ function compactionStatusClass(summary: ContextSummary): string {
   return `is-${summary.status.toLowerCase()}`
 }
 
-/** 构造消息内 markdown 的图片同步查找：键与 useFileHandling 的解析缓存一致。 */
-function imageLookup(
-  messageId: string,
-  selfObjectKey?: string,
-): ((src: string) => string | undefined) | undefined {
-  const cache = props.markdownImageUrls
-  if (!cache?.size) return undefined
-  return (src: string): string | undefined => {
-    if (!src || isSelfContainedImageRef(src)) return undefined
-    const exact = cache.get(markdownImageCacheKey(messageId, selfObjectKey, src))
-    if (exact) return exact
-    // Adjacent assistant messages are merged for display, so the cache may have
-    // been populated with the original message id rather than the merged id.
-    if (selfObjectKey) {
-      const suffix = `|${selfObjectKey}|${src}`
-      for (const [key, value] of cache) {
-        if (key.endsWith(suffix)) return value
-      }
+const preview = shallowRef<MessageFile>()
+const previewMessageId = ref('')
+const images = shallowRef(new AbortController())
+const allFiles = computed(() => props.messages.flatMap(item => item.files ?? []))
+function siblings(id: string) {
+  const own = displayMessages.value.find(item => item.messageId === id)?.files ?? []
+  return [...own, ...allFiles.value]
+}
+
+function clearPreviews() {
+  preview.value = undefined
+  images.value.abort()
+  clearImagePreviewCache()
+}
+
+watch(allFiles, (files, previous) => {
+  const retained = new Set(files.map(file => file.previewUrl))
+  for (const file of previous) {
+    if (file.previewUrl && !retained.has(file.previewUrl)) {
+      URL.revokeObjectURL(file.previewUrl)
+      delete file.previewUrl
     }
-    return undefined
   }
-}
-
-// —— 文件预览弹窗：卡片只保留预览图标按钮，内容点击后开窗按需加载，不再内联渲染。——
-const filePreview = ref<{ open: boolean; loading: boolean; messageId: string; file: MessageFile | null }>({
-  open: false,
-  loading: false,
-  messageId: '',
-  file: null,
 })
-const previewText = ref<string | null>(null)
-const previewImageUrl = ref<string | null>(null)
-const previewHtmlUrl = ref<string | null>(null)
-const previewFailed = ref(false)
-// 弹窗内容缓存：文本常驻内存即可，blob URL（图片/HTML）在组件卸载时统一释放。
-const previewTextCache = new Map<string, string>()
-const previewObjectUrls = new Map<string, string>()
-
-/** Whether the file matches the given mediaType/fileName check. */
-function matchesFileType(file: MessageFile | null, matches: (mediaType: string, fileName?: string) => boolean): boolean {
-  return !!file && matches(file.mediaType, file.fileName)
-}
-
-const previewIsMarkdown = computed(() => matchesFileType(filePreview.value.file, isMarkdownFile))
-const previewIsHtml = computed(() => matchesFileType(filePreview.value.file, isHtmlFile))
-
-// HTML 报告信息密度更高，预览时弹窗加宽一档。
-const previewDialogWidth = computed(() => (previewIsHtml.value
-  ? 'min(1100px, calc(100vw - 40px))'
-  : 'min(880px, calc(100vw - 40px))'))
+onBeforeUnmount(() => {
+  clearPreviews()
+  for (const file of allFiles.value) {
+    if (file.previewUrl) URL.revokeObjectURL(file.previewUrl)
+    delete file.previewUrl
+  }
+})
 
 function isPreviewable(file: MessageFile): boolean {
   return Boolean(file.fileId) && (
@@ -255,50 +230,9 @@ function isPreviewable(file: MessageFile): boolean {
 
 function openFilePreview(messageId: string, file: MessageFile): void {
   if (!file.fileId) return
-  filePreview.value = { open: true, loading: true, messageId, file }
-  previewText.value = null
-  previewImageUrl.value = null
-  previewHtmlUrl.value = null
-  previewFailed.value = false
-  void loadPreviewContent()
+  previewMessageId.value = messageId
+  preview.value = file
 }
-
-async function loadPreviewContent(): Promise<void> {
-  const file = filePreview.value.file
-  if (!file?.fileId || !props.conversationId) {
-    filePreview.value.loading = false
-    return
-  }
-  const fileId = file.fileId
-  const conversationId = props.conversationId
-  try {
-    if (file.mediaType.startsWith('image/') || isHtmlFile(file.mediaType, file.fileName)) {
-      // 浏览器 iframe/img 无法携带 Authorization 头，鉴权 fetch 后以 blob URL 交付渲染。
-      let url = file.previewUrl || previewObjectUrls.get(fileId)
-      if (!url) {
-        url = await api.loadFilePreview(fileId, conversationId)
-        previewObjectUrls.set(fileId, url)
-      }
-      if (file.mediaType.startsWith('image/')) previewImageUrl.value = url
-      else previewHtmlUrl.value = url
-    } else {
-      let text = previewTextCache.get(fileId)
-      if (text == null) text = file.previewText
-      if (text == null) text = await api.readFileText(fileId, conversationId)
-      previewTextCache.set(fileId, text)
-      previewText.value = text
-    }
-  } catch {
-    // 预览失败不阻塞下载：弹窗内提示，仍可通过卡片或页脚按钮下载。
-    previewFailed.value = true
-  } finally {
-    filePreview.value.loading = false
-  }
-}
-
-onBeforeUnmount(() => {
-  for (const url of previewObjectUrls.values()) URL.revokeObjectURL(url)
-})
 
 async function copyTraceId(traceId: string): Promise<void> {
   try {
@@ -309,87 +243,125 @@ async function copyTraceId(traceId: string): Promise<void> {
   }
 }
 
-let lastObservedTop: number | null = null
-let lastUpwardAt = 0
-// 程序化滚动后的短暂窗口内忽略方向判定，避免与浏览器滚动事件竞态产生误判。
-const PROGRAMMATIC_SCROLL_WINDOW_MS = 80
-let programmaticUntil = 0
+const range = ref(around(0))
+const visibleRows = computed(() => timelineRows.value.slice(range.value.start, range.value.end))
+const positions = new Map<string, { id: string; offset: number }>()
+let revision = 0
+let lastTop = 0
+let moving = false
+let observer: ResizeObserver | undefined
 
-function handleScroll(): void {
+function anchor() {
   const wrap = messagesScrollbar.value?.wrapRef
   if (!wrap) return
-  const now = Date.now()
-  const suppressed = now < programmaticUntil
-  let movedUp = false
-  if (!suppressed && lastObservedTop != null && wrap.scrollTop < lastObservedTop - 1) {
-    movedUp = true
-    stickToBottom.value = false
-    lastUpwardAt = now
-  }
-  lastObservedTop = wrap.scrollTop
-  if (suppressed) return
-  const distance = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight
-  // 冷却期内贴底判定不得夺权，否则小幅上滑会被高频输出立即抵消。
-  const cooling = now - lastUpwardAt < REENGAGE_COOLDOWN_MS
-  if (!movedUp && !cooling && distance <= BOTTOM_STICK_THRESHOLD) stickToBottom.value = true
+  const top = wrap.getBoundingClientRect().top
+  const row = Array.from(wrap.querySelectorAll<HTMLElement>('[data-row-id]'))
+    .find(item => item.getBoundingClientRect().bottom > top)
+  if (row) return { id: row.dataset.rowId!, offset: row.getBoundingClientRect().top - top }
 }
 
-// 流式输出会高频把视口钉回底部，仅靠“距底阈值”永远攒不够上滑位移；
-// 直接以向上滚动的意图（滚轮 deltaY<0）立即解除跟随。
-function handleWheel(event: WheelEvent): void {
+async function align(position?: { id: string; offset: number }) {
+  const current = ++revision
+  moving = true
+  await nextTick()
+  if (current !== revision) return
+  const wrap = messagesScrollbar.value?.wrapRef
+  if (wrap) {
+    if (position) {
+      const row = wrap.querySelector<HTMLElement>('[data-row-id="' + CSS.escape(position.id) + '"]')
+      if (row) wrap.scrollTop += row.getBoundingClientRect().top - wrap.getBoundingClientRect().top - position.offset
+    } else if (stickToBottom.value) wrap.scrollTop = wrap.scrollHeight
+    lastTop = wrap.scrollTop
+  }
+  moving = false
+}
+
+function page(direction: -1 | 1) {
+  if (moving) return
+  const position = anchor()
+  stickToBottom.value = false
+  range.value = extend(range.value, timelineRows.value.length, direction)
+  void align(position)
+}
+
+function handleScroll() {
+  const wrap = messagesScrollbar.value?.wrapRef
+  if (!wrap || moving) return
+  const delta = wrap.scrollTop - lastTop
+  lastTop = wrap.scrollTop
+  if (Math.abs(delta) < 1) return
+  const distance = wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop
+  const atEnd = range.value.end === timelineRows.value.length
+  stickToBottom.value = delta > 0 && atEnd && distance <= BOTTOM_STICK_THRESHOLD
+  if (delta < 0 && lastTop < 120 && range.value.start) page(-1)
+  else if (delta > 0 && distance < 120 && !atEnd) page(1)
+}
+
+function handleWheel(event: WheelEvent) {
   if (event.deltaY < 0) stickToBottom.value = false
 }
 
-function scrollToBottom(force = false): void {
-  if (!force && !stickToBottom.value) return
-  const attempt = () => {
-    if (!force && !stickToBottom.value) return
-    programmaticUntil = Date.now() + PROGRAMMATIC_SCROLL_WINDOW_MS
-    messagesScrollbar.value?.setScrollTop(Number.MAX_SAFE_INTEGER)
+function scrollToBottom(force = false) {
+  if (force) {
+    stickToBottom.value = true
+    range.value = around(timelineRows.value.length)
   }
-  attempt()
-  requestAnimationFrame(attempt)
-  stickToBottom.value = true
+  if (stickToBottom.value) void align()
 }
-// 默认始终自动跟随；数组引用被替换（打开/切换会话）时强制归底一次，
-// 深层变更（流式追加内容）仅在用户未上滑时跟随。immediate 保证首屏即到底部。
-watch(
-  () => props.messages,
-  (value, previous) => {
-    const replaced = value !== previous
-    void nextTick(() => scrollToBottom(replaced || previous === undefined))
-  },
-  { deep: true, immediate: true },
-)
-watch(() => props.contextSummaries, () => { void nextTick(() => scrollToBottom()) }, { deep: true })
-watch(
-  () => props.streaming,
-  (streaming, previous) => {
-    if (streaming) {
-      scrollToBottom()
-      return
+
+// The old DOM is still present in a pre-flush watcher, even if the new detail is pending.
+watch([() => props.conversationId, () => timelineRows.value.length], ([id, count], previous) => {
+  const [oldId, oldCount] = previous
+  if (oldId !== id) {
+    if (oldId && oldCount) {
+      const position = anchor()
+      positions.delete(oldId)
+      if (position && !stickToBottom.value) positions.set(oldId, position)
+      if (positions.size > 100) positions.delete(positions.keys().next().value!)
     }
-    // 回复完成：Token 用量 / 模型名等页脚随后才插入布局，
-    // 等两帧渲染稳定后再补一次归底；用户若已在阅读历史则不打扰。
-    if (previous) {
-      void nextTick(() => {
-        scrollToBottom()
-        requestAnimationFrame(() => requestAnimationFrame(() => scrollToBottom()))
-      })
-    }
-  },
-)
+    clearPreviews()
+    images.value = new AbortController()
+  }
+  if (oldId !== id || !oldCount) {
+    const saved = id ? positions.get(id) : undefined
+    const index = saved ? timelineRows.value.findIndex(row => row.messageId === saved.id) : -1
+    stickToBottom.value = index < 0
+    range.value = index < 0 ? around(count) : around(count, index)
+    void align(index < 0 ? undefined : saved)
+  } else if (stickToBottom.value) {
+    range.value = around(count)
+    void align()
+  } else if (range.value.end > count) {
+    range.value = around(count)
+  }
+}, { immediate: true })
+
+onMounted(() => {
+  const content = messagesScrollbar.value?.wrapRef?.firstElementChild
+  if (!content) return
+  observer = new ResizeObserver(() => scrollToBottom())
+  observer.observe(content)
+})
+onBeforeUnmount(() => observer?.disconnect())
 
 async function locateMessage(id: string, conversationId: string): Promise<boolean> {
   await nextTick()
-  // Wait for the selection watcher’s initial scroll and layout before overriding it.
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   if (props.conversationId !== conversationId) return false
-  const target = messagesScrollbar.value?.wrapRef?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"], [data-branch-anchor="' + CSS.escape(id) + '"]')
-  if (!target) return false
+  const index = locateRow(timelineRows.value, props.messages, id)
+  const row = timelineRows.value[index]
+  if (!row) return false
   stickToBottom.value = false
-  programmaticUntil = Date.now() + PROGRAMMATIC_SCROLL_WINDOW_MS
+  range.value = around(timelineRows.value.length, index)
+  const current = ++revision
+  moving = false
+  await nextTick()
+  if (current !== revision || props.conversationId !== conversationId) return false
+  const wrap = messagesScrollbar.value?.wrapRef
+  const target = wrap?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(row.messageId) + '"]')
+  if (!wrap || !target) return false
   target.scrollIntoView({ block: 'center' })
+  lastTop = wrap.scrollTop
+  target.focus({ preventScroll: true })
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
     target.animate([{ backgroundColor: 'rgba(16,163,127,.17)' }, { backgroundColor: 'transparent' }], 1600)
   }
@@ -412,10 +384,12 @@ defineExpose({ scrollToBottom, locateMessage })
       </div>
     </div>
 
-    <template v-for="item in timelineRows" :key="item.messageId">
+    <button v-if="range.start" class="earlier" @click="page(-1)">加载更早消息（还剩 {{ range.start }} 条）</button>
+    <template v-for="item in visibleRows" :key="item.messageId">
     <div
       v-if="item.timelineKind === 'message'"
       class="message-row"
+      tabindex="-1" :data-row-id="item.messageId"
       :data-message-id="item.messageId"
       :data-branch-anchor="item.branchAnchorId"
       :class="[item.role, { 'process-only': !hasMessageContent(item) && processActivities(item).length > 0 }]"
@@ -488,7 +462,11 @@ defineExpose({ scrollToBottom, locateMessage })
           </div>
         </div>
 
-        <div v-if="item.content || isStreamingItem(item)" class="message-bubble"><MarkdownContent :content="item.content" :streaming="isStreamingItem(item) && Boolean(item.content)" :resolve-image="imageLookup(item.messageId)" /></div>
+        <div v-if="item.content || isStreamingItem(item)" class="message-bubble">
+          <InlineMarkdown v-if="item.content?.includes('![')" :key="conversationId" :content="item.content"
+            :files="siblings(item.messageId)" :conversation-id="conversationId" :signal="images.signal" :streaming="isStreamingItem(item)" />
+          <MarkdownContent v-else :content="item.content" :streaming="isStreamingItem(item) && Boolean(item.content)" />
+        </div>
 
         <div v-if="shouldShowRuntime(item) || shouldShowUsage(item)" class="message-usage" aria-label="运行时与 Token 用量">
           <span v-if="shouldShowRuntime(item)" class="message-model" :title="'实际运行时 ' + runtimeLabel(item)">{{ runtimeLabel(item) }}</span>
@@ -544,7 +522,7 @@ defineExpose({ scrollToBottom, locateMessage })
 
     <div
       v-else
-      class="message-row context-summary-row"
+      class="message-row context-summary-row" :data-row-id="item.messageId"
     >
       <details class="context-summary-message">
         <summary class="context-summary-line">
@@ -568,39 +546,26 @@ defineExpose({ scrollToBottom, locateMessage })
       </details>
     </div>
     </template>
+    <template v-if="range.end < timelineRows.length">
+      <button class="earlier" @click="page(1)">加载后续消息</button>
+      <button class="earlier" @click="scrollToBottom(true)">回到最新消息</button>
+    </template>
     <TurnReceipts v-if="receipts.length" :turns="receipts" />
     <ApprovalRequests v-if="props.approvals?.length" :approvals="props.approvals" :turns="props.turns" @approve="emit('approve', $event)" @deny="emit('deny', $event)" />
   </el-scrollbar>
 
-  <el-dialog v-model="filePreview.open" class="file-preview-dialog" append-to-body destroy-on-close :width="previewDialogWidth" top="6vh">
-    <template #header>
-      <div class="file-preview-head">
-        <strong>{{ filePreview.file?.fileName }}</strong>
-        <small v-if="filePreview.file">{{ formatFileSize(filePreview.file.length) }} · {{ filePreview.file.mediaType }}</small>
-      </div>
-    </template>
-    <div v-loading="filePreview.loading" class="file-preview-body">
-      <img v-if="previewImageUrl" :src="previewImageUrl" :alt="filePreview.file?.fileName" />
-      <iframe
-        v-else-if="previewHtmlUrl"
-        :src="previewHtmlUrl"
-        class="file-preview-frame"
-        sandbox="allow-scripts"
-        referrerpolicy="no-referrer"
-        :title="filePreview.file?.fileName || 'HTML 预览'"
-      />
-      <MarkdownContent v-else-if="previewIsMarkdown && previewText != null" :content="previewText" :resolve-image="imageLookup(filePreview.messageId, filePreview.file?.objectKey)" />
-      <pre v-else-if="previewText != null" class="file-preview-text">{{ previewText }}</pre>
-      <p v-else-if="previewFailed" class="file-preview-hint">预览加载失败，请下载后查看。</p>
-      <p v-else class="file-preview-hint">该文件暂无可预览的内容，可直接下载查看。</p>
-    </div>
-    <template #footer>
-      <el-button size="small" :disabled="!filePreview.file" @click="filePreview.file && emit('download', filePreview.file)">下载文件</el-button>
-    </template>
-  </el-dialog>
+  <FilePreviewDialog v-if="preview && conversationId" :key="preview.fileId" :file="preview"
+    :conversation-id="conversationId" :files="siblings(previewMessageId)" :image-signal="images.signal"
+    @close="preview = undefined" @download="emit('download', $event)" />
+
 </template>
 
 <style scoped>
+
+.earlier { display: block; margin: 12px auto; padding: 8px 14px; background: var(--bg-subtle);
+  color: var(--text-secondary); border: 1px solid var(--border); border-radius: 16px; cursor: pointer; }
+.earlier:hover { background: var(--bg-hover); }
+
 .branch-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
 .branch-actions .el-button { color: var(--text-muted); margin-left: 0; }
 </style>

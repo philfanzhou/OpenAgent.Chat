@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from './api'
 import { chatFilePreview } from './features/chat/filePreview'
@@ -12,10 +12,7 @@ import { useMessageBranches } from './composables/useMessageBranches'
 import { actionNames, quoteDraft } from './features/conversations/branch'
 import ChatMessages from './components/ChatMessages.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
-import InteractionDebugDialog from './components/InteractionDebugDialog.vue'
-import LoginPage from './components/LoginPage.vue'
 import MessageComposer from './components/MessageComposer.vue'
-import SettingsDialog from './app/SettingsDialog.vue'
 import { useWorkspacePage } from './app/useWorkspacePage'
 import { appendReference } from './features/files/drafts'
 import type { CatalogItem } from './features/files/types'
@@ -35,7 +32,29 @@ import { errorMessage } from './shared/errorMessage'
 import { formatCacheHitRate, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './types'
 
-provide(chatFilePreview, api)
+import InlineMarkdown from './components/InlineMarkdown.vue'
+import { clearImagePreviewCache } from './features/files/markdownAssets'
+
+provide(chatFilePreview, {
+  InlineMarkdown,
+  FilePreviewDialog: defineAsyncComponent(() => import('./components/FilePreviewDialog.vue')),
+  clearImagePreviewCache,
+})
+
+const app = getCurrentInstance()!.appContext.app
+let controls: Promise<void> | undefined
+function prepareControls() {
+  return controls ??= import('./app/dialogControls').then(module => module.installDialogControls(app))
+}
+const LoginPage = defineAsyncComponent(() => import('./components/LoginPage.vue'))
+const SettingsDialog = defineAsyncComponent(async () => {
+  const [dialog] = await Promise.all([import('./app/SettingsDialog.vue'), prepareControls()])
+  return dialog
+})
+const InteractionDebugDialog = defineAsyncComponent(async () => {
+  const [dialog] = await Promise.all([import('./components/InteractionDebugDialog.vue'), prepareControls()])
+  return dialog
+})
 
 const FileCenter = defineAsyncComponent(() => import('./features/files/FileCenter.vue'))
 const pickingFile = ref(false)
@@ -145,18 +164,14 @@ const {
   pendingFiles,
   handleFilesChange,
   retryPendingFile,
-  hydrateFilePreviews,
   downloadFile,
   clearPendingFiles,
-  clearMarkdownImageCache,
-  markdownImageUrls,
 } = files
 
 const conversationState = useConversationState({
   selectedAgentId,
   selectedLlmProfileId,
   streams: conversationStreams,
-  hydrateFilePreviews,
   notifyError,
   onSelectedConversationDeleted: () => newConversation(),
   onDeleted: id => drafts.forget(id),
@@ -194,7 +209,6 @@ const chatStreaming = useChatStreaming({
   selectedConversationStreaming,
   pendingFiles,
   streams: conversationStreams,
-  hydrateFilePreviews,
   replaceConversation,
   refreshConversations,
   notifyError,
@@ -407,7 +421,8 @@ function resetWorkspace(): void {
   managementEnabled.value = false
   modelChoices.value = []
   clearPendingFiles()
-  clearMarkdownImageCache()
+  showInteractionDebug.value = false
+  clearImagePreviewCache()
   message.value = ''
   resetSettings()
 }
@@ -516,7 +531,7 @@ onBeforeUnmount(() => {
           <el-button v-if="selectedConversation?.branchSource" text :disabled="branchBusy" @click="returnToSource">
             {{ actionNames[selectedConversation.branchSource.operation] }} · 返回原消息 ↗
           </el-button>
-          <ChatMessages :can-branch="available" @branch="begin" @quote="message = quoteDraft(message, $event)" @inspect="inspectMessage" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
+          <ChatMessages :can-branch="available" @branch="begin" @quote="message = quoteDraft(message, $event)" @inspect="inspectMessage" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
           <MessageComposer @choose-history="openFiles(true)" :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
         </section>
         <aside class="context-panel" :class="{ inspecting }">
@@ -594,8 +609,8 @@ onBeforeUnmount(() => {
     </template>
   </el-dialog>
 
-  <SettingsDialog :management-enabled="managementEnabled" :context="settingsDialogContext" />
-  <InteractionDebugDialog v-model:open="showInteractionDebug" :conversation-id="selectedConversation?.conversationId ?? null" :conversation-title="selectedConversation?.title" />
+  <SettingsDialog v-if="showSettings && authView === 'workspace'" :management-enabled="managementEnabled" :context="settingsDialogContext" />
+  <InteractionDebugDialog v-if="showInteractionDebug && authView === 'workspace'" v-model:open="showInteractionDebug" :conversation-id="selectedConversation?.conversationId ?? null" :conversation-title="selectedConversation?.title" />
 </template>
 
 <style scoped>
