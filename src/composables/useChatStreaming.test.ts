@@ -358,19 +358,22 @@ describe('useChatStreaming', () => {
     expect(api.streamChat).toHaveBeenCalledTimes(1)
   })
 
-  it('tracks tool approvals from approval_requested and approval_resolved stream events', async () => {
+  it('keeps a denied approval terminal when the request is replayed', async () => {
     const { streaming, selectedConversation } = await setup()
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
-      yield {
+      const request = {
         type: 'approval_requested',
         approvalId: 'ap-1', toolName: 'send_email', toolCallId: 'call-9',
         content: '{"to":"ops@example.com"}', expiresAt: '2026-12-02T00:00:00Z',
       }
+      yield request
       expect(selectedConversation.value?.approvals?.[0]).toMatchObject({
         approvalId: 'ap-1', toolName: 'send_email', state: 0, execution: 0,
       })
       yield { type: 'approval_resolved', approvalId: 'ap-1', toolCallId: 'call-9', approvalState: 'Denied' }
       expect(selectedConversation.value?.approvals?.[0]).toMatchObject({ approvalId: 'ap-1', state: 2 })
+      yield request
+      expect(selectedConversation.value?.approvals).toMatchObject([{ approvalId: 'ap-1', state: 2 }])
       yield { type: 'done', conversationId: 'conv-1' }
     })() as never)
     // done 后回填会话详情并合并持久化审批：远端为空，保留本地已解析的记录。
