@@ -63,22 +63,24 @@ export function useToolCatalog(id: string) {
   }
 
   async function read() {
+    catalog.value = undefined
     const data = await request<Catalog>(path)
-    if (data.serverId !== id || disposed) return
+    if (disposed) return
+    if (data.serverId !== id) throw new Error('MCP server mismatch')
     catalog.value = data
     if (!data.agents.some(agent => agent.agentId === agentId.value)) agentId.value = data.agents[0]?.agentId ?? ''
   }
 
+  const current = (tool: Tool) => catalog.value?.tools.find(item => item.name === tool.name && item.supported)
   const load = () => run(read, '工具发现失败或超时，请检查服务和管理权限后重试。')
   const toggle = (tool: Tool, confirm: () => Promise<boolean>) => run(async () => {
-    if (!tool.supported || !await confirm() || disposed) return
+    if (current(tool)?.enabled !== tool.enabled || !await confirm() || disposed) return
     await request(path, jsonInit('PUT', { name: tool.name, enabled: !tool.enabled }))
-    catalog.value = undefined
     await read()
   }, '未能确认保存结果，请刷新工具列表。')
 
   const test = (tool: Tool, input: string, confirm: () => Promise<boolean>) => run(async () => {
-    if (!tool.enabled || !agentId.value) return
+    if (!current(tool)?.enabled || !agentId.value) return
     let args
     try { args = parseArguments(input, tool.inputSchema) }
     catch { error.value = '请检查 JSON、必填参数和参数类型。'; return }
