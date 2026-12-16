@@ -1,5 +1,4 @@
-import type { ConversationRecord } from '../../shared/contracts/types'
-import type { ConversationMessage } from '../../shared/contracts/types'
+import type { ConversationRecord, ConversationMessage } from '../../shared/contracts/types'
 
 /**
  * The server can return a stale first-turn snapshot while a cancelled stream

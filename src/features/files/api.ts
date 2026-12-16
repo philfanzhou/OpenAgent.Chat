@@ -1,15 +1,17 @@
 import { fetchObjectUrl, send, uploadForm } from '../../shared/api/http'
 import type { FileAsset } from '../../shared/contracts/types'
 
+function fileContentUrl(fileId: string, conversationId: string): string {
+  return `/api/v1/agent/files/${encodeURIComponent(fileId)}/content?conversationId=${encodeURIComponent(conversationId)}`
+}
+
 export const api = {
   uploadFile(file: File): Promise<FileAsset> {
     return uploadForm<FileAsset>('/api/v1/agent/files', file)
   },
 
   loadFilePreview(fileId: string, conversationId: string): Promise<string> {
-    return fetchObjectUrl(
-      `/api/v1/agent/files/${encodeURIComponent(fileId)}/content?conversationId=${encodeURIComponent(conversationId)}`,
-    )
+    return fetchObjectUrl(fileContentUrl(fileId, conversationId))
   },
 
   async loadObjectPreview(objectKey: string, conversationId?: string): Promise<string> {
@@ -19,9 +21,7 @@ export const api = {
   },
 
   async readFileText(fileId: string, conversationId: string): Promise<string> {
-    const response = await send(
-      `/api/v1/agent/files/${encodeURIComponent(fileId)}/content?conversationId=${encodeURIComponent(conversationId)}`,
-    )
+    const response = await send(fileContentUrl(fileId, conversationId))
     return await response.text()
   },
 

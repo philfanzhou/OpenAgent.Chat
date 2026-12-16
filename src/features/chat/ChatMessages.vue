@@ -6,7 +6,7 @@ import { chatFilePreview } from './filePreview'
 import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../../shared/presentation/compactionPresentation'
 import { isHtmlFile, isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
-import { isSelfContainedImageRef } from '../../shared/presentation/markdownImages'
+import { isSelfContainedImageRef, markdownImageCacheKey } from '../../shared/presentation/markdownImages'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from './messagePresentation'
 import { prettyJsonText } from '../../shared/prettyJson'
 import { formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
@@ -177,16 +177,8 @@ function formatTimestamp(value: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-function compactionDisplay(summary: ContextSummary) {
-  return buildCompactionDisplay(summary)
-}
-
-function compactionTokens(summary: ContextSummary) {
-  return buildCompactionTokenDisplay(summary)
-}
-
 function compactionBeforeTokenText(summary: ContextSummary): string {
-  const before = compactionTokens(summary).before
+  const before = buildCompactionTokenDisplay(summary).before
   return before == null ? '—' : `${formatTokenCount(before)} tokens`
 }
 
@@ -207,7 +199,7 @@ function imageLookup(
   if (!cache?.size) return undefined
   return (src: string): string | undefined => {
     if (!src || isSelfContainedImageRef(src)) return undefined
-    const exact = cache.get(`${messageId}|${selfObjectKey ?? ''}|${src}`)
+    const exact = cache.get(markdownImageCacheKey(messageId, selfObjectKey, src))
     if (exact) return exact
     // Adjacent assistant messages are merged for display, so the cache may have
     // been populated with the original message id rather than the merged id.
@@ -236,15 +228,13 @@ const previewFailed = ref(false)
 const previewTextCache = new Map<string, string>()
 const previewObjectUrls = new Map<string, string>()
 
-const previewIsMarkdown = computed(() => {
-  const file = filePreview.value.file
-  return !!file && isMarkdownFile(file.mediaType, file.fileName)
-})
+/** Whether the file matches the given mediaType/fileName check. */
+function matchesFileType(file: MessageFile | null, matches: (mediaType: string, fileName?: string) => boolean): boolean {
+  return !!file && matches(file.mediaType, file.fileName)
+}
 
-const previewIsHtml = computed(() => {
-  const file = filePreview.value.file
-  return !!file && isHtmlFile(file.mediaType, file.fileName)
-})
+const previewIsMarkdown = computed(() => matchesFileType(filePreview.value.file, isMarkdownFile))
+const previewIsHtml = computed(() => matchesFileType(filePreview.value.file, isHtmlFile))
 
 // HTML 报告信息密度更高，预览时弹窗加宽一档。
 const previewDialogWidth = computed(() => (previewIsHtml.value
@@ -529,19 +519,19 @@ defineExpose({ scrollToBottom })
           <span class="context-summary-chevron" aria-hidden="true">›</span>
           <span class="context-summary-icon" aria-hidden="true">↻</span>
           <strong>{{ compactionTitle(item.contextSummary) }}</strong>
-          <span class="context-summary-brief">{{ compactionDisplay(item.contextSummary).trigger }} · {{ compactionDisplay(item.contextSummary).strategy }}</span>
+          <span class="context-summary-brief">{{ buildCompactionDisplay(item.contextSummary).trigger }} · {{ buildCompactionDisplay(item.contextSummary).strategy }}</span>
           <time>{{ formatTimestamp(item.contextSummary.lastCompressedAt) }}</time>
-          <span class="context-summary-status" :class="compactionStatusClass(item.contextSummary)">{{ compactionDisplay(item.contextSummary).status }}</span>
+          <span class="context-summary-status" :class="compactionStatusClass(item.contextSummary)">{{ buildCompactionDisplay(item.contextSummary).status }}</span>
         </summary>
         <div class="context-summary-expanded">
           <div v-if="!item.contextSummary.isRuntimeEvent" class="context-summary-meta">
             <span>范围 <strong>{{ item.contextSummary.originalStartSequence || '—' }}–{{ item.contextSummary.originalEndSequence || '—' }}</strong></span>
             <span>压缩前 <strong>{{ compactionBeforeTokenText(item.contextSummary) }}</strong></span>
-            <span>压缩后 <strong>{{ formatTokenCount(compactionTokens(item.contextSummary).after) }} tokens</strong></span>
-            <span>保留 <strong>{{ compactionTokens(item.contextSummary).retainedPercent }}</strong></span>
+            <span>压缩后 <strong>{{ formatTokenCount(buildCompactionTokenDisplay(item.contextSummary).after) }} tokens</strong></span>
+            <span>保留 <strong>{{ buildCompactionTokenDisplay(item.contextSummary).retainedPercent }}</strong></span>
           </div>
-          <div class="context-summary-body"><MarkdownContent :content="compactionDisplay(item.contextSummary).detail" /></div>
-          <small v-if="compactionDisplay(item.contextSummary).recovered" class="context-summary-recovered">原始历史已恢复，本次模型上下文未丢失。</small>
+          <div class="context-summary-body"><MarkdownContent :content="buildCompactionDisplay(item.contextSummary).detail" /></div>
+          <small v-if="buildCompactionDisplay(item.contextSummary).recovered" class="context-summary-recovered">原始历史已恢复，本次模型上下文未丢失。</small>
         </div>
       </details>
     </div>

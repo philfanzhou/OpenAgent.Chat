@@ -5,16 +5,24 @@ import type { LlmProviderProfile, LlmTestResult } from '../../shared/contracts/t
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 
+// Defaults for a newly created LLM provider profile.
+const DEFAULT_LLM_CONTEXT_TOKENS = 128000
+const DEFAULT_LLM_TEMPERATURE = 0.7
+
+/**
+ * Create a blank LLM provider profile draft pre-filled with the default model
+ * settings.
+ */
 export function createDefaultLlm(): LlmProviderProfile {
   return {
     id: '',
     name: '',
     format: 'OpenAIChatCompletions',
     modelId: 'gpt-4o',
-    contextTokens: 128000,
+    contextTokens: DEFAULT_LLM_CONTEXT_TOKENS,
     endpoint: 'https://api.openai.com/v1',
     apiKey: '',
-    temperature: 0.7,
+    temperature: DEFAULT_LLM_TEMPERATURE,
     modality: 'Text',
   }
 }
@@ -24,6 +32,10 @@ interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
 
+/**
+ * LLM provider profile settings state: loads saved profiles, keeps the draft
+ * editor and selected index in sync, and exposes save/delete/test actions.
+ */
 export function useModelSettings(options: SettingsOptions) {
   const llmProfiles = ref<LlmProviderProfile[]>([])
 

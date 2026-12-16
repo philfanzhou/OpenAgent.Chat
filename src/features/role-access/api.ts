@@ -53,6 +53,10 @@ export interface RoleAccessConfiguration {
 
 const root = '/api/v1/admin/role-access'
 
+function invitationUrl(user: UserRoleAssignment): string {
+  return `${root}/invitations/${encodeURIComponent(user.id)}`
+}
+
 export const roleAccessApi = {
   getConfiguration(): Promise<RoleAccessConfiguration> {
     return request(`${root}/configuration`)
@@ -87,11 +91,11 @@ export const roleAccessApi = {
   },
 
   setInvitationRole(user: UserRoleAssignment, roleId: string): Promise<void> {
-    return request(`${root}/invitations/${encodeURIComponent(user.id)}`, jsonInit('PUT', { roleId }))
+    return request(invitationUrl(user), jsonInit('PUT', { roleId }))
   },
 
   deleteInvitation(user: UserRoleAssignment): Promise<void> {
-    return request(`${root}/invitations/${encodeURIComponent(user.id)}`, { method: 'DELETE' })
+    return request(invitationUrl(user), { method: 'DELETE' })
   },
 
   savePolicy(agentId: string, policy: AgentRolePolicy): Promise<void> {

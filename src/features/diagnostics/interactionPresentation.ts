@@ -1,12 +1,17 @@
+import { copyWithExecCommand } from '../../shared/clipboard'
 import { prettyJsonText } from '../../shared/prettyJson'
 import { LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME, READ_SKILL_RESOURCE_TOOL_NAME } from '../../shared/skillToolNames'
 import type { LlmInteractionRecord } from '../../shared/contracts/types'
 
+// Default pagination window for collectAllInteractions.
+const DEFAULT_INTERACTION_PAGE_SIZE = 200
+const MAX_INTERACTION_PAGES = 50
+
 /** 分页拉取全量交互记录：按 (StartedAt, CallIndex) 升序，短页即止。 */
 export async function collectAllInteractions(
   fetchPage: (skip: number, take: number) => Promise<LlmInteractionRecord[]>,
-  pageSize = 200,
-  maxPages = 50,
+  pageSize = DEFAULT_INTERACTION_PAGE_SIZE,
+  maxPages = MAX_INTERACTION_PAGES,
 ): Promise<LlmInteractionRecord[]> {
   const records: LlmInteractionRecord[] = []
   for (let page = 0; page < maxPages; page += 1) {
@@ -153,14 +158,5 @@ export async function copyInteractionText(text: string): Promise<void> {
 
   const doc = globalThis.document
   if (!doc?.createElement) throw new Error('Clipboard is unavailable')
-  const input = doc.createElement('textarea')
-  input.value = text
-  input.setAttribute('readonly', '')
-  input.style.position = 'fixed'
-  input.style.opacity = '0'
-  doc.body.appendChild(input)
-  input.select()
-  const copied = doc.execCommand('copy')
-  input.remove()
-  if (!copied) throw new Error('Clipboard is unavailable')
+  if (!copyWithExecCommand(doc, text)) throw new Error('Clipboard is unavailable')
 }

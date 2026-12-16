@@ -30,6 +30,10 @@ function failure(error: unknown): string {
   return error instanceof Error ? error.message : '请求失败，请重试。'
 }
 
+function isConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409
+}
+
 export function useRoleAccess(options: { onChanged: () => void }) {
   const configuration = ref<RoleAccessConfiguration | null>(null)
   const roles = computed(() => configuration.value?.roles ?? [])
@@ -66,13 +70,16 @@ export function useRoleAccess(options: { onChanged: () => void }) {
   const roleName = (roleId: string | null | undefined): string =>
     roles.value.find(role => role.id === roleId)?.name ?? '未分配'
 
+  const roleUserCount = (roleId: string): number | null =>
+    summary.value?.roles.find(item => item.roleId === roleId)?.count ?? null
+
   const chips = computed<RoleChip[]>(() => [
     { key: allUsers, label: '全部', count: summary.value?.total ?? null },
     { key: unassignedUsers, label: '未分配', count: summary.value?.unassigned ?? null },
     ...roles.value.map(role => ({
       key: role.id,
       label: role.name,
-      count: summary.value?.roles.find(item => item.roleId === role.id)?.count ?? null,
+      count: roleUserCount(role.id),
     })),
   ])
 
@@ -87,7 +94,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     if (filter.value.search) return null
     if (filter.value.unassigned) return summary.value?.unassigned ?? null
     if (filter.value.roleId) {
-      return summary.value?.roles.find(item => item.roleId === filter.value.roleId)?.count ?? null
+      return roleUserCount(filter.value.roleId)
     }
     return summary.value?.total ?? null
   })
@@ -181,18 +188,30 @@ export function useRoleAccess(options: { onChanged: () => void }) {
   async function recoverFromStaleWrite(error: unknown): Promise<boolean> {
     if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 404)) return false
     await refreshUsers()
-    ElMessage.warning(error.status === 409
+    ElMessage.warning(isConflict(error)
       ? '这条记录刚被其他人更新，列表已刷新，请重新选择。'
       : '这条记录已不存在（对方可能已登录，或预分配已被删除），列表已刷新。')
     return true
+  }
+
+  /** 行内保存一行用户：同一时刻只允许一行保存，写冲突时统一刷新并提示。 */
+  async function runRowSave(user: UserRoleAssignment, action: () => Promise<void>): Promise<void> {
+    if (savingUserId.value) return
+    savingUserId.value = user.id
+    try {
+      await action()
+    } catch (error) {
+      if (!(await recoverFromStaleWrite(error))) ElMessage.error(failure(error))
+    } finally {
+      savingUserId.value = null
+    }
   }
 
   /** 行内改角色：待登录的预分配只能换成别的角色，已登录的用户还可以清除角色。 */
   async function changeRole(user: UserRoleAssignment, roleId: string): Promise<void> {
     const next = roleId || null
     if (savingUserId.value || applyingBulk.value || next === (user.roleId ?? null)) return
-    savingUserId.value = user.id
-    try {
+    await runRowSave(user, async () => {
       if (user.pending) {
         if (next) await roleAccessApi.setInvitationRole(user, next)
       } else {
@@ -206,11 +225,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
       if (user.pending) ElMessage.success(`已把 ${user.username} 的预分配角色改为「${roleName(next)}」`)
       else if (next) ElMessage.success(`已把 ${user.username} 的角色设为「${roleName(next)}」`)
       else ElMessage.success(`已清除 ${user.username} 的角色`)
-    } catch (error) {
-      if (!(await recoverFromStaleWrite(error))) ElMessage.error(failure(error))
-    } finally {
-      savingUserId.value = null
-    }
+    })
   }
 
   /** 把勾选的用户设为某个角色；选「清除角色」时跳过待登录的预分配。 */
@@ -255,17 +270,11 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     } catch {
       return
     }
-    if (savingUserId.value) return
-    savingUserId.value = user.id
-    try {
+    await runRowSave(user, async () => {
       await roleAccessApi.deleteInvitation(user)
       ElMessage.success(`已删除对 ${user.username} 的预分配`)
       await refreshUsers()
-    } catch (error) {
-      if (!(await recoverFromStaleWrite(error))) ElMessage.error(failure(error))
-    } finally {
-      savingUserId.value = null
-    }
+    })
   }
 
   async function addInvitation(): Promise<void> {
@@ -281,7 +290,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
       await setFilter({ search: login })
       await loadSummary()
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
+      if (isConflict(error)) {
         // 这个登录名已经在列表里：把它找出来，让管理员直接改角色。
         await setFilter({ search: login })
         ElMessage.warning(`${login} 已在用户列表中，请直接在列表里修改角色。`)
@@ -306,7 +315,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
       newRoleName.value = ''
       ElMessage.success(`角色「${role.name}」已创建`)
     } catch (error) {
-      ElMessage.error(error instanceof ApiError && error.status === 409 ? `角色「${name}」已存在。` : failure(error))
+      ElMessage.error(isConflict(error) ? `角色「${name}」已存在。` : failure(error))
     } finally {
       creatingRole.value = false
     }
@@ -365,7 +374,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
       options.onChanged()
       ElMessage.success('Agent 访问范围已保存')
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
+      if (isConflict(error)) {
         // 别人刚改过这条策略：丢掉草稿，改为显示服务端最新的值。
         discardPolicyDraft(agentId)
         await loadConfiguration()

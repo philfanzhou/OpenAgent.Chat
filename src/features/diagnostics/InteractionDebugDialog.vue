@@ -74,22 +74,30 @@ function notifyFailure(): void {
   if (loadError.value) ElMessage.error(loadError.value)
 }
 
-async function copyTraceId(traceId: string): Promise<void> {
+/** 复制文本到剪贴板并统一提示结果：复制内容按需生成，失败时提示手动选择。 */
+async function copyWithFeedback(
+  produceText: () => string,
+  successMessage: string,
+  failureMessage: string,
+): Promise<void> {
   try {
-    await copyInteractionText(traceId)
-    ElMessage.success('TraceId 已复制')
+    await copyInteractionText(produceText())
+    ElMessage.success(successMessage)
   } catch {
-    ElMessage.warning('无法复制，请手动选择 TraceId')
+    ElMessage.warning(failureMessage)
   }
 }
 
-async function copyPayload(kind: 'request' | 'response', payload: string | null | undefined): Promise<void> {
-  try {
-    await copyInteractionText(prettyInteractionPayload(payload))
-    ElMessage.success(kind === 'request' ? '请求载荷已复制' : '响应载荷已复制')
-  } catch {
-    ElMessage.warning('无法复制，请手动选择内容')
-  }
+function copyTraceId(traceId: string): Promise<void> {
+  return copyWithFeedback(() => traceId, 'TraceId 已复制', '无法复制，请手动选择 TraceId')
+}
+
+function copyPayload(kind: 'request' | 'response', payload: string | null | undefined): Promise<void> {
+  return copyWithFeedback(
+    () => prettyInteractionPayload(payload),
+    kind === 'request' ? '请求载荷已复制' : '响应载荷已复制',
+    '无法复制，请手动选择内容',
+  )
 }
 </script>
 
