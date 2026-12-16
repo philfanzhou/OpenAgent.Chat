@@ -56,7 +56,7 @@ it.each([
 ] as const)('shows the resolved state %i as %s with its execution status', async (state, label) => {
   const html = await renderWith([makeApproval({ state, execution: 0 })])
   expect(html).toMatch(new RegExp(`>${label}<`))
-  expect(html).toContain('执行状态：未执行')
+  expect(html).toContain(state === 1 ? '执行状态：等待执行回执' : '执行状态：未执行')
 })
 
 it('reports a failed execution with its error message', async () => {

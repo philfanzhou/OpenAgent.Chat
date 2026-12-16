@@ -29,7 +29,7 @@ function expiryText(approval: ToolApprovalDto): string {
     <details v-for="approval in approvals" :key="approval.approvalId" class="approval-card" :open="isPending(approval) || undefined">
       <summary>
         <strong>{{ approval.toolName }}</strong>
-        <span class="approval-state">{{ stateLabels[approval.state] ?? '待批准' }}</span>
+        <span class="approval-state">{{ stateLabels[approval.state] ?? '未知状态' }}</span>
         <time :datetime="approval.createdAt">{{ new Date(approval.createdAt).toLocaleString() }}</time>
       </summary>
       <div class="approval-body">
@@ -40,7 +40,7 @@ function expiryText(approval: ToolApprovalDto): string {
           <el-button size="small" @click="emit('deny', approval)">拒绝</el-button>
         </div>
         <template v-else>
-          <p class="approval-execution">执行状态：{{ executionLabels[approval.execution] ?? '未执行' }}</p>
+          <p class="approval-execution">执行状态：{{ approval.state === 1 && !approval.execution ? '等待执行回执' : executionLabels[approval.execution] ?? '未执行' }}</p>
           <p v-if="approval.execution === 2 && approval.executionError" class="approval-error">{{ approval.executionError }}</p>
         </template>
       </div>
@@ -50,11 +50,12 @@ function expiryText(approval: ToolApprovalDto): string {
 
 <style scoped>
 .approvals { margin: 1rem auto; max-width: 52rem; }
-.approval-card { padding: .5rem 0; border-top: 1px solid var(--border); }
+.approval-card { padding: 14px 16px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-subtle); }
 .approval-card summary { cursor: pointer; overflow-wrap: anywhere; }
 .approval-card time { margin: 0 .5rem; font-size: .85em; }
-.approval-state { font-size: .85em; }
-.approval-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-state { font-size: .85em; color: var(--text-muted); }
+.approval-card[open] .approval-state { color: var(--el-color-primary); }
+.approval-preview { overflow: auto; max-height: 20rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approval-actions { display: flex; gap: .5rem; margin-top: .5rem; }
 .approval-execution { font-size: .85em; }
 .approval-error { color: var(--el-color-danger); overflow-wrap: anywhere; }

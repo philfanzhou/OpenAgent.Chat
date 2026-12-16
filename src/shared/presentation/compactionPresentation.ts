@@ -11,11 +11,23 @@ export interface CompactionDisplay {
 
 export interface CompactionTokenDisplay {
   before: number | null
-  after: number
+  after: number | null
   retainedPercent: string
 }
 
 export function buildCompactionTokenDisplay(summary: ContextSummary): CompactionTokenDisplay {
+  if (summary.isRuntimeEvent) {
+    const before = observed(summary.windowBefore)
+    const after = summary.status === 'Succeeded' ? observed(summary.windowAfter) : null
+    const comparable = summary.modelId && summary.windowBefore?.size && summary.windowBefore.size > 0
+      && summary.windowBefore.size === summary.windowAfter?.size
+      && summary.windowBefore.source === summary.windowAfter?.source
+    return {
+      before,
+      after,
+      retainedPercent: comparable && before && after != null ? `${Math.round(100 * after / before)}%` : '—',
+    }
+  }
   const before = summary.originalTokenCount > 0 ? summary.originalTokenCount : null
   const after = Math.max(summary.tokenCount || 0, 0)
   return {
@@ -62,4 +74,8 @@ export function buildCompactionDisplay(summary: ContextSummary): CompactionDispl
     detail: summary.error || summary.summary || summary.result || (summary.isRuntimeEvent ? '运行时未提供可展示的压缩摘要' : '暂无压缩结果'),
     recovered: summary.originalHistoryRestored,
   }
+}
+
+export function observed(snapshot: ContextSummary['windowBefore']): number | null {
+  return snapshot?.source && Number.isSafeInteger(snapshot.used) && snapshot.used >= 0 ? snapshot.used : null
 }

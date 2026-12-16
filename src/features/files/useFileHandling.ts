@@ -107,16 +107,13 @@ export function useFileHandling(options: FileHandlingOptions) {
     if (!pending) return
     try {
       const asset = await api.uploadFile(pending.file)
-      const current = pendingFiles.value.find(item => item.id === id)
-      if (!current) return
-      current.asset = asset
-      current.state = 'ready'
+      // The draft can be parked in another conversation while this upload completes.
+      pending.asset = asset
+      pending.state = 'ready'
     } catch (error) {
-      const current = pendingFiles.value.find(item => item.id === id)
-      if (!current) return
-      current.state = 'failed'
-      current.error = error instanceof Error ? error.message : '上传失败'
-      options.notifyError(error)
+      pending.state = 'failed'
+      pending.error = error instanceof Error ? error.message : '上传失败'
+      if (pendingFiles.value.includes(pending)) options.notifyError(error)
     }
   }
 

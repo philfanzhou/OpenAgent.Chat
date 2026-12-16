@@ -26,6 +26,8 @@ export interface CurrentUserContext {
 
 /** 会话消息元数据（后端 ConversationMessageMetadata 的 wire 形态，camelCase）。 */
 export interface ConversationMessageMetadata {
+  contextWindow?: ContextWindowSnapshot | null
+  llmProfileId?: string | null
   files?: MessageFileMetadata[] | null
   reasoning?: string | null
   /** 中止/失败状态：ConversationStatus 的字符串名（'Cancelled' / 'Failed'）。 */
@@ -147,6 +149,9 @@ export interface ConversationRecordDto {
   status: ConversationStatus
   /** 乐观并发版本，始终序列化。 */
   version: number
+  pinned?: boolean
+  favorite?: boolean
+  archived?: boolean
   isDeletedByUser: boolean
   deletedAt?: string | null
   traceId?: string | null
@@ -160,6 +165,11 @@ export interface ConversationRecordDto {
 }
 
 export interface ContextSummaryDto {
+  modelId?: string | null
+  windowBefore?: ContextWindowSnapshot | null
+  windowAfter?: ContextWindowSnapshot | null
+  windowBeforeAt?: string | null
+  windowAfterAt?: string | null
   isRuntimeEvent?: boolean
   runtimeSessionId?: string | null
   runtimeCompactionId?: string | null
@@ -180,6 +190,12 @@ export interface ContextSummaryDto {
   originalHistoryRestored: boolean
   sourceEndSequence: number
   compactedMessages?: ConversationMessageDto[]
+}
+
+export interface ContextWindowSnapshot {
+  used: number
+  size: number
+  source: string
 }
 
 export interface TokenUsage {
@@ -271,6 +287,8 @@ export interface SkillsConfig {
   enabledSkills: string[]
   instances: SkillInstanceConfig[]
 }
+
+export type ModelChoice = Pick<LlmProviderProfile, 'id' | 'name' | 'modelId' | 'contextTokens'>
 
 export interface LlmProviderProfile {
   id: string
@@ -383,6 +401,7 @@ export interface RuntimeExecutionInfo {
 }
 
 export interface StreamEvent {
+  contextWindow?: ContextWindowSnapshot | null
   compaction?: ContextSummaryDto
   runtime?: RuntimeExecutionInfo
   queueMilliseconds?: number

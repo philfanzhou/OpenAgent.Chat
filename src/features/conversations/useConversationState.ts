@@ -1,3 +1,4 @@
+import { useConversationDirectory } from './useConversationDirectory'
 import { computed, ref, shallowReactive, type Ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import type { api as conversationsApi } from './api'
@@ -20,6 +21,7 @@ export interface ConversationStateOptions {
   hydrateFilePreviews: (conversation: ConversationRecord) => Promise<void>
   notifyError: (error: unknown) => void
   onSelectedConversationDeleted: () => void
+  onDeleted?: (id: string) => void
   onConversationLoaded?: (conversation: ConversationRecord) => void
 }
 
@@ -43,7 +45,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     if (selectedConversation.value.status === 'Running' && !selectedConversationStreaming.value) {
       return 'Running（当前页面未连接流）'
     }
-    return selectedConversation.value.status
+    return selectedConversation.value.status === 'Interrupted' ? '已中断' : selectedConversation.value.status
   })
   const currentUsageSummary = computed(() => summarizeConversationUsage(currentMessages.value))
 
@@ -69,12 +71,17 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     }
   }
 
-  async function refreshConversations(showError = true): Promise<void> {
-    try {
-      mergeConversationList(await api.listConversations())
-    } catch (error) {
-      if (showError) options.notifyError(error)
-    }
+  function remove(id: string) {
+    conversationDetailRequests.delete(id)
+    conversations.value = conversations.value.filter(item => item.conversationId !== id)
+    if (selectedConversation.value?.conversationId === id) options.onSelectedConversationDeleted()
+    options.onDeleted?.(id)
+  }
+
+  const directory = useConversationDirectory(conversations, mergeConversationList, remove, options.notifyError, api)
+
+  function refreshConversations(showError = true): Promise<void> {
+    return directory.load(false, showError)
   }
 
   /** 审批不在会话详情 wire 契约上：加载/选中会话时单独拉取并挂到视图模型。 */
@@ -116,7 +123,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     if (options.streams.isStreaming(item.conversationId) || (item.messages?.length && item.status !== 'Running')) {
       await options.hydrateFilePreviews(item)
       if (!item.approvals) await hydrateApprovals(item)
-      options.onConversationLoaded?.(item)
+      if (selectedConversation.value?.conversationId === item.conversationId) options.onConversationLoaded?.(item)
       return
     }
     const requestId = randomUuid()
@@ -151,14 +158,14 @@ export function useConversationState(options: ConversationStateOptions, api: typ
       const settled = options.streams.cancelConversation(item.conversationId, 'delete')
       if (settled) await settled
       await api.deleteConversation(item.conversationId)
-      conversations.value = conversations.value.filter(value => value.conversationId !== item.conversationId)
-      if (selectedConversation.value?.conversationId === item.conversationId) options.onSelectedConversationDeleted()
+      remove(item.conversationId)
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
   function resetConversations(): void {
+    directory.reset()
     conversations.value = []
     selectedConversation.value = null
     conversationDetailRequests.clear()
@@ -174,6 +181,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     selectedConversationStreaming,
     conversationStatusText,
     currentUsageSummary,
+    directory,
     mergeConversationList,
     replaceConversation,
     refreshConversations,

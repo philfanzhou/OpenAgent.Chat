@@ -9,19 +9,18 @@ import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
 import { isSelfContainedImageRef, markdownImageCacheKey } from '../../shared/presentation/markdownImages'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from './messagePresentation'
 import { prettyJsonText } from '../../shared/prettyJson'
-import { formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
+import { reportedUsage, formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
 import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity, ToolActivity } from '../../shared/contracts/types'
 import MarkdownContent from '../../shared/presentation/MarkdownContent.vue'
-import PlanChecklist from './PlanChecklist.vue'
 import ApprovalRequests from './ApprovalRequests.vue'
 import TurnReceipts from './TurnReceipts.vue'
 import type { ConversationTurnDto, ToolApprovalDto } from '../../shared/contracts/wire'
+import PlanChecklist from './PlanChecklist.vue'
 
 const api = inject(chatFilePreview)!
 const props = defineProps<{
   messages: ConversationMessage[]
   turns?: ConversationTurnDto[]
-  /** 当前会话的工具审批记录（含待批准与终态）。 */
   approvals?: ToolApprovalDto[]
   contextSummaries?: ContextSummary[]
   loading: boolean
@@ -62,7 +61,7 @@ const messagesScrollbar = ref<MessagesScrollbar | null>(null)
 const stickToBottom = ref(true)
 const timelineItems = computed(() => buildConversationTimeline(
   props.messages,
-  props.contextSummaries || [],
+  [...new Map(props.contextSummaries?.map(item => [item.compressionId, item])).values()],
 ))
 type TimelineRow =
   | (ConversationMessage & { timelineKind: 'message' })
@@ -76,6 +75,7 @@ const timelineRows = computed<TimelineRow[]>(() => timelineItems.value.map(item 
       timestamp: item.summary.lastCompressedAt,
       contextSummary: item.summary,
     }))
+const receipts = computed(() => props.turns?.filter(turn => turn.state === 'interrupted' || turn.operations.length) ?? [])
 const displayMessages = computed(() => timelineRows.value
   .filter((item): item is ConversationMessage & { timelineKind: 'message' } => item.timelineKind === 'message'))
 
@@ -177,9 +177,9 @@ function formatTimestamp(value: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-function compactionBeforeTokenText(summary: ContextSummary): string {
-  const before = buildCompactionTokenDisplay(summary).before
-  return before == null ? '—' : `${formatTokenCount(before)} tokens`
+function compactionTokenText(summary: ContextSummary, side: 'before' | 'after'): string {
+  const count = buildCompactionTokenDisplay(summary)[side]
+  return count == null ? '—' : `${formatTokenCount(count)} tokens`
 }
 
 function compactionTitle(summary: ContextSummary): string {
@@ -470,7 +470,7 @@ defineExpose({ scrollToBottom })
         <div v-if="shouldShowRuntime(item) || shouldShowUsage(item)" class="message-usage" aria-label="运行时与 Token 用量">
           <span v-if="shouldShowRuntime(item)" class="message-model" :title="'实际运行时 ' + runtimeLabel(item)">{{ runtimeLabel(item) }}</span>
           <span v-if="item.modelId" class="message-model">{{ item.modelId }}</span>
-          <span :class="{ unavailable: !item.tokenUsage }">Token · {{ formatTokenUsage(item.tokenUsage) }}</span>
+          <span :class="{ unavailable: !reportedUsage(item) }">Token · {{ formatTokenUsage(reportedUsage(item)) }}</span>
           <small v-if="formatTokenBreakdown(item.tokenUsage)">{{ formatTokenBreakdown(item.tokenUsage) }}</small>
         </div>
 
@@ -524,10 +524,10 @@ defineExpose({ scrollToBottom })
           <span class="context-summary-status" :class="compactionStatusClass(item.contextSummary)">{{ buildCompactionDisplay(item.contextSummary).status }}</span>
         </summary>
         <div class="context-summary-expanded">
-          <div v-if="!item.contextSummary.isRuntimeEvent" class="context-summary-meta">
-            <span>范围 <strong>{{ item.contextSummary.originalStartSequence || '—' }}–{{ item.contextSummary.originalEndSequence || '—' }}</strong></span>
-            <span>压缩前 <strong>{{ compactionBeforeTokenText(item.contextSummary) }}</strong></span>
-            <span>压缩后 <strong>{{ formatTokenCount(buildCompactionTokenDisplay(item.contextSummary).after) }} tokens</strong></span>
+          <div class="context-summary-meta">
+            <span v-if="!item.contextSummary.isRuntimeEvent">范围 <strong>{{ item.contextSummary.originalStartSequence || '—' }}–{{ item.contextSummary.originalEndSequence || '—' }}</strong></span>
+            <span>压缩前 <strong>{{ compactionTokenText(item.contextSummary, 'before') }}</strong></span>
+            <span>压缩后 <strong>{{ compactionTokenText(item.contextSummary, 'after') }}</strong></span>
             <span>保留 <strong>{{ buildCompactionTokenDisplay(item.contextSummary).retainedPercent }}</strong></span>
           </div>
           <div class="context-summary-body"><MarkdownContent :content="buildCompactionDisplay(item.contextSummary).detail" /></div>
@@ -536,7 +536,7 @@ defineExpose({ scrollToBottom })
       </details>
     </div>
     </template>
-    <TurnReceipts v-if="props.turns?.length" :turns="props.turns" />
+    <TurnReceipts v-if="receipts.length" :turns="receipts" />
     <ApprovalRequests v-if="props.approvals?.length" :approvals="props.approvals" @approve="emit('approve', $event)" @deny="emit('deny', $event)" />
   </el-scrollbar>
 

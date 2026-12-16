@@ -7,8 +7,7 @@ import { appendStreamingReasoning, appendStreamingTool, mergeAssistantSnapshot, 
 import { PLACEHOLDER_TOOL_NAME } from '../../shared/toolPlaceholder'
 import { createStreamingAssistantContentState, enqueueAssistantContent, markAssistantPhaseBoundary } from '../../shared/streaming/streamingAssistantContent'
 import { createTypewriterQueue, type TypewriterQueue } from '../../shared/streaming/typewriterQueue'
-import { AUTO_AGENT_ID, type AgentSummary, type ConversationMessage, type ConversationRecord, type MessageFile } from '../../shared/contracts/types'
-import type { ToolApprovalDto } from '../../shared/contracts/wire'
+import { AUTO_AGENT_ID, type ToolApprovalDto, type AgentSummary, type ConversationMessage, type ConversationRecord, type MessageFile } from '../../shared/contracts/types'
 import type { PendingFile } from '../../shared/presentation/pendingFile'
 import type { useConversationStreams } from './useConversationStreams'
 
@@ -58,7 +57,10 @@ function sortApprovals(list: ToolApprovalDto[]): ToolApprovalDto[] {
 function upsertApproval(conversation: ConversationRecord, approval: ToolApprovalDto): void {
   const approvals = conversation.approvals ||= []
   const index = approvals.findIndex(item => item.approvalId === approval.approvalId)
-  if (index >= 0) approvals[index] = { ...approvals[index]!, ...approval }
+  if (index >= 0) {
+    if (approvals[index]!.state !== 0 && approval.state === 0) return
+    approvals[index] = { ...approvals[index]!, ...approval }
+  }
   else approvals.unshift(approval)
 }
 
@@ -82,6 +84,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
   const canRetry = computed(() => {
     const conversation = options.selectedConversation.value
     const last = conversation?.messages?.at(-1)
+    if (conversation?.status === 'Interrupted' || conversation?.turns?.at(-1)?.operations.some(op => op.state === 'pending')) return false
     return Boolean(conversation && !options.streams.isStreaming(conversation.conversationId)
       && (conversation.status === 'Failed' || last?.error || last?.metadata?.executionStatus === 'Failed')
       && conversation.messages?.some(item => item.role === 'user'))
@@ -121,10 +124,6 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       const selected = options.selectedConversation.value
       if (selected?.conversationId === resume.conversationId) resume = selected
     }
-    if (!resume && !options.selectedLlmProfileId.value) {
-      options.notifyError(new Error('请先保存并选择模型连接'))
-      return
-    }
     const content = retryMessage?.content ?? message.value.trim()
     const hasFiles = (retryMessage?.files?.length ?? options.pendingFiles.value.length) > 0
     if (!resume && ((!content && !hasFiles) || !options.selectedAgentId.value || options.selectedConversationStreaming.value)) return
@@ -135,7 +134,11 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     }
     const requestContent = content || '请处理我上传的文件'
     const isNewConversation = !options.selectedConversation.value
-    const uploaded = options.pendingFiles.value
+    // Snapshot the entire request before file.text(), selection changes or async routing.
+    const model = options.selectedLlmProfileId.value
+    const runtimeId = options.selectedRuntimeId?.value
+    const attachments = options.pendingFiles.value
+    const uploaded = attachments
       .map(item => item.asset)
       .filter((asset): asset is NonNullable<typeof asset> => asset != null)
     const requestedAgentId = resume?.agentId || (retryMessage ? options.selectedConversation.value?.agentId : undefined)
@@ -143,10 +146,13 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
         ? options.selectedConversation.value?.agentId
         : options.selectedAgentId.value)
     const localConversation = resume || options.selectedConversation.value || makeLocalConversation(requestedAgentId || '', requestContent)
+    if (!resume && !retryMessage) clearDraft()
     if (isNewConversation) {
       localConversation.messages = []
       localConversation.messageCount = 0
       options.selectedConversation.value = localConversation
+      options.selectedLlmProfileId.value = model
+      if (options.selectedRuntimeId) options.selectedRuntimeId.value = runtimeId ?? ''
       options.conversations.value = [localConversation, ...options.conversations.value.filter(item => item.conversationId !== localConversation.conversationId)]
     }
     const conversation = resume || options.selectedConversation.value
@@ -202,16 +208,12 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       // Tool rows can be folded into one display message, leaving sequence gaps.
       let sequence = conversation.messages.reduce((max, item) => Math.max(max, item.sequence || 0), 0)
       if (!resume && !rejectedByQueue) {
-        const messageFiles = retryMessage?.files ?? await Promise.all(options.pendingFiles.value.map(toMessageFile))
+        const messageFiles = retryMessage?.files ?? await Promise.all(attachments.map(toMessageFile))
         conversation.messages.push({
           messageId: randomUuid(), sequence: ++sequence,
           role: 'user', content: requestContent, timestamp: new Date().toISOString(),
           files: messageFiles,
         })
-        if (!retryMessage) {
-          message.value = ''
-          options.pendingFiles.value = []
-        }
       }
       if (!resume) {
         conversation.updatedAt = new Date().toISOString()
@@ -240,12 +242,12 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
         : api.streamChat(
             requestContent,
             requestedAgentId,
-            options.selectedLlmProfileId.value,
+            model,
             sendConversationId,
             retryMessage ? (retryMessage.files || retryMessage.metadata?.files || []).map(file => file.fileId).filter((id): id is string => Boolean(id)) : uploaded.map(asset => asset.fileId),
             sendConversationId,
             streamState.controller.signal,
-            options.selectedRuntimeId?.value,
+            runtimeId,
           )
       for await (const event of events) {
         receivedEvent = true
@@ -365,7 +367,13 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
           // 不能把非法字面量直接写进会话状态。
           const doneStatus = event.status === 'error' ? 'Failed' : (event.status || 'Completed')
           conversation.status = doneStatus as ConversationRecord['status']
+          assistantMessage.traceId = event.traceId || assistantMessage.traceId
           assistantMessage.tokenUsage = event.usage ?? undefined
+          assistantMessage.metadata = {
+            ...assistantMessage.metadata,
+            contextWindow: event.contextWindow,
+            ...(!resume && { llmProfileId: model }),
+          }
           assistantMessage.modelId = event.modelId ?? undefined
         } else if (event.type === 'error') {
           flushStream?.()
