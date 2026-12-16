@@ -65,3 +65,16 @@ it('reports a failed execution with its error message', async () => {
   expect(html).toContain('执行状态：执行失败')
   expect(html).toContain('SMTP 网关拒绝连接')
 })
+
+it('does not offer a decision on an unresolved approval after cancellation', async () => {
+  const html = await renderToString(createSSRApp({
+    render: () => h(ApprovalRequests, {
+      approvals: [makeApproval({})],
+      turns: [{ id: 't', state: 'cancelled', steps: [
+        { kind: 'approval', id: 'ap-1', state: 'unknown', sequence: 1 },
+      ] }],
+    }),
+  }).component('ElButton', ElButtonStub))
+  expect(html).toContain('结果待确认')
+  expect(html).not.toContain('<button')
+})

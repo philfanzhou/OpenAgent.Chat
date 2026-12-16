@@ -340,6 +340,24 @@ describe('useChatStreaming', () => {
     expect(selectedConversation.value?.contextSummaries).toEqual([audit])
   })
 
+  it('blocks a repeated send after a failed turn with an unresolved approval and unavailable history', async () => {
+    const { streaming, selectedConversation } = await setup()
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
+      yield { type: 'conversation', conversationId: 'conv-1', turnId: 'turn-1' }
+      yield { type: 'approval_requested', approvalId: 'a', step: { kind: 'approval', id: 'a', sequence: 1, state: 'waiting' } }
+      yield { type: 'error', error: { code: 'RuntimeExecutionTimeout', detail: 'timeout' } }
+    })() as never)
+    vi.mocked(api.getConversation).mockRejectedValue(new Error('offline'))
+    streaming.message.value = '执行'
+    await streaming.send()
+    expect(selectedConversation.value?.turns?.[0]).toMatchObject({
+      state: 'failed', errorCode: 'RuntimeExecutionTimeout', steps: [{ id: 'a', state: 'unknown' }],
+    })
+    expect(streaming.canRetry.value).toBe(false)
+    await streaming.retry()
+    expect(api.streamChat).toHaveBeenCalledTimes(1)
+  })
+
   it('tracks tool approvals from approval_requested and approval_resolved stream events', async () => {
     const { streaming, selectedConversation } = await setup()
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
