@@ -26,6 +26,7 @@ const emit = defineEmits<{
   'update:search': [value: string]
   new: []
   tasks: []
+  files: []
   more: []
   retry: []
   'retry-failed': []
@@ -99,6 +100,12 @@ function formatTime(value: string): string {
         <path d="M6 4h8M6 8h8M6 12h8M1 4l1 1 2-2M1 8l1 1 2-2M1 12l1 1 2-2" stroke="currentColor" stroke-linecap="round" />
       </svg>
       任务中心 <small v-if="pendingTasks">{{ pendingTasks }} 待审批</small>
+    </button>
+    <button class="task-entry" type="button" @click="emit('files')">
+      <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <path d="M2 5a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/>
+      </svg>
+      文件中心
     </button>
     <el-input :model-value="props.search" clearable placeholder="搜索对话" class="search-input" @update:model-value="emit('update:search', $event)" />
     <div v-if="!legacy" class="directory-bar">

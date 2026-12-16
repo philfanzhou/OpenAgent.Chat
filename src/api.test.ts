@@ -1,3 +1,4 @@
+import { fileCatalog } from './features/files/api'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, AUTH_FAILURE_EVENT, clearAuthentication, fetchHealthReport, getAccessToken, getConnectionMode, getEngineBaseUrl, getRouterBaseUrl, getTenantId, setAccessToken, setConnectionMode, setEngineBaseUrl, setRouterBaseUrl, setTenantId } from './api'
 
@@ -580,4 +581,47 @@ describe('workspace API', () => {
     expect((await api.listConversations())[0]?.status).toBe(expected)
   })
 
+})
+
+describe('file catalog contracts', () => {
+  it('pages metadata only and uses an explicit target for existing and new conversations', async () => {
+    setRouterBaseUrl('https://router.example')
+    const calls = vi.fn().mockImplementation(async () => Response.json({ items: [], nextSkip: null }))
+    vi.stubGlobal('fetch', calls)
+    const signal = new AbortController().signal
+    await fileCatalog.list('outputs', 'a & b', 20, signal)
+    expect(calls).toHaveBeenCalledExactlyOnceWith(
+      'https://router.example/api/v1/agent/files/catalog?source=outputs&keyword=a+%26+b&skip=20&take=20',
+      expect.objectContaining({ signal }),
+    )
+    await fileCatalog.reference('file/1', 'b')
+    await fileCatalog.reference('file/1')
+    expect(calls.mock.calls[1][0]).toBe('https://router.example/api/v1/agent/files/file%2F1/reference')
+    expect(JSON.parse(calls.mock.calls[1][1].body)).toEqual({ conversationId: 'b' })
+    expect(JSON.parse(calls.mock.calls[2][1].body)).toEqual({ conversationId: null })
+  })
+
+  it('requests a bounded preview separately from the full download', async () => {
+    setRouterBaseUrl('https://router.example')
+    const calls = vi.fn().mockImplementation(async () => new Response('sample'))
+    vi.stubGlobal('fetch', calls)
+    const signal = new AbortController().signal
+    await fileCatalog.content('file', signal, true)
+    await fileCatalog.content('file', signal)
+    const url = 'https://router.example/api/v1/agent/files/catalog/file/content'
+    expect(calls.mock.calls.map(call => call[0])).toEqual([url + '?preview=true', url])
+  })
+
+  it('does not retry a rejected reference and revokes by share ID', async () => {
+    setRouterBaseUrl('https://router.example')
+    const calls = vi.fn()
+      .mockResolvedValueOnce(new Response('', { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', calls)
+    await expect(fileCatalog.reference('file', 'b')).rejects.toMatchObject({ status: 404 })
+    expect(calls).toHaveBeenCalledOnce()
+    await fileCatalog.revoke('share/1')
+    expect(calls.mock.calls[1][0]).toBe('https://router.example/api/v1/agent/files/shares/share%2F1')
+    expect(calls.mock.calls[1][1].method).toBe('DELETE')
+  })
 })

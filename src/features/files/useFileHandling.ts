@@ -64,7 +64,11 @@ async function resolveConversationImages(conversation: ConversationRecord): Prom
 
 export async function toMessageFile(item: PendingFile): Promise<MessageFile> {
   const asset = item.asset
-  if (!asset) throw new Error('文件尚未上传完成')
+  if (!asset || item.state !== 'ready') throw new Error('文件尚未上传完成')
+  if (!item.file) {
+    const { fileId, fileName, mediaType, length } = asset
+    return { fileId, fileName, mediaType, length }
+  }
   return {
     fileId: asset.fileId,
     fileName: asset.fileName,
@@ -96,7 +100,7 @@ export function useFileHandling(options: FileHandlingOptions) {
 
   function retryPendingFile(id: string): void {
     const file = pendingFiles.value.find(item => item.id === id)
-    if (!file || file.state === 'uploading') return
+    if (!file?.file || file.state === 'uploading') return
     file.state = 'uploading'
     file.error = undefined
     void uploadPendingFile(id)
@@ -104,7 +108,7 @@ export function useFileHandling(options: FileHandlingOptions) {
 
   async function uploadPendingFile(id: string): Promise<void> {
     const pending = pendingFiles.value.find(item => item.id === id)
-    if (!pending) return
+    if (!pending?.file) return
     try {
       const asset = await api.uploadFile(pending.file)
       // The draft can be parked in another conversation while this upload completes.

@@ -1,3 +1,4 @@
+import { appendReference } from '../features/files/drafts'
 import { ref } from 'vue'
 import { expect, it } from 'vitest'
 import type { ConversationRecord, PendingFile } from '../types'
@@ -41,4 +42,20 @@ it('clears saved drafts and selections at the authentication boundary', () => {
   selected.value = { conversationId: 'same-id' } as ConversationRecord
   expect(text.value).toBe('')
   expect(model.value).toBe('')
+})
+
+it('keeps a historical reference with its own draft and clears it on logout', () => {
+  const { selected, files, drafts } = setup()
+  const a = { conversationId: 'a' } as ConversationRecord
+  selected.value = a
+  files.value = appendReference([], { fileId: 'id', fileName: 'a.txt', mediaType: 'text/plain',
+    length: 12, createdAt: '2026-12-01T00:00:00Z', source: 'uploads' })
+  selected.value = { conversationId: 'b' } as ConversationRecord
+  expect(files.value).toEqual([])
+  selected.value = a
+  expect(files.value[0]?.asset?.fileId).toBe('id')
+  drafts.reset()
+  selected.value = null
+  selected.value = a
+  expect(files.value).toEqual([])
 })

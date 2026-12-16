@@ -15,6 +15,8 @@ import LoginPage from './components/LoginPage.vue'
 import MessageComposer from './components/MessageComposer.vue'
 import SettingsDialog from './app/SettingsDialog.vue'
 import { useWorkspacePage } from './app/useWorkspacePage'
+import { appendReference } from './features/files/drafts'
+import type { CatalogItem } from './features/files/types'
 import { useTaskBadge } from './app/useTaskBadge'
 import { taskOrigin, type ChatTask } from './features/chat/tasks'
 import { useAuthentication } from './composables/useAuthentication'
@@ -33,6 +35,8 @@ import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApp
 
 provide(chatFilePreview, api)
 
+const FileCenter = defineAsyncComponent(() => import('./features/files/FileCenter.vue'))
+const pickingFile = ref(false)
 const TaskCenter = defineAsyncComponent(() => import('./features/chat/TaskCenter.vue'))
 const { page, openPage, returnToChat } = useWorkspacePage()
 const agents = ref<AgentSummary[]>([])
@@ -209,6 +213,48 @@ const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
 const showInteractionDebug = ref(false)
 
 let locating = 0
+const conversationFiles = computed(() => {
+  const byId = new Map<string, { fileName: string; messageId: string }>()
+  for (const row of currentMessages.value) {
+    for (const file of row.files ?? []) {
+      if (file.fileId && !byId.has(file.fileId)) byId.set(file.fileId, { fileName: file.fileName, messageId: row.messageId })
+    }
+  }
+  return Array.from(byId, ([id, file]) => ({ id, ...file }))
+})
+
+function openFiles(picking = false) {
+  locating++
+  pickingFile.value = picking
+  openPage('files')
+}
+
+function attachReference(item: CatalogItem, target?: string) {
+  if (target !== selectedConversation.value?.conversationId || page.value !== 'files') return
+  try {
+    pendingFiles.value = appendReference(pendingFiles.value, item)
+    returnToChat()
+  } catch (error) { notifyError(error) }
+}
+
+async function locateFile(item: CatalogItem) {
+  if (!item.conversationId || !item.messageId) {
+    ElMessage.info('该文件没有可定位的原消息')
+    return
+  }
+  const request = ++locating
+  try {
+    const record = conversations.value.find(c => c.conversationId === item.conversationId)
+      ?? await api.getConversation(item.conversationId)
+    if (request !== locating || page.value !== 'files') return
+    returnToChat()
+    if (selectedConversation.value?.conversationId !== item.conversationId) await selectConversation(record)
+    if (request !== locating || selectedConversation.value?.conversationId !== item.conversationId) return
+    if (!await chatMessagesRef.value?.locateMessage(item.messageId, item.conversationId)) ElMessage.info('原消息已不可见')
+  } catch (error) { notifyError(error) }
+}
+
+
 function showChat() {
   locating++
   returnToChat()
@@ -433,11 +479,17 @@ onBeforeUnmount(() => {
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
       :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change" @retry-failed="directory.retryFailed"
-      @more="directory.load(true)" @retry="directory.load(Boolean(next))" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading || loading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" :pending-tasks="pendingTasks" @tasks="showTasks" @select="selectChat" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
+      @more="directory.load(true)" @retry="directory.load(Boolean(next))" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading || loading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" :pending-tasks="pendingTasks" @tasks="showTasks" @files="openFiles()" @select="selectChat" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
     <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar">›</button>
 
     <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" style="top: 42%" type="button"
       aria-label="任务中心" title="任务中心" @click="showTasks">☷{{ pendingTasks || '' }}</button>
+    <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" style="top: 56%" type="button"
+      aria-label="文件中心" title="文件中心" @click="openFiles()">文件</button>
+    <el-main v-if="page === 'files'" class="task-panel">
+      <FileCenter :picking="pickingFile" :target-id="selectedConversation?.conversationId" :target-name="selectedConversation?.title || '新对话'"
+        @back="showChat" @locate="locateFile" @attach="attachReference" />
+    </el-main>
     <el-main v-if="page === 'tasks'" class="task-panel">
       <TaskCenter :conversations="conversations" @back="showChat" @locate="locateTask" @pending="pendingTasks = $event" />
     </el-main>
@@ -447,7 +499,7 @@ onBeforeUnmount(() => {
       <div class="workspace-grid" :class="{ 'context-collapsed': contextCollapsed }">
         <section class="chat-card">
           <ChatMessages @inspect="inspectMessage" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
-          <MessageComposer :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
+          <MessageComposer @choose-history="openFiles(true)" :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
         </section>
         <aside class="context-panel" :class="{ inspecting }">
           <div class="context-panel-head"><span class="context-label">INSPECTOR</span><button class="panel-collapse-btn" type="button" aria-label="收起上下文面板" title="收起" @click="inspecting ? inspecting = false : toggleContext()">›</button></div>
@@ -465,6 +517,14 @@ onBeforeUnmount(() => {
           <template v-else>
           <section><span class="context-label">ROUTING</span><strong>{{ routeMode }}</strong><p>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '由意图识别 Agent 分析请求并选择目标。' : (selectedAgent?.description || selectedAgentId) }}</p><dl><div><dt>Agent</dt><dd>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '自动选择' : (selectedAgent?.name || selectedAgentId) }}</dd></div><div><dt>模型</dt><dd>{{ modelChoices.find(item => item.id === selectedLlmProfileId)?.modelId || 'Agent 配置的模型' }}</dd></div></dl></section>
           <section><span class="context-label">IDENTITY</span><dl><div><dt>用户名</dt><dd>{{ currentUser?.username || '未设置' }}</dd></div><div><dt>邮箱</dt><dd :title="currentUser?.email">{{ currentUser?.email || '未设置' }}</dd></div><div><dt>ID</dt><dd :title="currentUser?.userId">{{ currentUser?.userId || 'Guest' }}</dd></div><div><dt>租户</dt><dd>{{ currentUser?.tenantId || tenantId || '—' }}</dd></div><div><dt>{{ activeEndpointLabel }}</dt><dd :title="activeEndpointUrl">{{ activeEndpointHost }}</dd></div></dl></section>
+          <section>
+            <span class="context-label">文件 · {{ conversationFiles.length }}</span>
+            <p v-if="!conversationFiles.length">当前会话暂无附件</p>
+            <button v-for="file in conversationFiles" :key="file.id" class="context-file" type="button"
+              :title="file.fileName + ' · ' + file.id" @click="selectedConversation && chatMessagesRef?.locateMessage(file.messageId, selectedConversation.conversationId)">
+              {{ file.fileName }} · {{ file.id.slice(-6) }}
+            </button>
+          </section>
           <ContextOverview
             :messages="currentMessages"
             :summaries="selectedConversation?.contextSummaries"
@@ -522,5 +582,10 @@ onBeforeUnmount(() => {
 </style>
 
 <style scoped>
+.context-file {
+  cursor: pointer; color: var(--text); background: none; display: block; font-size: 12px;
+  text-align: left; padding: 6px 0; border: 0; overflow-wrap: anywhere;
+}
+.context-file:hover { color: var(--accent); }
 .task-panel { height: 100vh; overflow: auto; padding: 0; background: var(--bg); }
 </style>

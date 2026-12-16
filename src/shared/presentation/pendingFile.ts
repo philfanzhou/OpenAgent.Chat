@@ -2,8 +2,8 @@ import type { FileAsset } from '../contracts/wire'
 
 export interface PendingFile {
   id: string
-  file: File
+  file?: File
   state: 'uploading' | 'ready' | 'failed'
-  asset?: FileAsset
+  asset?: FileAsset | Pick<FileAsset, 'fileId' | 'fileName' | 'mediaType' | 'length'>
   error?: string
 }
