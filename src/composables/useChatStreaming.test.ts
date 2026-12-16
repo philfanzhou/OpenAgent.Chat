@@ -122,6 +122,20 @@ describe('useChatStreaming', () => {
     expect(selectedConversation.value?.status).toBe(status)
   })
 
+  it('keeps the final window and trace together when history reload fails', async () => {
+    const { streaming, selectedConversation } = await setup()
+    const contextWindow = { used: 4000, size: 32000, source: 'acp.usage_update' }
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
+      yield { type: 'done', conversationId: 'conv-1', traceId: 'turn-1', contextWindow }
+    })() as never)
+    vi.mocked(api.getConversation).mockRejectedValue(new Error('offline'))
+    streaming.message.value = '运行'
+    await streaming.send()
+    expect(selectedConversation.value?.messages?.at(-1)).toMatchObject({
+      traceId: 'turn-1', metadata: { contextWindow },
+    })
+  })
+
   it.each([true, false])('shows admission progress without adding it to assistant content (reload=%s)', async (reload) => {
     const { streaming, selectedConversation } = await setup()
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
