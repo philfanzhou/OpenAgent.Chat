@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { errorMessage } from '../../shared/errorMessage'
 import { fetchHealthReport } from './api'
 import { getConnectionMode, getEngineBaseUrl, getRouterBaseUrl } from '../../shared/api/http'
 import { loadHealthCheckCache, mergeChecksWithSeed, saveHealthCheckCache, type CheckGroup, type CheckItem, type CheckStatus } from './healthCheckCache'
@@ -113,7 +114,7 @@ async function probeEngine(): Promise<void> {
     if (!engineUrl.value) throw new Error('未配置 Engine 直连地址，无法检测 Engine 依赖')
     report = await fetchHealthReport(engineUrl.value)
   } catch (error) {
-    patch('engine', { status: 'error', detail: error instanceof Error ? error.message : 'Engine 无法直连' })
+    patch('engine', { status: 'error', detail: errorMessage(error, 'Engine 无法直连') })
     for (const key of ['redis', 'database', 'file-storage', 'agent-config', 'llm-config']) {
       patch(key, { status: 'na', detail: 'Engine 不可达，无法检测' })
     }
@@ -153,7 +154,7 @@ async function probeRouter(): Promise<void> {
       data: entry?.data,
     })
   } catch (error) {
-    patch('router', { status: 'error', detail: error instanceof Error ? error.message : 'Router 不可达' })
+    patch('router', { status: 'error', detail: errorMessage(error, 'Router 不可达') })
   }
 }
 
@@ -175,7 +176,7 @@ async function probeGateway(): Promise<void> {
       const detail = await attempt.fn()
       patch(attempt.key, { status: 'ok', detail, latencyMs: Math.round(performance.now() - startedAt) })
     } catch (error) {
-      patch(attempt.key, { status: 'error', detail: error instanceof Error ? error.message : '请求失败', latencyMs: Math.round(performance.now() - startedAt) })
+      patch(attempt.key, { status: 'error', detail: errorMessage(error, '请求失败'), latencyMs: Math.round(performance.now() - startedAt) })
     }
   }))
 }

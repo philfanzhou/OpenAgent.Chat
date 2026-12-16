@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { copyWithExecCommand } from '../clipboard'
 import { renderMarkdown } from './markdown'
 import { rewriteMarkdownImages } from './markdownImages'
 import { escapeHtml } from '../html'
@@ -47,16 +48,14 @@ async function copyCode(text: string): Promise<void> {
     return
   }
 
-  const input = document.createElement('textarea')
-  input.value = text
-  input.setAttribute('readonly', '')
-  input.style.position = 'fixed'
-  input.style.opacity = '0'
-  document.body.appendChild(input)
-  input.select()
-  const copied = document.execCommand('copy')
-  input.remove()
-  if (!copied) throw new Error('Clipboard is unavailable')
+  if (!copyWithExecCommand(document, text)) throw new Error('Clipboard is unavailable')
+}
+
+/** Restore the copy action label after the transient copied/failed feedback. */
+function scheduleCopyButtonReset(button: HTMLButtonElement): void {
+  window.setTimeout(() => {
+    if (button.isConnected) button.textContent = '复制'
+  }, 1500)
 }
 
 async function onCodeAction(event: MouseEvent): Promise<void> {
@@ -78,14 +77,10 @@ async function onCodeAction(event: MouseEvent): Promise<void> {
   try {
     await copyCode(code)
     button.textContent = '已复制'
-    window.setTimeout(() => {
-      if (button.isConnected) button.textContent = '复制'
-    }, 1500)
+    scheduleCopyButtonReset(button)
   } catch {
     button.textContent = '复制失败'
-    window.setTimeout(() => {
-      if (button.isConnected) button.textContent = '复制'
-    }, 1500)
+    scheduleCopyButtonReset(button)
   }
 }
 </script>

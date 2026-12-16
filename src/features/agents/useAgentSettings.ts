@@ -11,7 +11,7 @@ interface AgentEditorOptions {
   config: Ref<AgentConfigEntity | null>
   selectedAgentId: Ref<string>
   agents: Ref<AgentSummary[]>
-  clearDrafts: () => void
+  switchSelectedAgent: (agentId: string) => void
   loadConfig: (agentId: string) => Promise<boolean>
   syncCapabilityDrafts: () => void
   notifyError: (error: unknown) => void
@@ -40,8 +40,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
   const isNewAgent = ref(false)
 
   async function editAgent(agentId: string): Promise<void> {
-    options.selectedAgentId.value = agentId
-    options.clearDrafts()
+    options.switchSelectedAgent(agentId)
     if (!await options.loadConfig(agentId)) return
     isNewAgent.value = false
     showAgentEditor.value = true
@@ -49,8 +48,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
 
   async function createAgent(): Promise<void> {
     const agentId = `agent-${randomUuid().slice(0, 8)}`
-    options.selectedAgentId.value = agentId
-    options.clearDrafts()
+    options.switchSelectedAgent(agentId)
     config.value = createDefaultAgent(agentId, '')
     isNewAgent.value = true
     showAgentEditor.value = true

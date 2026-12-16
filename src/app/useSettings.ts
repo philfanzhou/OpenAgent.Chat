@@ -9,8 +9,8 @@ import { api as skillApi } from '../features/skills/api'
 import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { useAgentSettings } from '../features/agents/useAgentSettings'
-import type { AgentConfigEntity, AgentSummary, ConnectionMode, McpServerConfig, SkillCatalogItem } from '../shared/contracts/types'
-import { AUTO_AGENT_ID } from '../shared/contracts/types'
+import { shouldFallbackAgentSelection } from '../shared/agentSelection'
+import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type ConnectionMode, type McpServerConfig, type SkillCatalogItem } from '../shared/contracts/types'
 import { createEmptyRagConfig } from '../shared/ragConfig'
 
 export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'rag' | 'role-access'
@@ -26,6 +26,10 @@ interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
 
+/**
+ * Settings panel state: wires the per-feature settings composables, loads and
+ * saves Agent configs, and manages panel and editor visibility.
+ */
 export function useSettings(options: SettingsOptions) {
   const runtimeSettings = useRuntimeSettings(options.selectedRuntimeId ?? ref(''), options.notifyError)
   const showSettings = ref(!(options.connectionMode.value === 'router' ? options.routerUrl.value : options.engineUrl.value))
@@ -45,7 +49,7 @@ export function useSettings(options: SettingsOptions) {
 
   const { savingConfig, showAgentEditor, isNewAgent, createAgent, editAgent, saveConfig } = useAgentSettings({
     config, agents: options.agents, selectedAgentId: options.selectedAgentId, notifyError: options.notifyError,
-    clearDrafts: handleAgentChange, loadConfig, syncCapabilityDrafts: syncCapabilityDraftsToAgent,
+    switchSelectedAgent, loadConfig, syncCapabilityDrafts: syncCapabilityDraftsToAgent,
   })
 
   function syncCapabilityDraftsToAgent(): void {
@@ -74,11 +78,8 @@ export function useSettings(options: SettingsOptions) {
     try {
       const refreshed = await api.listAgents()
       options.agents.value = refreshed
-      if ((options.connectionMode.value === 'engine' && options.selectedAgentId.value === AUTO_AGENT_ID)
-        || (options.selectedAgentId.value !== AUTO_AGENT_ID && !refreshed.some(item => item.agentId === options.selectedAgentId.value))) {
-        options.selectedAgentId.value = refreshed[0]?.agentId || ''
-        // 兜底切换后必须清掉旧 Agent 的能力绑定草稿，否则旧绑定会写进新 Agent。
-        handleAgentChange()
+      if (shouldFallbackAgentSelection(options.connectionMode.value, options.selectedAgentId.value, refreshed)) {
+        switchSelectedAgent(refreshed[0]?.agentId || '')
       }
       if (options.selectedAgentId.value && options.selectedAgentId.value !== AUTO_AGENT_ID && activeSettings.value === 'agent') {
         await loadConfig()
@@ -157,10 +158,15 @@ export function useSettings(options: SettingsOptions) {
     selectedRagIndex.value = -1
   }
 
-  function selectAgent(agentId: string): void {
-    if (options.selectedAgentId.value === agentId) return
+  /** 切换选中的 Agent，并清掉上一个 Agent 遗留的能力绑定草稿。 */
+  function switchSelectedAgent(agentId: string): void {
     options.selectedAgentId.value = agentId
     handleAgentChange()
+  }
+
+  function selectAgent(agentId: string): void {
+    if (options.selectedAgentId.value === agentId) return
+    switchSelectedAgent(agentId)
     void loadConfig()
   }
 

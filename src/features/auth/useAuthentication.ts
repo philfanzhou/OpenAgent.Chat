@@ -29,6 +29,12 @@ import {
 import type { AuthConfig, ConnectionMode, CurrentUserContext } from '../../shared/contracts/types'
 import { normalizeServiceUrl } from '../../shared/api/http'
 
+// Silent renew scheduling: refresh 60s before expiry with a 5s floor, or retry
+// after 5 minutes when the expiry timestamp is unavailable.
+const RENEW_MIN_DELAY_MS = 5_000
+const RENEW_LEAD_TIME_MS = 60_000
+const RENEW_FALLBACK_DELAY_MS = 5 * 60_000
+
 export interface AuthenticationOptions {
   health: (path: '/health' | '/ready') => Promise<void>
   currentUser: Ref<CurrentUserContext | null>
@@ -39,6 +45,10 @@ export interface AuthenticationOptions {
   notifyError: (error: unknown) => void
 }
 
+/**
+ * Authentication state: manages the active connection endpoint, password and
+ * OIDC login flows, session restoration and silent token renewal.
+ */
 export function useAuthentication(options: AuthenticationOptions) {
   const connectionMode = ref<ConnectionMode>(getConnectionMode())
   const routerUrl = ref(getRouterBaseUrl())
@@ -87,8 +97,8 @@ export function useAuthentication(options: AuthenticationOptions) {
 
     const expiresAt = getAccessTokenExpiresAt()
     const delay = expiresAt > 0
-      ? Math.max(5_000, expiresAt - Date.now() - 60_000)
-      : 5 * 60_000
+      ? Math.max(RENEW_MIN_DELAY_MS, expiresAt - Date.now() - RENEW_LEAD_TIME_MS)
+      : RENEW_FALLBACK_DELAY_MS
     renewTimer = window.setTimeout(() => {
       void runScheduledRenew()
     }, delay)
@@ -104,8 +114,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       return
     }
 
-    clearAuthState()
-    showLogin('登录已过期，请重新登录。')
+    expireSession()
   }
 
   async function renewAccessToken(): Promise<boolean> {
@@ -143,6 +152,12 @@ export function useAuthentication(options: AuthenticationOptions) {
     authView.value = 'login'
     authReason.value = reason
     replaceLocationHash(LOGIN_HASH)
+  }
+
+  /** 会话过期的统一出口（静默续期失败或收到 401）：清理本地凭据并回到登录页。 */
+  function expireSession(): void {
+    clearAuthState()
+    showLogin('登录已过期，请重新登录。')
   }
 
   async function establishSession(returnHash = WORKSPACE_HASH): Promise<void> {
@@ -255,8 +270,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     if (status === 401) {
       void renewAccessToken().then(renewed => {
         if (!renewed) {
-          clearAuthState()
-          showLogin('登录已过期，请重新登录。')
+          expireSession()
         }
       })
     } else if (status === 403 && authView.value === 'workspace') {

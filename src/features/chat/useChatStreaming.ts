@@ -42,6 +42,10 @@ function lastUserMessage(messages: ConversationMessage[] = []): ConversationMess
   return undefined
 }
 
+/**
+ * Chat streaming state: sends and retries turns, consumes streamed response
+ * events, and exposes draft, reconnect and stop controls.
+ */
 export function useChatStreaming(options: ChatStreamingOptions, services: ChatServices) {
   const { api, makeLocalConversation, mergeOptimisticUserMessages, toMessageFile, rememberSelection } = services
   const message = ref('')
@@ -99,12 +103,12 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       || (options.selectedAgentId.value === AUTO_AGENT_ID
         ? options.selectedConversation.value?.agentId
         : options.selectedAgentId.value)
-    const local = resume || options.selectedConversation.value || makeLocalConversation(requestedAgentId || '', requestContent)
+    const localConversation = resume || options.selectedConversation.value || makeLocalConversation(requestedAgentId || '', requestContent)
     if (isNewConversation) {
-      local.messages = []
-      local.messageCount = 0
-      options.selectedConversation.value = local
-      options.conversations.value = [local, ...options.conversations.value.filter(item => item.conversationId !== local.conversationId)]
+      localConversation.messages = []
+      localConversation.messageCount = 0
+      options.selectedConversation.value = localConversation
+      options.conversations.value = [localConversation, ...options.conversations.value.filter(item => item.conversationId !== localConversation.conversationId)]
     }
     const conversation = resume || options.selectedConversation.value
     if (!conversation) return
