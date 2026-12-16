@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ConversationRecordDto } from '../../shared/contracts/wire'
 import { request } from '../../shared/api/http'
-import { duration, states, stopTask, taskOrigin, taskPage, type ChatTask } from './tasks'
+import { duration, needsFinalDetail, states, stopTask, taskOrigin, taskPage, type ChatTask } from './tasks'
 
 vi.mock('../../shared/api/http', () => ({ request: vi.fn() }))
 const task: ChatTask = {
@@ -10,6 +10,17 @@ const task: ChatTask = {
 }
 
 describe('task center', () => {
+  it.each(['completed', 'cancelled', 'failed', 'interrupted'] as const)('refreshes the open detail once on %s', state => {
+    const finished = { ...task, state, canStop: false }
+    for (const active of ['queued', 'running', 'waiting_approval'] as const) {
+      expect(needsFinalDetail({ ...task, state: active, canStop: false, stopRequested: true }, finished)).toBe(true)
+    }
+    expect(needsFinalDetail(finished, { ...finished })).toBe(false)
+    expect(needsFinalDetail(task, { ...finished, turnId: 'another' })).toBe(false)
+    expect(needsFinalDetail(task, undefined)).toBe(false)
+    expect(needsFinalDetail(task, { ...task, state: 'waiting_approval' })).toBe(false)
+  })
+
   it('pages by cursor and sends the exact stop target', () => {
     taskPage('waiting_approval', 'id&2', 10, new AbortController().signal)
     expect(request).toHaveBeenCalledWith('/api/v1/agent/tasks?take=25&state=waiting_approval&conversationId=id%262&before=10', expect.anything())

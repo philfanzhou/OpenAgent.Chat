@@ -15,6 +15,15 @@ export interface ChatTask {
   stopRequested?: boolean
   approvalId?: string
 }
+export function isActiveTask(state: string) {
+  return state === 'running' || state === 'queued' || state === 'waiting_approval'
+}
+
+export function needsFinalDetail(previous?: ChatTask, current?: ChatTask) {
+  return !!previous && !!current && previous.turnId === current.turnId
+    && isActiveTask(previous.state) && !isActiveTask(current.state)
+}
+
 interface ChatTaskPage { items: ChatTask[]; nextCursor?: number; pendingCount: number }
 interface Approval { approvalId: string; toolName: string; previewJson: string; state: string | number }
 const root = '/api/v1/agent'

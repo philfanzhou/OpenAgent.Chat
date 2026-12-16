@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { request, ApiError } from '../../shared/api/http'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import type { ConversationRecordDto } from '../../shared/contracts/wire'
-import { duration, states, stopTask, taskApproval, taskPage, type ChatTask } from './tasks'
+import { duration, isActiveTask, needsFinalDetail, states, stopTask, taskApproval, taskPage, type ChatTask } from './tasks'
 import { stateLabel } from './turns'
 import TurnDetail from './TurnDetail.vue'
 
@@ -36,12 +36,14 @@ async function refresh(silent = false) {
     const page = await taskPage(filter.value, conversation.value, cursors.value.at(-1), current.signal)
     if (current.signal.aborted) return
     if (!Array.isArray(page.items)) throw new Error('服务尚未提供任务列表')
+    const previous = selected.value
     items.value = page.items
     next.value = page.nextCursor
     now.value = Date.now()
     emit('pending', page.pendingCount)
     failure.value = ''
     if (opened.value && !selected.value) opened.value = ''
+    else if (needsFinalDetail(previous, selected.value)) reloadDetail()
   } catch (error) {
     if (!current.signal.aborted) failure.value = error instanceof Error ? error.message : '任务加载失败'
   } finally {
@@ -59,6 +61,12 @@ async function loadDetail() {
     const result = await request<ConversationRecordDto>('/api/v1/agent/conversations/' + encodeURIComponent(task.conversationId),
       { signal: AbortSignal.any([current.signal, AbortSignal.timeout(15000)]) })
     if (current.signal.aborted || task.turnId !== opened.value) return
+    const snapshot = result.turns?.find(item => item.id === task.turnId)
+    if (snapshot && !isActiveTask(task.state) && isActiveTask(snapshot.state)) {
+      detail.value = undefined
+      detailError.value = '本轮已结束，执行步骤尚未同步。'
+      return
+    }
     detail.value = result
     detailError.value = turn.value ? '' : '此轮暂无可回读的步骤，请稍后刷新。'
   } catch {
@@ -68,11 +76,12 @@ async function loadDetail() {
   }
 }
 
-watch(opened, () => {
+function reloadDetail() {
   detail.value = undefined
   detailError.value = ''
   void loadDetail()
-})
+}
+watch(opened, reloadDetail)
 watch([filter, conversation], () => { cursors.value = [] })
 watch([filter, conversation, () => cursors.value.length], () => {
   items.value = []
