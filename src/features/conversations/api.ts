@@ -1,6 +1,6 @@
-import { ApiError, getTenantId, jsonInit, request } from '../../shared/api/http'
+import { ApiError, jsonInit, getTenantId, request } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
-import type { BranchSource, ConversationRecordDto, MessageFileMetadata } from '../../shared/contracts/wire'
+import type { BranchSource, ConversationRecordDto, MessageFileMetadata, ToolApprovalDto } from '../../shared/contracts/wire'
 import type { ConversationMessage, ConversationRecord, MessageFile } from '../../shared/presentation/conversation'
 
 /** 本地会话标题的最大字符数。 */
@@ -10,7 +10,7 @@ function normalizeConversation(record: ConversationRecordDto): ConversationRecor
   return {
     ...record,
     status: typeof record.status === 'number'
-      ? (['Running', 'Completed', 'Failed', 'Cancelled'] as const)[record.status] ?? record.status
+      ? (['Running', 'Completed', 'Failed', 'Cancelled', 'Interrupted'] as const)[record.status] ?? record.status
       : record.status,
     // 附件清单与思考链已由后端以强类型 metadata 下发，这里仅做顶层 UI 投影。
     messages: record.messages?.map(message => {
@@ -25,7 +25,7 @@ function normalizeConversation(record: ConversationRecordDto): ConversationRecor
   }
 }
 
-function toMessageFile(file: MessageFileMetadata): MessageFile {
+export function toMessageFile(file: MessageFileMetadata): MessageFile {
   return {
     fileId: file.fileId,
     fileName: file.fileName,
@@ -35,7 +35,37 @@ function toMessageFile(file: MessageFileMetadata): MessageFile {
   }
 }
 
+export interface ConversationChange {
+  title?: string
+  pinned?: boolean
+  archived?: boolean
+  favorite?: boolean
+  delete?: boolean
+}
+const directoryPath = '/api/v1/agent/conversation-directory'
+type Page = { items: ConversationRecordDto[]; nextCursor?: string | null }
+
 export const api = {
+  async directory(keyword: string, filter: string, cursor?: string) {
+    const params = new URLSearchParams({ keyword, archived: String(filter === 'archived'), favorite: String(filter === 'favorite') })
+    if (cursor) params.set('cursor', cursor)
+    try {
+      const page = await request<Page>(directoryPath + '?' + params)
+      return { items: page.items.map(normalizeConversation), next: page.nextCursor, legacy: false }
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error
+      // Rolling upgrades retain the old list and single delete until the directory route is deployed.
+      return { items: await api.listConversations(), next: null, legacy: true }
+    }
+  },
+
+  changeConversations(conversationIds: string[], change: ConversationChange) {
+    return request<{ conversationId: string; error?: string }[]>(
+      directoryPath, jsonInit('POST', { conversationIds, ...change }),
+    )
+  },
+
+
   listConversations(): Promise<ConversationRecord[]> {
     return request<ConversationRecordDto[]>('/api/v1/agent/conversations?skip=0&take=1000').then(records => records.map(normalizeConversation))
   },
@@ -59,6 +89,19 @@ export const api = {
 
   deleteConversation(id: string): Promise<void> {
     return request<void>(`/api/v1/agent/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  listApprovals(conversationId: string): Promise<ToolApprovalDto[]> {
+    return request<ToolApprovalDto[]>(`/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/approvals`)
+  },
+
+  // 后端幂等：已终态的审批直接返回既有记录（applied=false），不会二次执行。
+  approveApproval(conversationId: string, approvalId: string): Promise<ToolApprovalDto> {
+    return request<ToolApprovalDto>(`/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/approvals/${encodeURIComponent(approvalId)}/approve`, { method: 'POST' })
+  },
+
+  denyApproval(conversationId: string, approvalId: string): Promise<ToolApprovalDto> {
+    return request<ToolApprovalDto>(`/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/approvals/${encodeURIComponent(approvalId)}/deny`, { method: 'POST' })
   },
 }
 

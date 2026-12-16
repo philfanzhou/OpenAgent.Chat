@@ -10,7 +10,9 @@ export function quoteDraft(draft: string, message: ConversationMessage) {
 
 export function mayBranch(record: ConversationRecord | null) {
   return record?.status === 'Completed' && !record.turns?.some(turn =>
-    turn.state === 'running' || turn.operations?.some(op => !['completed', 'error'].includes(op.state)))
+    ['queued', 'running', 'waiting_approval', 'interrupted'].includes(turn.state)
+    || turn.steps?.some(step => ['unknown', 'running', 'waiting'].includes(step.state))
+    || turn.operations?.some(op => !['completed', 'error'].includes(op.state)))
 }
 
 export function prepareBranch(record: ConversationRecord, anchor: ConversationMessage, operation: BranchOperation) {

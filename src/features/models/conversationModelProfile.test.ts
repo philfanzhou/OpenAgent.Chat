@@ -51,3 +51,11 @@ describe('resolveConversationModelProfile', () => {
     expect(resolveConversationModelProfile(conversation, profiles)).toBeUndefined()
   })
 })
+
+it('keeps exact connection identity with duplicate model IDs and restores the Agent default', () => {
+  const duplicate = [...profiles, { ...profiles[0]!, id: 'another' }]
+  expect(resolveConversationModelProfile(record([{ modelId: 'GLM5.2' }]), duplicate)).toBeUndefined()
+  for (const llmProfileId of ['another', '']) {
+    expect(resolveConversationModelProfile(record([{ modelId: 'GLM5.2', metadata: { llmProfileId } }]), duplicate)).toBe(llmProfileId)
+  }
+})

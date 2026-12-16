@@ -1,10 +1,12 @@
 import type {
-  ContextSummaryDto, ConversationMessageDto, ConversationRecordDto, PlanSnapshot,
+  ContextSummaryDto, ConversationMessageDto, ConversationRecordDto, PlanSnapshot, ToolApprovalDto,
 } from '../contracts/wire'
 
 export interface ConversationRecord extends ConversationRecordDto {
   messages?: ConversationMessage[]
   contextSummaries?: ContextSummary[]
+  /** UI-only 工具审批状态：由组件自行拉取 + 流事件维护（不挂在会话详情 wire 契约上）。 */
+  approvals?: ToolApprovalDto[]
 }
 
 export interface ContextSummary extends ContextSummaryDto {

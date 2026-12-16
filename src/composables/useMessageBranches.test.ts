@@ -27,7 +27,7 @@ function setup() {
   const sendInput = vi.fn(async () => {})
   const notify = vi.fn()
   const branches = useMessageBranches({
-    selected, streaming: ref(false), model: ref('model'),
+    selected, streaming: ref(false),
     open: async target => { selected.value = target },
     sendInput, locate: vi.fn(), notify,
   })
@@ -48,6 +48,10 @@ describe('versioned message actions', () => {
   it('blocks active, unconfirmed and tool messages', () => {
     expect(mayBranch({ ...record, status: 'Running' })).toBe(false)
     expect(mayBranch({ ...record, turns: [{ id: 'turn', state: 'interrupted', operations: [{ id: 'a', name: 'test', state: 'pending' }] }] })).toBe(false)
+    for (const state of ['unknown', 'waiting', 'running']) {
+      expect(mayBranch({ ...record, turns: [{ id: 't', state: 'completed',
+        steps: [{ kind: 'tool', id: 's', sequence: 1, state }] }] })).toBe(false)
+    }
     expect(prepareBranch(record, record.messages![1]!, 'branch')).toBeUndefined()
   })
 
@@ -80,11 +84,11 @@ describe('versioned message actions', () => {
   })
 
   it('never sends for a pure fork or an unavailable attachment', async () => {
-    for (const operation of ['branch', 'edit'] as const) {
+    for (const operation of ['branch', 'edit', 'regenerate'] as const) {
       const { branches, sendInput } = setup()
-      branches.begin(question, operation)
+      branches.begin(operation === 'regenerate' ? answer : question, operation)
       const source = branches.pending.value!.source
-      vi.mocked(api.createBranch).mockResolvedValue({ conversationId: 'child', created: true, source, fileIds: ['lost'] })
+      vi.mocked(api.createBranch).mockResolvedValue({ conversationId: 'child', created: true, source, fileIds: operation === 'regenerate' ? [] : ['lost'] })
       vi.mocked(api.getConversation).mockResolvedValue({ ...record, conversationId: 'child', version: 1, branchSource: source })
       await branches.confirm()
       expect(sendInput).not.toHaveBeenCalled()
