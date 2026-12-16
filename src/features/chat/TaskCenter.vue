@@ -42,7 +42,6 @@ async function refresh(silent = false) {
     emit('pending', page.pendingCount)
     failure.value = ''
     if (opened.value && !selected.value) opened.value = ''
-    if (opened.value && !detailRequest) void loadDetail()
   } catch (error) {
     if (!current.signal.aborted) failure.value = error instanceof Error ? error.message : '任务加载失败'
   } finally {
@@ -52,6 +51,7 @@ async function refresh(silent = false) {
 
 async function loadDetail() {
   detailRequest?.abort()
+  detailRequest = undefined
   const task = selected.value
   if (!task) return
   const current = detailRequest = new AbortController()
@@ -60,7 +60,7 @@ async function loadDetail() {
       { signal: AbortSignal.any([current.signal, AbortSignal.timeout(15000)]) })
     if (current.signal.aborted || task.turnId !== opened.value) return
     detail.value = result
-    detailError.value = turn.value ? '' : '此轮暂无可回读的步骤，可能仍在排队或原实例不可用。'
+    detailError.value = turn.value ? '' : '此轮暂无可回读的步骤，请稍后刷新。'
   } catch {
     if (!current.signal.aborted) detailError.value = '暂时无法读取本轮详情'
   } finally {
@@ -99,7 +99,7 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
       await ElMessageBox.confirm('仅停止所选轮次。已执行的外部操作不会撤销。', '停止任务', { type: 'warning' })
       if (!alive) return
       const result = await stopTask(task)
-      ElMessage.info(result.status === 'finished' ? '任务已结束' : '停止请求已提交，等待执行实例确认')
+      ElMessage.info(result.status === 'finished' ? '任务已结束' : '已请求停止这一轮')
     } else {
       const approval = await taskApproval(task)
       if (!alive) return
@@ -116,7 +116,7 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
     }
   } catch (error) {
     if (!isDialogDismiss(error) && alive) ElMessage.error(error instanceof ApiError && error.status === 409
-      ? '原执行实例不可用，请核对运行状态' : error instanceof Error ? error.message : '操作失败')
+      ? '这一轮目前不可停止，请刷新列表' : error instanceof Error ? error.message : '操作失败')
   } finally {
     busy.value = ''
     if (alive) void refresh(true)
@@ -159,7 +159,10 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
       </div>
       <div v-if="opened === task.turnId" class="detail">
         <p v-if="detailError">{{ detailError }} <el-button size="small" @click="loadDetail">重试</el-button></p>
-        <TurnDetail v-else-if="turn" :turn="turn" :turns="detail?.turns || []" :messages="detail?.messages" />
+        <template v-else-if="turn">
+          <el-button v-if="task.canStop" text size="small" @click="loadDetail">刷新步骤</el-button>
+          <TurnDetail :turn="turn" :turns="detail?.turns || []" :messages="detail?.messages" />
+        </template>
         <p v-else>正在读取执行过程…</p>
       </div>
     </article>
