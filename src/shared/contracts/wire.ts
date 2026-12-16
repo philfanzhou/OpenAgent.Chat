@@ -126,7 +126,11 @@ export interface ToolApprovalDto {
   executionError?: string | null
 }
 
+export type BranchOperation = 'branch' | 'edit' | 'regenerate'
+export interface BranchSource { conversationId: string; messageId: string; operation: BranchOperation }
+
 export interface ConversationRecordDto {
+  branchSource?: BranchSource
   turns?: ConversationTurnDto[]
   conversationId: string
   tenantId: string

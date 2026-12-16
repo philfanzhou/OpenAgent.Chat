@@ -497,5 +497,9 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     if (options.selectedConversation.value === conversation) await runTurn(undefined, input)
   }
 
-  return { message, send, retry, canRetry, reconnect, stopStreaming, clearDraft }
+  function sendBranchInput(input: ConversationMessage) {
+    return runTurn(undefined, input)
+  }
+
+  return { message, send, sendBranchInput, retry, canRetry, reconnect, stopStreaming, clearDraft }
 }

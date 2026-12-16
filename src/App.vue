@@ -8,6 +8,8 @@ import ContextOverview from './features/chat/ContextOverview.vue'
 import TurnDetail from './features/chat/TurnDetail.vue'
 import { turnForMessage } from './features/chat/turns'
 import type { ConversationMessageDto, ConversationRecordDto } from './shared/contracts/wire'
+import { useMessageBranches } from './composables/useMessageBranches'
+import { actionNames, quoteDraft } from './features/conversations/branch'
 import ChatMessages from './components/ChatMessages.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
 import InteractionDebugDialog from './components/InteractionDebugDialog.vue'
@@ -210,6 +212,19 @@ watch(llmProfiles, profiles => {
 }, { deep: true })
 
 const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
+const { pending, busy: branchBusy, available, begin, confirm, returnToSource } = useMessageBranches({
+  selected: selectedConversation,
+  streaming: selectedConversationStreaming,
+  open: async record => {
+    const live = conversations.value.find(c => c.conversationId === record.conversationId && conversationStreams.isStreaming(c.conversationId))
+    if (!live) replaceConversation(record)
+    await selectConversation(live ?? record)
+  },
+  sendInput: chatStreaming.sendBranchInput,
+  locate: (id, conversationId) => chatMessagesRef.value?.locateMessage(id, conversationId) ?? Promise.resolve(false),
+  notify: notifyError,
+})
+
 const showInteractionDebug = ref(false)
 
 let locating = 0
@@ -497,8 +512,11 @@ onBeforeUnmount(() => {
       <ChatHeader :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" :allow-auto="connectionMode === 'router'" :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme" />
 
       <div class="workspace-grid" :class="{ 'context-collapsed': contextCollapsed }">
-        <section class="chat-card">
-          <ChatMessages @inspect="inspectMessage" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
+        <section class="chat-card" :class="{ branched: selectedConversation?.branchSource }">
+          <el-button v-if="selectedConversation?.branchSource" text :disabled="branchBusy" @click="returnToSource">
+            {{ actionNames[selectedConversation.branchSource.operation] }} · 返回原消息 ↗
+          </el-button>
+          <ChatMessages :can-branch="available" @branch="begin" @quote="message = quoteDraft(message, $event)" @inspect="inspectMessage" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :markdown-image-urls="markdownImageUrls" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
           <MessageComposer @choose-history="openFiles(true)" :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
         </section>
         <aside class="context-panel" :class="{ inspecting }">
@@ -560,6 +578,21 @@ onBeforeUnmount(() => {
       <button v-if="contextCollapsed" class="panel-restore context-restore" type="button" aria-label="展开上下文面板" title="展开上下文面板" @click="toggleContext">‹</button>
     </el-main>
   </el-container>
+
+  <el-dialog v-if="pending" :model-value="true" :title="actionNames[pending.source.operation]" width="min(520px, 94vw)"
+    :show-close="!branchBusy" :close-on-click-modal="false" :close-on-press-escape="!branchBusy" @close="pending = undefined">
+    <p v-if="pending.source.operation === 'branch'">复制到所选消息为止的对话。原会话和工具记录保留，不会调用模型或工具。</p>
+    <template v-else>
+      <p>新分支保留这次提问之前的对话，排除原回答。确认后发送一次提问，可能再次执行外部操作。</p>
+      <el-input v-model="pending.text" type="textarea" :rows="5" aria-label="待发送内容"
+        :readonly="pending.source.operation === 'regenerate' || branchBusy" />
+    </template>
+    <p>随分支保留的附件 · {{ pending.attachments.join('、') || '无' }}</p>
+    <template #footer>
+      <el-button :disabled="branchBusy" @click="pending = undefined">取消</el-button>
+      <el-button type="primary" :loading="branchBusy" @click="confirm">{{ pending.source.operation === 'branch' ? '仅创建分支' : '确认并发送' }}</el-button>
+    </template>
+  </el-dialog>
 
   <SettingsDialog :management-enabled="managementEnabled" :context="settingsDialogContext" />
   <InteractionDebugDialog v-model:open="showInteractionDebug" :conversation-id="selectedConversation?.conversationId ?? null" :conversation-title="selectedConversation?.title" />

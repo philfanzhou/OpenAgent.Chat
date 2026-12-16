@@ -14,6 +14,8 @@ export interface ContextSummary extends ContextSummaryDto {
 }
 
 export interface ConversationMessage extends ConversationMessageDto {
+  /** Last persisted assistant row represented by a collapsed sequence of tool calls. */
+  branchAnchorId?: string
   /** UI-only admission progress; never persisted as assistant content. */
   executionStatus?: 'queued' | 'started'
   /** UI-only 任务计划快照：从 update_plan 工具结果 / plan_updated 事件投影。 */

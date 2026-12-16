@@ -10,6 +10,7 @@ import { isSelfContainedImageRef, markdownImageCacheKey } from '../../shared/pre
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from './messagePresentation'
 import { prettyJsonText } from '../../shared/prettyJson'
 import { reportedUsage, formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
+import type { BranchOperation } from '../../shared/contracts/wire'
 import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity, ToolActivity } from '../../shared/contracts/types'
 import MarkdownContent from '../../shared/presentation/MarkdownContent.vue'
 import ApprovalRequests from './ApprovalRequests.vue'
@@ -19,6 +20,7 @@ import PlanChecklist from './PlanChecklist.vue'
 
 const api = inject(chatFilePreview)!
 const props = defineProps<{
+  canBranch?: boolean
   messages: ConversationMessage[]
   turns?: ConversationTurnDto[]
   approvals?: ToolApprovalDto[]
@@ -36,6 +38,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   suggest: [value: string]
   download: [file: MessageFile]
+  quote: [message: ConversationMessage]
+  branch: [message: ConversationMessage, operation: BranchOperation]
   inspect: [message: ConversationMessage]
   retry: []
   approve: [approval: ToolApprovalDto]
@@ -381,7 +385,7 @@ async function locateMessage(id: string, conversationId: string): Promise<boolea
   // Wait for the selection watcher’s initial scroll and layout before overriding it.
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   if (props.conversationId !== conversationId) return false
-  const target = messagesScrollbar.value?.wrapRef?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"]')
+  const target = messagesScrollbar.value?.wrapRef?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"], [data-branch-anchor="' + CSS.escape(id) + '"]')
   if (!target) return false
   stickToBottom.value = false
   programmaticUntil = Date.now() + PROGRAMMATIC_SCROLL_WINDOW_MS
@@ -413,6 +417,7 @@ defineExpose({ scrollToBottom, locateMessage })
       v-if="item.timelineKind === 'message'"
       class="message-row"
       :data-message-id="item.messageId"
+      :data-branch-anchor="item.branchAnchorId"
       :class="[item.role, { 'process-only': !hasMessageContent(item) && processActivities(item).length > 0 }]"
     >
       <div v-if="item.role === 'assistant'" class="assistant-mark" aria-hidden="true">
@@ -522,6 +527,14 @@ defineExpose({ scrollToBottom, locateMessage })
             <button v-if="messageError(item)?.traceId" type="button" class="message-error-trace" title="复制 TraceId" @click="copyTraceId(messageError(item)!.traceId!)">TraceId · {{ messageError(item)?.traceId }}</button>
           </div>
         </div>
+        <div v-if="(item.role === 'user' || item.role === 'assistant') && hasMessageContent(item) && !isStreamingItem(item)" class="branch-actions">
+          <el-button v-if="item.content" size="small" text @click="emit('quote', item)">引用</el-button>
+          <template v-if="canBranch && !item.toolCallId && !item.toolName && !messageError(item)">
+            <el-button size="small" text @click="emit('branch', item, 'branch')">创建分支</el-button>
+            <el-button v-if="item.role === 'user'" size="small" text @click="emit('branch', item, 'edit')">编辑重发</el-button>
+            <el-button v-else size="small" text @click="emit('branch', item, 'regenerate')">重新生成</el-button>
+          </template>
+        </div>
         <el-button v-if="item.metadata?.extensions?.turnId || item.traceId" text size="small" @click="emit('inspect', item)">执行过程</el-button>
         <el-button v-if="props.canRetry && item.messageId === displayMessages.at(-1)?.messageId" size="small" :disabled="props.streaming" @click="emit('retry')">重试</el-button>
       </div>
@@ -586,3 +599,8 @@ defineExpose({ scrollToBottom, locateMessage })
     </template>
   </el-dialog>
 </template>
+
+<style scoped>
+.branch-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
+.branch-actions .el-button { color: var(--text-muted); margin-left: 0; }
+</style>
