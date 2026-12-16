@@ -1,3 +1,4 @@
+import { blocksRetry, finishTurn, observeTurn, turnForMessage } from './turns'
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { api as chatApi } from './api'
@@ -84,7 +85,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
   const canRetry = computed(() => {
     const conversation = options.selectedConversation.value
     const last = conversation?.messages?.at(-1)
-    if (conversation?.status === 'Interrupted' || conversation?.turns?.at(-1)?.operations.some(op => op.state === 'pending')) return false
+    if (conversation?.status === 'Interrupted' || blocksRetry(conversation?.turns?.at(-1))) return false
     return Boolean(conversation && !options.streams.isStreaming(conversation.conversationId)
       && (conversation.status === 'Failed' || last?.error || last?.metadata?.executionStatus === 'Failed')
       && conversation.messages?.some(item => item.role === 'user'))
@@ -249,6 +250,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
             streamState.controller.signal,
             runtimeId,
           )
+      const userInput = lastUserMessage(conversation.messages)
       for await (const event of events) {
         receivedEvent = true
         if (event.conversationId && event.conversationId !== conversationId) {
@@ -271,6 +273,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
             if (selectionMatches) rememberSelection(conversationId)
           }
         }
+        observeTurn(conversation, userInput, assistantMessage, event)
         if (event.type === 'agent_selected') {
           // 仅当本流仍对应当前选中会话时才回填全局选择器，避免切换会话/新对话后被迟到的路由结果串台。
           const selectionMatches = options.selectedConversation.value === conversation
@@ -417,6 +420,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       if (cancelReason && cancelReason !== 'network') {
         // Logout and refresh detach the subscriber, not the server execution.
         if (cancelReason === 'logout' || cancelReason === 'unload') return
+        if (streamedAssistant) finishTurn(turnForMessage(conversation.turns ?? [], streamedAssistant), 'cancelled')
         conversation.status = 'Cancelled'
         conversation.updatedAt = new Date().toISOString()
         conversation.lastMessageAt = conversation.updatedAt
@@ -475,7 +479,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       const persisted = await api.getConversation(conversation.conversationId)
       if (options.selectedConversation.value !== conversation || options.streams.isStreaming(conversation.conversationId)) return
       const persistedInput = lastUserMessage(persisted.messages)
-      if (persisted.status === 'Running'
+      if (blocksRetry(persisted.turns?.at(-1)) || persisted.status === 'Interrupted' || persisted.status === 'Running'
         || (persisted.status === 'Completed' && persistedInput?.sequence === input.sequence && persistedInput?.content === input.content)) {
         await options.hydrateFilePreviews(persisted)
         await attachPersistedApprovals(persisted, conversation.conversationId, conversation.approvals)

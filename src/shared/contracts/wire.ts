@@ -101,19 +101,7 @@ export interface FileAsset {
   createdAt: string
 }
 
-export interface ConversationTurnDto {
-  id: string
-  traceId: string
-  input: string
-  startedAt: string
-  state: 'running' | 'completed' | 'interrupted' | 'failed' | 'cancelled'
-  operations: {
-    id: string
-    name: string
-    state: 'pending' | 'completed' | 'error'
-    result?: string | null
-  }[]
-}
+export type ConversationTurnDto = import('./turns').ExecutionTurn
 
 /** 工具审批记录（后端 ToolApprovalDto 的 wire 形态，camelCase）。 */
 export interface ToolApprovalDto {
@@ -401,6 +389,8 @@ export interface RuntimeExecutionInfo {
 }
 
 export interface StreamEvent {
+  turnId?: string
+  step?: import('./turns').TurnStep
   contextWindow?: ContextWindowSnapshot | null
   compaction?: ContextSummaryDto
   runtime?: RuntimeExecutionInfo

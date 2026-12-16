@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import type { ToolApprovalDto } from '../../shared/contracts/wire'
+import { computed } from 'vue'
+import type { ConversationTurnDto, ToolApprovalDto } from '../../shared/contracts/wire'
 
-defineProps<{ approvals: ToolApprovalDto[] }>()
+const props = defineProps<{ approvals: ToolApprovalDto[]; turns?: ConversationTurnDto[] }>()
+const unresolved = computed(() => new Set(props.turns?.flatMap(turn =>
+  turn.steps?.filter(step => step.kind === 'approval' && step.state === 'unknown').map(step => step.id) ?? [])))
+
+function needsReview(approval: ToolApprovalDto) {
+  return approval.state === 0 && unresolved.value.has(approval.approvalId)
+}
 const emit = defineEmits<{ approve: [approval: ToolApprovalDto]; deny: [approval: ToolApprovalDto] }>()
 
 // state 是数字枚举（0=Pending…4=Cancelled），与轮次的字符串状态不同。
@@ -9,7 +16,7 @@ const stateLabels: Record<number, string> = { 0: '待批准', 1: '已批准', 2:
 const executionLabels: Record<number, string> = { 0: '未执行', 1: '已执行', 2: '执行失败' }
 
 function isPending(approval: ToolApprovalDto): boolean {
-  return approval.state === 0
+  return approval.state === 0 && !needsReview(approval)
 }
 
 function previewText(approval: ToolApprovalDto): string {
@@ -29,7 +36,7 @@ function expiryText(approval: ToolApprovalDto): string {
     <details v-for="approval in approvals" :key="approval.approvalId" class="approval-card" :open="isPending(approval) || undefined">
       <summary>
         <strong>{{ approval.toolName }}</strong>
-        <span class="approval-state">{{ stateLabels[approval.state] ?? '未知状态' }}</span>
+        <span class="approval-state">{{ needsReview(approval) ? '结果待确认' : stateLabels[approval.state] ?? '未知状态' }}</span>
         <time :datetime="approval.createdAt">{{ new Date(approval.createdAt).toLocaleString() }}</time>
       </summary>
       <div class="approval-body">
@@ -39,6 +46,7 @@ function expiryText(approval: ToolApprovalDto): string {
           <el-button type="primary" size="small" @click="emit('approve', approval)">批准</el-button>
           <el-button size="small" @click="emit('deny', approval)">拒绝</el-button>
         </div>
+        <p v-else-if="needsReview(approval)">本轮已结束，请刷新并核对审批结果。</p>
         <template v-else>
           <p class="approval-execution">执行状态：{{ approval.state === 1 && !approval.execution ? '等待执行回执' : executionLabels[approval.execution] ?? '未执行' }}</p>
           <p v-if="approval.execution === 2 && approval.executionError" class="approval-error">{{ approval.executionError }}</p>
