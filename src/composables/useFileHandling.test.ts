@@ -59,7 +59,7 @@ describe('file handling', () => {
     const create = vi.spyOn(URL, 'createObjectURL')
     const asset = { fileName: 'a.png', fileId: 'id-a', mediaType: 'image/png', length: 512 }
     const projected = await toMessageFile({
-      id: 'ref', state: 'ready', asset: { ...asset, source: 'outputs', createdAt: '2026-01-01T00:00:00Z' },
+      id: 'ref', state: 'ready', asset,
     })
     expect(projected).toEqual(asset)
     expect(create).not.toHaveBeenCalled()

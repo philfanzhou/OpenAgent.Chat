@@ -601,6 +601,17 @@ describe('file catalog contracts', () => {
     expect(JSON.parse(calls.mock.calls[2][1].body)).toEqual({ conversationId: null })
   })
 
+  it('requests a bounded preview separately from the full download', async () => {
+    setRouterBaseUrl('https://router.example')
+    const calls = vi.fn().mockImplementation(async () => new Response('sample'))
+    vi.stubGlobal('fetch', calls)
+    const signal = new AbortController().signal
+    await fileCatalog.content('file', signal, true)
+    await fileCatalog.content('file', signal)
+    const url = 'https://router.example/api/v1/agent/files/catalog/file/content'
+    expect(calls.mock.calls.map(call => call[0])).toEqual([url + '?preview=true', url])
+  })
+
   it('does not retry a rejected reference and revokes by share ID', async () => {
     setRouterBaseUrl('https://router.example')
     const calls = vi.fn()

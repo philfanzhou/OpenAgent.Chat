@@ -20,8 +20,8 @@ export const fileCatalog = {
   revoke(shareId: string) {
     return request<void>(base + '/shares/' + encodeURIComponent(shareId), { method: 'DELETE' })
   },
-  async content(fileId: string, signal: AbortSignal) {
-    const response = await send(base + '/catalog/' + encodeURIComponent(fileId) + '/content', { signal })
+  async content(fileId: string, signal: AbortSignal, preview = false) {
+    const response = await send(base + '/catalog/' + encodeURIComponent(fileId) + '/content' + (preview ? '?preview=true' : ''), { signal })
     return response.blob()
   },
 }

@@ -139,7 +139,8 @@ function read(item: CatalogItem, download = false) {
       previewLoading.value = true
     }
     try {
-      const blob = await fileCatalog.content(item.fileId, AbortSignal.any([controller.signal, AbortSignal.timeout(300000)]))
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300000)])
+      const blob = await fileCatalog.content(item.fileId, signal, !download && !item.mediaType.startsWith('image/'))
       if (controller.signal.aborted) return
       if (download) {
         const link = document.createElement('a')
@@ -150,7 +151,7 @@ function read(item: CatalogItem, download = false) {
         previewUrl.value = URL.createObjectURL(blob)
       } else {
         const text = await blob.slice(0, 512 * 1024).text()
-        if (!controller.signal.aborted) previewText.value = text + (blob.size > 512 * 1024 ? '\n…仅展示前 512 KB' : '')
+        if (!controller.signal.aborted) previewText.value = text + (Math.max(item.length, blob.size) > 512 * 1024 ? '\n…仅展示前 512 KB' : '')
       }
     } catch (reason) {
       if (!controller.signal.aborted) {

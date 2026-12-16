@@ -77,3 +77,21 @@ describe('buildCompactionTokenDisplay', () => {
     expect(buildCompactionTokenDisplay(summary({ originalTokenCount: 0 }))).toEqual({ before: null, after: 120, retainedPercent: '—' })
   })
 })
+
+describe('native observations', () => {
+  const windowBefore = { used: 12000, size: 32000, source: 'acp.usage_update' }
+  const windowAfter = { ...windowBefore, used: 4000 }
+  const pair = summary({ isRuntimeEvent: true, modelId: 'm', windowBefore, windowAfter })
+  it('requires comparable windows and successful completion', () => {
+    expect(buildCompactionTokenDisplay(pair)).toEqual({ before: 12000, after: 4000, retainedPercent: '33%' })
+    for (const status of ['Failed', 'Cancelled', 'InProgress', 'Interrupted']) {
+      expect(buildCompactionTokenDisplay({ ...pair, status }).after).toBeNull()
+    }
+    for (const size of [0, 64000]) {
+      expect(buildCompactionTokenDisplay({ ...pair, windowAfter: { ...windowAfter, size } }).retainedPercent).toBe('—')
+    }
+  })
+  it('does not use legacy counts for missing native observations', () => {
+    expect(buildCompactionTokenDisplay(summary({ isRuntimeEvent: true }))).toEqual({ before: null, after: null, retainedPercent: '—' })
+  })
+})

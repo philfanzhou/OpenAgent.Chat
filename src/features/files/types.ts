@@ -12,11 +12,4 @@ export interface CatalogItem extends Pick<FileAsset, 'fileId' | 'fileName' | 'me
   status?: ShareStatus | null
 }
 
-export interface PendingFile {
-  id: string
-  /** 历史引用没有本地副本，不构造空的 File 或重新上传。 */
-  file?: File
-  state: 'uploading' | 'ready' | 'failed'
-  asset?: FileAsset | CatalogItem
-  error?: string
-}
+export * from '../../shared/presentation/pendingFile'
