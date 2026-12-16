@@ -376,7 +376,23 @@ watch(
   },
 )
 
-defineExpose({ scrollToBottom })
+async function locateMessage(id: string, conversationId: string): Promise<boolean> {
+  await nextTick()
+  // Wait for the selection watcher’s initial scroll and layout before overriding it.
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  if (props.conversationId !== conversationId) return false
+  const target = messagesScrollbar.value?.wrapRef?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"]')
+  if (!target) return false
+  stickToBottom.value = false
+  programmaticUntil = Date.now() + PROGRAMMATIC_SCROLL_WINDOW_MS
+  target.scrollIntoView({ block: 'center' })
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    target.animate([{ backgroundColor: 'rgba(16,163,127,.17)' }, { backgroundColor: 'transparent' }], 1600)
+  }
+  return true
+}
+
+defineExpose({ scrollToBottom, locateMessage })
 </script>
 
 <template>
@@ -396,6 +412,7 @@ defineExpose({ scrollToBottom })
     <div
       v-if="item.timelineKind === 'message'"
       class="message-row"
+      :data-message-id="item.messageId"
       :class="[item.role, { 'process-only': !hasMessageContent(item) && processActivities(item).length > 0 }]"
     >
       <div v-if="item.role === 'assistant'" class="assistant-mark" aria-hidden="true">

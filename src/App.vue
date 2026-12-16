@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from './api'
 import { chatFilePreview } from './features/chat/filePreview'
@@ -7,13 +7,16 @@ import ChatHeader from './components/ChatHeader.vue'
 import ContextOverview from './features/chat/ContextOverview.vue'
 import TurnDetail from './features/chat/TurnDetail.vue'
 import { turnForMessage } from './features/chat/turns'
-import type { ConversationMessageDto } from './shared/contracts/wire'
+import type { ConversationMessageDto, ConversationRecordDto } from './shared/contracts/wire'
 import ChatMessages from './components/ChatMessages.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
 import InteractionDebugDialog from './components/InteractionDebugDialog.vue'
 import LoginPage from './components/LoginPage.vue'
 import MessageComposer from './components/MessageComposer.vue'
 import SettingsDialog from './app/SettingsDialog.vue'
+import { useWorkspacePage } from './app/useWorkspacePage'
+import { useTaskBadge } from './app/useTaskBadge'
+import { taskOrigin, type ChatTask } from './features/chat/tasks'
 import { useAuthentication } from './composables/useAuthentication'
 import { useChatStreaming } from './composables/useChatStreaming'
 import { useConversationState } from './composables/useConversationState'
@@ -30,6 +33,8 @@ import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApp
 
 provide(chatFilePreview, api)
 
+const TaskCenter = defineAsyncComponent(() => import('./features/chat/TaskCenter.vue'))
+const { page, openPage, returnToChat } = useWorkspacePage()
 const agents = ref<AgentSummary[]>([])
 const currentUser = ref<CurrentUserContext | null>(null)
 const selectedAgentId = ref(AUTO_AGENT_ID)
@@ -80,6 +85,12 @@ const {
   initializeAuthentication,
   disposeAuthentication,
 } = authentication
+
+const pendingTasks = useTaskBadge(
+  () => authView.value === 'workspace' && currentUser.value
+    ? JSON.stringify([activeEndpointUrl.value, currentUser.value.tenantId, currentUser.value.userId]) : undefined,
+  () => page.value === 'tasks',
+)
 
 const settings = useSettings({
   agents,
@@ -197,6 +208,39 @@ watch(llmProfiles, profiles => {
 const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
 const showInteractionDebug = ref(false)
 
+let locating = 0
+function showChat() {
+  locating++
+  returnToChat()
+}
+function showTasks() {
+  locating++
+  openPage('tasks')
+}
+async function selectChat(record: ConversationRecordDto) {
+  showChat()
+  await selectConversation(record)
+}
+
+async function locateTask(task: ChatTask) {
+  const request = ++locating
+  try {
+    const active = conversations.value.find(record => record.conversationId === task.conversationId)
+    const record = active && conversationStreams.isStreaming(task.conversationId)
+      ? active : await api.getConversation(task.conversationId)
+    if (page.value !== 'tasks' || locating !== request) return
+    const input = taskOrigin(task, record)
+    if (!input) return ElMessage.info('该轮次还没有可定位的原消息')
+    returnToChat()
+    if (selectedConversation.value?.conversationId !== task.conversationId) await selectConversation(record)
+    if (locating !== request || selectedConversation.value?.conversationId !== task.conversationId) return
+    const located = await chatMessagesRef.value?.locateMessage(input.messageId, task.conversationId)
+    if (!located && locating === request) ElMessage.info('原消息已不可见')
+  } catch (error) {
+    if (locating === request) notifyError(error)
+  }
+}
+
 const inspecting = ref(false)
 const inspectedId = ref('')
 const turns = computed(() => selectedConversation.value?.turns || [])
@@ -284,12 +328,14 @@ function toggleTheme(): void {
 }
 
 function newConversation(): void {
+  showChat()
   clearSelectedConversation()
   // 新会话强制回到 Auto 意图路由，避免继承上一个会话选中的 Agent。
   if (connectionMode.value === 'router') selectedAgentId.value = AUTO_AGENT_ID
 }
 
 function resetWorkspace(): void {
+  showChat()
   workspaceVersion++
   currentUser.value = null
   agents.value = []
@@ -387,10 +433,15 @@ onBeforeUnmount(() => {
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
       :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change" @retry-failed="directory.retryFailed"
-      @more="directory.load(true)" @retry="directory.load(Boolean(next))" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading || loading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" @select="selectConversation" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
+      @more="directory.load(true)" @retry="directory.load(Boolean(next))" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading || loading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" :pending-tasks="pendingTasks" @tasks="showTasks" @select="selectChat" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
     <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar">›</button>
 
-    <el-main class="main-panel">
+    <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" style="top: 42%" type="button"
+      aria-label="任务中心" title="任务中心" @click="showTasks">☷{{ pendingTasks || '' }}</button>
+    <el-main v-if="page === 'tasks'" class="task-panel">
+      <TaskCenter :conversations="conversations" @back="showChat" @locate="locateTask" @pending="pendingTasks = $event" />
+    </el-main>
+    <el-main v-show="page === 'chat'" class="main-panel">
       <ChatHeader :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" :allow-auto="connectionMode === 'router'" :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme" />
 
       <div class="workspace-grid" :class="{ 'context-collapsed': contextCollapsed }">
@@ -468,4 +519,8 @@ onBeforeUnmount(() => {
   }
   .turn-restore { display: block; position: fixed; top: 80px; right: 0; width: auto }
 }
+</style>
+
+<style scoped>
+.task-panel { height: 100vh; overflow: auto; padding: 0; background: var(--bg); }
 </style>

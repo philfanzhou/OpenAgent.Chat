@@ -10,6 +10,7 @@ const props = defineProps<{
   selectedConversationId?: string
   streamingConversationIds: string[]
   search: string
+  pendingTasks?: number
   filter: string
   hasMore: boolean
   failed: boolean
@@ -24,6 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:search': [value: string]
   new: []
+  tasks: []
   more: []
   retry: []
   'retry-failed': []
@@ -92,6 +94,12 @@ function formatTime(value: string): string {
         </svg>
       </button>
     </div>
+    <button class="task-entry" type="button" @click="emit('tasks')">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M6 4h8M6 8h8M6 12h8M1 4l1 1 2-2M1 8l1 1 2-2M1 12l1 1 2-2" stroke="currentColor" stroke-linecap="round" />
+      </svg>
+      任务中心 <small v-if="pendingTasks">{{ pendingTasks }} 待审批</small>
+    </button>
     <el-input :model-value="props.search" clearable placeholder="搜索对话" class="search-input" @update:model-value="emit('update:search', $event)" />
     <div v-if="!legacy" class="directory-bar">
       <el-radio-group size="small" :model-value="filter" @update:model-value="emit('update:filter', String($event))">
@@ -158,6 +166,10 @@ function formatTime(value: string): string {
 </template>
 
 <style scoped>
+.task-entry { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 8px; color: var(--text);
+  background: transparent; border: 0; border-radius: 8px; cursor: pointer; font-size: 14px }
+.task-entry:hover { background: var(--bg-hover) }
+.task-entry small { margin-left: auto; color: var(--accent) }
 .directory-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; padding: 4px 12px; font-size: 12px; }
 .directory-warning { color: var(--el-color-danger); font-size: 12px; overflow-wrap: anywhere; max-height: 80px; overflow: auto; padding: 6px 12px; }
 .conversation-more { position: static; }
