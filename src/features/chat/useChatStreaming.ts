@@ -367,6 +367,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
           // 不能把非法字面量直接写进会话状态。
           const doneStatus = event.status === 'error' ? 'Failed' : (event.status || 'Completed')
           conversation.status = doneStatus as ConversationRecord['status']
+          assistantMessage.traceId = event.traceId || assistantMessage.traceId
           assistantMessage.tokenUsage = event.usage ?? undefined
           assistantMessage.metadata = {
             ...assistantMessage.metadata,
