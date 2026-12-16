@@ -20,6 +20,7 @@ vi.mock('../api', async () => {
       resumeChat: vi.fn(),
       cancelChat: vi.fn(),
       getConversation: vi.fn(),
+      listApprovals: vi.fn().mockResolvedValue([]),
     },
     makeLocalConversation: actual.makeLocalConversation,
   }
@@ -119,6 +120,20 @@ describe('useChatStreaming', () => {
     const assistant = selectedConversation.value?.messages?.filter(message => message.role === 'assistant').at(-1)
     expect(assistant?.files).toEqual([file])
     expect(selectedConversation.value?.status).toBe(status)
+  })
+
+  it('keeps the final window and trace together when history reload fails', async () => {
+    const { streaming, selectedConversation } = await setup()
+    const contextWindow = { used: 4000, size: 32000, source: 'acp.usage_update' }
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
+      yield { type: 'done', conversationId: 'conv-1', traceId: 'turn-1', contextWindow }
+    })() as never)
+    vi.mocked(api.getConversation).mockRejectedValue(new Error('offline'))
+    streaming.message.value = '运行'
+    await streaming.send()
+    expect(selectedConversation.value?.messages?.at(-1)).toMatchObject({
+      traceId: 'turn-1', metadata: { contextWindow },
+    })
   })
 
   it.each([true, false])('shows admission progress without adding it to assistant content (reload=%s)', async (reload) => {
@@ -228,11 +243,14 @@ describe('useChatStreaming', () => {
     expect(ElMessage.warning).not.toHaveBeenCalled()
   })
 
-  it('requires an independently saved model connection', async () => {
+  it('allows the Agent default without an admin model connection', async () => {
     const { streaming } = await setup('')
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () { yield { type: 'done' } })())
+    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([], 'Completed'))
     streaming.message.value = '运行'
     await streaming.send()
-    expect(api.streamChat).not.toHaveBeenCalled()
+    expect(api.streamChat).toHaveBeenCalledOnce()
+    expect(vi.mocked(api.streamChat).mock.calls[0]?.[2]).toBe('')
   })
 
   it('drops a late agent_selected event after the user switches conversations', async () => {
@@ -320,6 +338,48 @@ describe('useChatStreaming', () => {
     streaming.message.value = '继续'
     await streaming.send()
     expect(selectedConversation.value?.contextSummaries).toEqual([audit])
+  })
+
+  it('blocks a repeated send after a failed turn with an unresolved approval and unavailable history', async () => {
+    const { streaming, selectedConversation } = await setup()
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
+      yield { type: 'conversation', conversationId: 'conv-1', turnId: 'turn-1' }
+      yield { type: 'approval_requested', approvalId: 'a', step: { kind: 'approval', id: 'a', sequence: 1, state: 'waiting' } }
+      yield { type: 'error', error: { code: 'RuntimeExecutionTimeout', detail: 'timeout' } }
+    })() as never)
+    vi.mocked(api.getConversation).mockRejectedValue(new Error('offline'))
+    streaming.message.value = '执行'
+    await streaming.send()
+    expect(selectedConversation.value?.turns?.[0]).toMatchObject({
+      state: 'failed', errorCode: 'RuntimeExecutionTimeout', steps: [{ id: 'a', state: 'unknown' }],
+    })
+    expect(streaming.canRetry.value).toBe(false)
+    await streaming.retry()
+    expect(api.streamChat).toHaveBeenCalledTimes(1)
+  })
+
+  it('tracks tool approvals from approval_requested and approval_resolved stream events', async () => {
+    const { streaming, selectedConversation } = await setup()
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
+      yield {
+        type: 'approval_requested',
+        approvalId: 'ap-1', toolName: 'send_email', toolCallId: 'call-9',
+        content: '{"to":"ops@example.com"}', expiresAt: '2026-12-02T00:00:00Z',
+      }
+      expect(selectedConversation.value?.approvals?.[0]).toMatchObject({
+        approvalId: 'ap-1', toolName: 'send_email', state: 0, execution: 0,
+      })
+      yield { type: 'approval_resolved', approvalId: 'ap-1', toolCallId: 'call-9', approvalState: 'Denied' }
+      expect(selectedConversation.value?.approvals?.[0]).toMatchObject({ approvalId: 'ap-1', state: 2 })
+      yield { type: 'done', conversationId: 'conv-1' }
+    })() as never)
+    // done 后回填会话详情并合并持久化审批：远端为空，保留本地已解析的记录。
+    vi.mocked(api.listApprovals).mockResolvedValue([])
+    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
+    streaming.message.value = '发邮件通知值班同学'
+    await streaming.send()
+    expect(selectedConversation.value?.approvals?.[0]).toMatchObject({ approvalId: 'ap-1', state: 2 })
+    expect(api.listApprovals).toHaveBeenCalledWith('conv-1')
   })
 
   it('passes the saved runtime independently from Agent and model selection', async () => {

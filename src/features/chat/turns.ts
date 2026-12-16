@@ -3,7 +3,7 @@ import type { ConversationMessageDto, ConversationRecordDto, StreamEvent } from 
 
 const labels: Record<string, string> = {
   queued: '排队中', running: '执行中', waiting_approval: '待审批', waiting: '待审批',
-  completed: '已完成', interrupted: '执行中断', failed: '执行失败', error: '失败',
+  completed: '已完成', interrupted: '已中断', failed: '执行失败', error: '失败',
   cancelled: '已取消', timeout: '已超时', denied: '已拒绝', approved: '已批准',
   pending: '待处理', in_progress: '进行中', unknown: '结果待确认',
 }
@@ -30,7 +30,12 @@ export function turnForMessage(turns: ExecutionTurn[], message: ConversationMess
 
 export function pendingResult(turn?: ExecutionTurn) {
   return turn?.operations?.some(op => op.state === 'pending')
-    || turn?.steps?.some(step => step.state === 'unknown' || (step.state === 'running' && !isLive(turn)))
+    || turn?.steps?.some(step => step.state === 'unknown' || (!isLive(turn) && ['running', 'waiting'].includes(step.state)))
+}
+
+export function blocksRetry(turn?: ExecutionTurn) {
+  return turn && (turn.state === 'interrupted' || pendingResult(turn)
+    || turn.steps?.some(step => step.state === 'running' || step.state === 'waiting'))
 }
 
 function isLive(turn: ExecutionTurn) {
@@ -69,9 +74,17 @@ export function observeTurn(conversation: ConversationRecordDto, user: Conversat
     if (!turn.steps?.length) turn.state = event.status === 'queued' ? 'queued' : 'running'
     turn.queueMilliseconds = event.queueMilliseconds ?? turn.queueMilliseconds
   }
-  if (event.type === 'done') turn.state = event.status === 'error' ? 'failed' : event.status?.toLowerCase() || 'completed'
+  if (event.type === 'done') finishTurn(turn, event.status === 'error' ? 'failed' : event.status?.toLowerCase() || 'completed')
   if (event.type === 'error') {
-    turn.state = 'failed'
+    finishTurn(turn, 'failed')
     turn.errorCode = event.error?.code
+  }
+}
+
+export function finishTurn(turn: ExecutionTurn | undefined, state: string) {
+  if (!turn || !isLive(turn)) return
+  turn.state = state
+  for (const step of turn.steps ?? []) {
+    if (step.state === 'running' || step.state === 'waiting') step.state = 'unknown'
   }
 }

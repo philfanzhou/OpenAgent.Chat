@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { renderMarkdown } from './markdown'
+import { renderMarkdown } from './shared/presentation/markdown'
 import { appendStreamingReasoning, appendStreamingTool, buildConversationTimeline, buildDisplayMessages, fileLabel, formatFileSize, mergeAssistantSnapshot, parseToolArguments, toolPresentation } from './messagePresentation'
 import type { ContextSummary, ConversationMessage } from './types'
 
