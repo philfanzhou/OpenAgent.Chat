@@ -4,15 +4,12 @@ export interface ConversationUsageSummary {
   available: boolean
   responseCount: number
   unavailableCount: number
-  /** true 表示部分回复尚未上报 usage，合计值包含内容长度估算，展示时应带 ≈。 */
-  estimated: boolean
+  estimatedOutput: number
   usage?: TokenUsage
 }
 
 export function formatTokenUsage(usage?: TokenUsage | null): string {
   if (!usage) return '暂不可用'
-  // 部分运行时（OpenCode ACP）只上报上下文占用 total/prompt，没有输出拆分；
-  // 0 值分段不展示，避免出现"输出 0"。
   const parts: string[] = []
   if (usage.promptTokens > 0) parts.push(`输入 ${formatTokenCount(usage.promptTokens)}`)
   if (usage.completionTokens > 0) parts.push(`输出 ${formatTokenCount(usage.completionTokens)}`)
@@ -20,14 +17,20 @@ export function formatTokenUsage(usage?: TokenUsage | null): string {
   return parts.join(' · ')
 }
 
-/** Context windows cover the provider-reported input plus output total. */
-export function formatContextUsage(
-  usage?: TokenUsage | null,
-  contextLimit?: number,
-): string | undefined {
-  const usedTokens = usage?.totalTokens
-  if (!contextLimit || contextLimit <= 0 || usedTokens == null || usedTokens < 0) return undefined
-  return `${formatTokenCount(usedTokens)} / ${formatTokenCount(contextLimit)} (${Math.min(100, (usedTokens / contextLimit) * 100).toFixed(1)}%)`
+export function formatContextUsage(messages: ConversationMessage[]): string | undefined {
+  const latest = [...messages].reverse().find(isAssistantResponse)
+  const window = latest?.metadata?.contextWindow
+  if (!window?.source || !(window.size > 0 && window.used >= 0)) return undefined
+  return `${formatTokenCount(window.used)} / ${formatTokenCount(window.size)} (${(100 * window.used / window.size).toFixed(1)}%)`
+}
+
+// Older ACP records overloaded prompt and total with window occupancy. Without a
+// breakdown those values are ambiguous and must never inflate conversation totals.
+export function reportedUsage(message: ConversationMessage): TokenUsage | undefined {
+  const usage = message.tokenUsage
+  if (!usage || (usage.completionTokens === 0 && usage.totalTokens === usage.promptTokens
+    && usage.cachedInputTokens == null && usage.reasoningTokens == null)) return undefined
+  return usage
 }
 
 export function formatTokenBreakdown(usage?: TokenUsage | null): string | undefined {
@@ -61,41 +64,27 @@ export function estimateTokens(text: string): number {
 
 export function summarizeConversationUsage(messages: ConversationMessage[]): ConversationUsageSummary {
   const responses = messages.filter(isAssistantResponse)
-  const uniqueResponses = Array.from(new Map(responses.map(message => [message.messageId, message])).values())
-  const withUsage = uniqueResponses.filter(message => message.tokenUsage)
-  if (!uniqueResponses.length) {
-    return { available: false, responseCount: 0, unavailableCount: 0, estimated: false }
-  }
-
-  // 已完成响应取真实值；缺失 usage 的（流式中或未上报）按内容长度估算，
-  // 保证会话进行中面板始终有数值可看，完成后自动收敛为精确值。
-  const usage = withUsage.reduce<TokenUsage>((total, message) => {
-    const current = message.tokenUsage!
-    return {
-      promptTokens: total.promptTokens + current.promptTokens,
-      completionTokens: total.completionTokens + current.completionTokens,
-      totalTokens: total.totalTokens + current.totalTokens,
-    }
-  }, { promptTokens: 0, completionTokens: 0, totalTokens: 0 })
-
-  let estimated = false
+  const uniqueResponses = Array.from(new Map(responses.map(message => [message.traceId || message.messageId, message])).values())
+  const actual: TokenUsage[] = []
+  let estimatedOutput = 0
   for (const message of uniqueResponses) {
-    if (message.tokenUsage) continue
-    const outputEstimate = estimateTokens(message.content)
-    usage.completionTokens += outputEstimate
-    usage.totalTokens += outputEstimate
-    estimated = true
+    const usage = reportedUsage(message)
+    if (usage) actual.push(usage)
+    else estimatedOutput += estimateTokens(message.content)
   }
-
-  usage.cachedInputTokens = sumOptional(withUsage.map(message => message.tokenUsage!.cachedInputTokens))
-  usage.reasoningTokens = sumOptional(withUsage.map(message => message.tokenUsage!.reasoningTokens))
-
+  const usage = actual.reduce<TokenUsage>((total, item) => ({
+    promptTokens: total.promptTokens + item.promptTokens,
+    completionTokens: total.completionTokens + item.completionTokens,
+    totalTokens: total.totalTokens + item.totalTokens,
+  }), { promptTokens: 0, completionTokens: 0, totalTokens: 0 })
+  usage.cachedInputTokens = sumOptional(actual.map(item => item.cachedInputTokens))
+  usage.reasoningTokens = sumOptional(actual.map(item => item.reasoningTokens))
   return {
-    available: true,
+    available: actual.length > 0,
     responseCount: uniqueResponses.length,
-    unavailableCount: uniqueResponses.length - withUsage.length,
-    estimated,
-    usage,
+    unavailableCount: uniqueResponses.length - actual.length,
+    estimatedOutput,
+    usage: actual.length ? usage : undefined,
   }
 }
 
@@ -118,6 +107,7 @@ export function formatCacheHitRate(
   promptTokens?: number | null,
 ): string | undefined {
   if (cachedInputTokens == null || !promptTokens) return undefined
-  const rate = Math.min(100, (cachedInputTokens / promptTokens) * 100)
+  if (cachedInputTokens < 0 || cachedInputTokens > promptTokens) return undefined
+  const rate = (cachedInputTokens / promptTokens) * 100
   return `${rate.toFixed(1)}%`
 }
