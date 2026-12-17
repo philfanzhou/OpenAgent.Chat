@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ResourceOwnershipDialog from '../../shared/ResourceOwnershipDialog.vue'
 import type { useSkillSettings } from './useSkillSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useSkillSettings> }>()
-const { uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, showSkillBindingPicker, skillBindingOptions, isSkillEnabled, toggleSkillBinding, switchSkillEditorMode, saveTextSkill } = props.context
+const { agents, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, showSkillOwnership, skillOwnershipTarget, saveSkillOwnership, switchSkillEditorMode, saveTextSkill } = props.context
 </script>
 
 <template>
@@ -18,8 +19,5 @@ const { uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode
     <template #footer><el-button @click="showSkillTextEditor = false">取消</el-button><el-button type="primary" :loading="uploadingSkill" @click="saveTextSkill">校验并保存 Skill</el-button></template>
   </el-dialog>
 
-  <el-dialog v-model="showSkillBindingPicker" class="editor-dialog" modal-class="editor-overlay" title="选择 Skill" width="min(820px, calc(100vw - 32px))" append-to-body destroy-on-close>
-    <el-table :data="skillBindingOptions" max-height="440" empty-text="还没有可绑定的 Skill"><el-table-column label="名称" min-width="190"><template #default="scope"><strong>{{ scope.row.name || '未命名 Skill' }}</strong><small class="table-subtext">{{ scope.row.skillId }}</small></template></el-table-column><el-table-column label="说明" min-width="240" show-overflow-tooltip><template #default="scope">{{ scope.row.description }}</template></el-table-column><el-table-column label="资源" width="100"><template #default="scope">{{ scope.row.resourceCount || 0 }}</template></el-table-column><el-table-column label="绑定" width="90"><template #default="scope"><el-checkbox :model-value="isSkillEnabled(scope.row.skillId)" @change="toggleSkillBinding(scope.row, Boolean($event))" /></template></el-table-column></el-table>
-    <template #footer><el-button @click="showSkillBindingPicker = false">完成</el-button></template>
-  </el-dialog>
+  <ResourceOwnershipDialog v-model="showSkillOwnership" :agents="agents" :resource-name="skillOwnershipTarget?.name || skillOwnershipTarget?.skillId || ''" :current="skillOwnershipTarget?.agentIds ?? null" @save="saveSkillOwnership" />
 </template>

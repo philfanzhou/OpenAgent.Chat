@@ -1,7 +1,7 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
-import type { AgentConfigEntity, RagInstanceConfig, RagTestResult } from '../../shared/contracts/types'
+import type { AgentConfigEntity, AgentRagInstance, AgentSummary, RagInstanceConfig, RagTestResult } from '../../shared/contracts/types'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { createEmptyRagConfig } from '../../shared/ragConfig'
 import { api } from './api'
@@ -16,12 +16,18 @@ export function createDefaultRag(): RagInstanceConfig {
 interface SettingsOptions {
   selectedAgentId: Ref<string>
   config: Ref<AgentConfigEntity | null>
+  agents: Ref<AgentSummary[]>
+  /** 切换设置页选中的 Agent 并加载它的配置，让其他 Agent 名下的 RAG 也能就地编辑。 */
+  switchToAgent: (agentId: string) => Promise<boolean>
   notifyError: (error: unknown) => void
 }
 
 /**
  * Per-Agent RAG settings state: keeps the RAG instance list, draft editor and
  * enabled bindings, and exposes save/delete/test actions.
+ *
+ * RAG instances stay embedded in the Agent configuration, so there is no generic
+ * RAG yet: the list is grouped by the Agent each instance belongs to.
  */
 export function useRagSettings(options: SettingsOptions) {
   const { config } = options
@@ -33,6 +39,9 @@ export function useRagSettings(options: SettingsOptions) {
   const ragDraft = ref<RagInstanceConfig>(createDefaultRag())
 
   const ragInstances = ref<RagInstanceConfig[]>([])
+
+  // 当前用户可见的全部 Agent 的 RAG 实例，用于按 Agent 分组展示。
+  const allRagInstances = ref<AgentRagInstance[]>([])
 
   const selectedRagIndex = ref(-1)
 
@@ -74,6 +83,42 @@ export function useRagSettings(options: SettingsOptions) {
     showRagEditor.value = true
   }
 
+  async function loadRagInstances(): Promise<void> {
+    try {
+      allRagInstances.value = await api.listRagInstances()
+    } catch (error) {
+      options.notifyError(error)
+    }
+  }
+
+  async function newRagFor(agentId: string): Promise<void> {
+    if (await options.switchToAgent(agentId)) newRag()
+  }
+
+  // 行操作可以落在任意 Agent 的分组里：先切到该 Agent 并加载它的实例，再按 Id 定位。
+  async function locate(agentId: string, instanceId: string): Promise<number> {
+    if (options.selectedAgentId.value !== agentId) await options.switchToAgent(agentId)
+    return ragInstances.value.findIndex(item => item.id === instanceId)
+  }
+
+  async function editRagOf(agentId: string, instanceId: string): Promise<void> {
+    const index = await locate(agentId, instanceId)
+    if (index >= 0) editRag(index)
+  }
+
+  async function testRagRowOf(agentId: string, instanceId: string): Promise<void> {
+    const index = await locate(agentId, instanceId)
+    if (index >= 0) await testRagRow(index)
+  }
+
+  async function deleteRagOf(agentId: string, instanceId: string): Promise<void> {
+    const index = await locate(agentId, instanceId)
+    if (index >= 0) {
+      selectRag(index)
+      await deleteRag()
+    }
+  }
+
   async function saveRag(): Promise<void> {
     const id = ragDraft.value.id.trim()
     if (!options.selectedAgentId.value) {
@@ -103,6 +148,7 @@ export function useRagSettings(options: SettingsOptions) {
       selectRag(existingIndex >= 0 ? existingIndex : ragInstances.value.length - 1)
       showRagEditor.value = false
       ElMessage.success('RAG 配置已保存')
+      await loadRagInstances()
     } catch (error) { options.notifyError(error) }
   }
 
@@ -122,6 +168,7 @@ export function useRagSettings(options: SettingsOptions) {
         rag.instances = rag.instances.filter(item => item.id !== instance.id)
       }
       ElMessage.success('RAG 已移除')
+      await loadRagInstances()
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
     }
@@ -138,5 +185,5 @@ export function useRagSettings(options: SettingsOptions) {
     showRagEditor.value = true
   }
 
-  return { testingRag, showRagEditor, ragDraft, ragInstances, selectedRagIndex, ragResult, ragEnabledText, isRagEnabled, toggleRagBinding, selectRag, newRag, editRag, saveRag, deleteRag, testRag, testRagRow }
+  return { agents: options.agents, selectedAgentId: options.selectedAgentId, testingRag, showRagEditor, ragDraft, ragInstances, allRagInstances, selectedRagIndex, ragResult, ragEnabledText, isRagEnabled, toggleRagBinding, selectRag, newRag, newRagFor, editRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances, saveRag, deleteRag, testRag, testRagRow }
 }

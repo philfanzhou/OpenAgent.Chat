@@ -1,7 +1,6 @@
 import { ElMessage } from 'element-plus'
-import { ref, type Ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import { api } from '../features/agents/api'
-import { api as mcpApi } from '../features/mcp/api'
 import { createDefaultMcp, useMcpSettings } from '../features/mcp/useMcpSettings'
 import { createDefaultLlm, useModelSettings } from '../features/models/useModelSettings'
 import { createDefaultRag, useRagSettings } from '../features/rag/useRagSettings'
@@ -10,10 +9,10 @@ import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { useAgentSettings } from '../features/agents/useAgentSettings'
 import { shouldFallbackAgentSelection } from '../shared/agentSelection'
-import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type ConnectionMode, type McpServerConfig, type SkillCatalogItem } from '../shared/contracts/types'
+import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type ConnectionMode } from '../shared/contracts/types'
 import { createEmptyRagConfig } from '../shared/ragConfig'
 
-export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'rag' | 'role-access'
+export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'role-access' | 'rag'
 
 interface SettingsOptions {
   agents: Ref<AgentSummary[]>
@@ -29,6 +28,9 @@ interface SettingsOptions {
 /**
  * Settings panel state: wires the per-feature settings composables, loads and
  * saves Agent configs, and manages panel and editor visibility.
+ *
+ * MCP 和 Skill 的归属保存在资源自身上，由各 feature 即时保存；这里不再把它们写回
+ * Agent 配置。Agent 配置里的旧绑定列表原样回传，保证尚未归类的资源继续按旧绑定生效。
  */
 export function useSettings(options: SettingsOptions) {
   const runtimeSettings = useRuntimeSettings(options.selectedRuntimeId ?? ref(''), options.notifyError)
@@ -43,33 +45,44 @@ export function useSettings(options: SettingsOptions) {
   const config = ref<AgentConfigEntity | null>(null)
 
   const { llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ selectedLlmProfileId: options.selectedLlmProfileId, notifyError: options.notifyError })
-  const { showMcpEditor, mcpDraft, mcpServers, agentMcpIds, showMcpBindingPicker, mcpBindingOptions, loadingMcpBindingOptions, selectedMcpIndex, boundMcpServers, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, toggleMcpBinding, openMcpBindingPicker, removeMcpBinding, loadMcpProfiles, selectMcp, newMcp, removeMcp, saveMcp } = useMcpSettings({ agentId: () => config.value?.agentId, notifyError: options.notifyError })
-  const { uploadingSkill, skillPackageInput, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, showSkillBindingPicker, skillBindingOptions, loadingSkillBindingOptions, skillCatalog, skillDraft, boundSkills, isSkillEnabled, toggleSkillBinding, openSkillBindingPicker, removeSkillBinding, loadSkillCatalog, chooseSkillPackage, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill } = useSkillSettings({ notifyError: options.notifyError })
-  const { testingRag, showRagEditor, ragDraft, ragInstances, selectedRagIndex, ragResult, ragEnabledText, isRagEnabled, toggleRagBinding, selectRag, newRag, editRag, saveRag, deleteRag, testRag, testRagRow } = useRagSettings({ selectedAgentId: options.selectedAgentId, config, notifyError: options.notifyError })
+  const mcp = useMcpSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
+  const skill = useSkillSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
+  const rag = useRagSettings({
+    selectedAgentId: options.selectedAgentId, config, agents: options.agents,
+    switchToAgent, notifyError: options.notifyError,
+  })
 
   const { savingConfig, showAgentEditor, isNewAgent, createAgent, editAgent, saveConfig } = useAgentSettings({
     config, agents: options.agents, selectedAgentId: options.selectedAgentId, notifyError: options.notifyError,
-    switchSelectedAgent, loadConfig, syncCapabilityDrafts: syncCapabilityDraftsToAgent,
+    switchSelectedAgent, loadConfig,
+    syncCapabilityDrafts: syncCapabilityDraftsToAgent,
   })
 
+  // 只有 RAG 仍内嵌在 Agent 配置里，随「保存 Agent 配置」一起持久化。
   function syncCapabilityDraftsToAgent(): void {
     if (!config.value) return
-    config.value.config.mcp = {
-      enabledServerIds: [...agentMcpIds.value],
-      servers: [],
-    }
-    const catalogIds = new Set(skillCatalog.value.map(item => item.skillId.toLowerCase()))
-    config.value.config.skills = {
-      enabledSkills: [...skillDraft.value.enabledSkills],
-      // Keep only legacy inline instances; catalog Skills are bound by ID.
-      instances: skillDraft.value.instances
-        .filter(item => !catalogIds.has(item.skillId.toLowerCase()))
-        .map(item => ({ ...item })),
-    }
+    const current = config.value.config.rag || createEmptyRagConfig()
     config.value.config.rag = {
-      ...(config.value.config.rag || createEmptyRagConfig()),
-      enabledRagInstanceIds: [...(config.value.config.rag?.enabledRagInstanceIds || [])],
-      instances: ragInstances.value.map(item => ({ ...item })),
+      ...current,
+      enabledRagInstanceIds: [...current.enabledRagInstanceIds],
+      instances: rag.ragInstances.value.map(item => ({ ...item })),
+    }
+  }
+
+  // 归属功能之前内嵌在 Agent 配置里的 MCP/Skill 定义：只能原样保留（Skill 可移除），不能调整归属。
+  const legacyInlineMcpServers = computed(() => config.value?.config.mcp?.servers ?? [])
+  const legacyInlineSkills = computed(() => (config.value?.config.skills.instances ?? [])
+    .filter(item => !skill.skillCatalog.value.some(item2 => item2.skillId.toLowerCase() === item.skillId.toLowerCase())))
+
+  async function removeLegacySkill(skillId: string): Promise<void> {
+    const agentId = config.value?.agentId
+    if (!agentId) return
+    try {
+      await skillApi.deleteSkillPackage(agentId, skillId)
+      await loadConfig(agentId)
+      ElMessage.success('已移除内嵌 Skill')
+    } catch (error) {
+      options.notifyError(error)
     }
   }
 
@@ -110,34 +123,18 @@ export function useSettings(options: SettingsOptions) {
     if (!agentId || agentId === AUTO_AGENT_ID) return false
     const requestId = ++loadConfigRequestSeq
     try {
-      const loadedConfig = await api.getAgentConfig(agentId)
-      if (requestId !== loadConfigRequestSeq) return false
-      const legacyServers = loadedConfig.config.mcp?.servers || []
-      const mcpIds: string[] = []
-      for (const id of [...(loadedConfig.config.mcp?.enabledServerIds || []), ...legacyServers.map(server => server.name)]) {
-        if (!mcpIds.some(existing => existing.toLowerCase() === id.toLowerCase())) mcpIds.push(id)
-      }
-      const [selectedMcps, selectedSkills] = await Promise.all([
-        Promise.all(mcpIds.map(id => mcpApi.getMcpProfile(id).catch(() => null))),
-        Promise.all(loadedConfig.config.skills.enabledSkills.map(id => skillApi.getSkill(id).catch(() => null))),
+      const [loadedConfig] = await Promise.all([
+        api.getAgentConfig(agentId),
+        mcp.loadMcpProfiles(),
+        skill.loadSkillCatalog(),
+        rag.loadRagInstances(),
       ])
       if (requestId !== loadConfigRequestSeq) return false
       config.value = loadedConfig
-      mcpServers.value = selectedMcps.filter((item): item is McpServerConfig => item !== null)
-      skillCatalog.value = selectedSkills.filter((item): item is SkillCatalogItem => item !== null)
-      agentMcpIds.value = mcpIds
-      for (const legacy of legacyServers) {
-        if (!mcpServers.value.some(item => item.name.toLowerCase() === legacy.name.toLowerCase())) mcpServers.value.push(legacy)
-      }
-      skillDraft.value = {
-        enabledSkills: [...config.value.config.skills.enabledSkills],
-        instances: [...skillCatalog.value, ...config.value.config.skills.instances.filter(item => !skillCatalog.value.some(catalog => catalog.skillId.toLowerCase() === item.skillId.toLowerCase()))]
-          .map(item => ({ ...item, enabled: config.value?.config.skills.enabledSkills.includes(item.skillId) ?? item.enabled })),
-      }
       const enabledRagInstanceIds = new Set(config.value.config.rag?.enabledRagInstanceIds || [])
-      ragInstances.value = (config.value.config.rag?.instances || []).map(item => ({ ...item, enabled: enabledRagInstanceIds.size ? enabledRagInstanceIds.has(item.id) : item.enabled }))
-      selectedRagIndex.value = ragInstances.value.length ? 0 : -1
-      if (selectedRagIndex.value >= 0) selectRag(selectedRagIndex.value)
+      rag.ragInstances.value = (config.value.config.rag?.instances || []).map(item => ({ ...item, enabled: enabledRagInstanceIds.size ? enabledRagInstanceIds.has(item.id) : item.enabled }))
+      rag.selectedRagIndex.value = rag.ragInstances.value.length ? 0 : -1
+      if (rag.selectedRagIndex.value >= 0) rag.selectRag(rag.selectedRagIndex.value)
       return true
     } catch (error) {
       if (requestId === loadConfigRequestSeq) options.notifyError(error)
@@ -148,17 +145,20 @@ export function useSettings(options: SettingsOptions) {
   function handleAgentChange(): void {
     loadConfigRequestSeq++
     config.value = null
-    agentMcpIds.value = []
-    mcpServers.value = []
-    mcpBindingOptions.value = []
-    selectedMcpIndex.value = -1
-    skillBindingOptions.value = []
-    skillDraft.value = { enabledSkills: [], instances: [] }
-    ragInstances.value = []
-    selectedRagIndex.value = -1
+    mcp.mcpServers.value = []
+    mcp.showMcpPicker.value = false
+    mcp.showMcpOwnership.value = false
+    mcp.mcpOwnershipTarget.value = null
+    skill.skillCatalog.value = []
+    skill.showSkillPicker.value = false
+    skill.showSkillOwnership.value = false
+    skill.skillOwnershipTarget.value = null
+    rag.ragInstances.value = []
+    rag.allRagInstances.value = []
+    rag.selectedRagIndex.value = -1
   }
 
-  /** 切换选中的 Agent，并清掉上一个 Agent 遗留的能力绑定草稿。 */
+  /** 切换选中的 Agent，并清掉上一个 Agent 遗留的能力草稿。 */
   function switchSelectedAgent(agentId: string): void {
     options.selectedAgentId.value = agentId
     handleAgentChange()
@@ -170,15 +170,25 @@ export function useSettings(options: SettingsOptions) {
     void loadConfig()
   }
 
+  // 切到指定 Agent 并加载它的配置；同一个 Agent 也会重新加载，保证编辑器拿到最新内容。
+  async function switchToAgent(agentId: string): Promise<boolean> {
+    if (options.selectedAgentId.value !== agentId) switchSelectedAgent(agentId)
+    return loadConfig(agentId)
+  }
+
   // Panel lazy load: fetch the data a panel needs when it is opened or selected.
   function loadPanelData(panel: string | number): void {
     if (panel === 'llm') void loadLlmProfiles()
-    if (panel === 'mcp') void loadMcpProfiles()
-    if (panel === 'skill') void loadSkillCatalog()
+    if (panel === 'mcp') void mcp.loadMcpProfiles()
+    if (panel === 'skill') void skill.loadSkillCatalog()
     if (panel === 'agent') {
+      void loadLlmProfiles()
       void loadConfig()
     }
-    if (panel === 'rag') void loadConfig()
+    if (panel === 'rag') {
+      void loadConfig()
+      void rag.loadRagInstances()
+    }
   }
 
   function openSettings(panel: SettingsPanel): void {
@@ -192,124 +202,53 @@ export function useSettings(options: SettingsOptions) {
     loadPanelData(name)
   }
 
+  // 打开 Agent 编辑器前备好模型列表（默认模型下拉）与可见的 MCP/Skill 目录。
+  async function editAgentWithCatalog(agentId: string): Promise<void> {
+    // 模型列表与配置一起就绪，默认模型下拉打开时才有完整选项（能判断默认模型是否已失效）。
+    await Promise.all([loadLlmProfiles(), editAgent(agentId)])
+  }
+
+  async function createAgentWithCatalog(): Promise<void> {
+    await Promise.all([loadLlmProfiles(), createAgent(), mcp.loadMcpProfiles(), skill.loadSkillCatalog()])
+  }
+
   function resetSettings(): void {
     runtimeSettings.reset()
     handleAgentChange()
     llmDraft.value = createDefaultLlm()
     llmProfiles.value = []
-    mcpDraft.value = createDefaultMcp()
-    ragDraft.value = createDefaultRag()
+    mcp.mcpDraft.value = createDefaultMcp()
+    rag.ragDraft.value = createDefaultRag()
     llmResult.value = null
-    ragResult.value = null
+    rag.ragResult.value = null
     showAgentEditor.value = false
     showLlmEditor.value = false
-    showMcpEditor.value = false
-    clearMcpTest()
-    showRagEditor.value = false
+    mcp.showMcpEditor.value = false
+    mcp.clearMcpTest()
+    rag.showRagEditor.value = false
   }
 
   return {
     runtimeSettings,
     showSettings,
     activeSettings,
-    savingConfig,
     refreshingAgents,
     refreshingCatalog,
-    uploadingSkill,
-    testingRag,
     config,
+    llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm,
+    ...mcp,
+    ...skill,
+    ...rag,
+    legacyInlineMcpServers,
+    legacyInlineSkills,
+    removeLegacySkill,
+    savingConfig,
     showAgentEditor,
     isNewAgent,
-    showMcpEditor,
-    showRagEditor,
-    mcpDraft,
-    mcpServers,
-    agentMcpIds,
-    showMcpBindingPicker,
-    mcpBindingOptions,
-    loadingMcpBindingOptions,
-    selectedMcpIndex,
-    skillPackageInput,
-    showSkillTextEditor,
-    skillMarkdownDraft,
-    skillEditorMode,
-    skillEditorName,
-    skillEditorDescription,
-    skillEditorInstructions,
-    editingSkillId,
-    showSkillBindingPicker,
-    skillBindingOptions,
-    loadingSkillBindingOptions,
-    skillCatalog,
-    skillDraft,
-    ragDraft,
-    ragInstances,
-    selectedRagIndex,
-    ragResult,
-    llmProfiles,
-    llmDraft,
-    selectedLlmIndex,
-    llmResult,
-    testingLlm,
-    savingLlm,
-    showLlmEditor,
-    isNewLlm,
-    testingMcp,
-    mcpTestResult,
-    mcpTestTarget,
-    boundMcpServers,
-    boundSkills,
-    ragEnabledText,
-    isSkillEnabled,
-    toggleSkillBinding,
-    toggleMcpBinding,
-    openMcpBindingPicker,
-    openSkillBindingPicker,
-    removeMcpBinding,
-    removeSkillBinding,
-    isRagEnabled,
-    toggleRagBinding,
-    loadLlmProfiles,
-    loadMcpProfiles,
-    loadSkillCatalog,
-    selectLlm,
-    newLlm,
-    editLlm,
-    deleteLlm,
-    saveLlm,
-    testLlm,
-    refreshAgents,
-    refreshCatalog,
-    loadConfig,
-    selectMcp,
-    newMcp,
-    removeMcp,
-    editAgent,
-    chooseSkillPackage,
-    openSkillTextEditor,
-    switchSkillEditorMode,
-    editSkill,
-    uploadSkillPackage,
-    deleteSkillCatalog,
-    saveTextSkill,
-    selectRag,
-    newRag,
-    editRag,
-    saveRag,
-    deleteRag,
-    testRag,
-    testRagRow,
-    createAgent,
-    saveConfig,
-    testMcp,
-    testMcpRow,
-    clearMcpTest,
-    saveMcp,
-    handleAgentChange,
-    selectAgent,
-    openSettings,
-    handleSettingsTabChange,
-    resetSettings,
+    loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm,
+    refreshAgents, refreshCatalog, loadConfig, switchToAgent,
+    editAgent: editAgentWithCatalog,
+    createAgent: createAgentWithCatalog,
+    saveConfig, handleAgentChange, selectAgent, openSettings, handleSettingsTabChange, resetSettings,
   }
-
 }

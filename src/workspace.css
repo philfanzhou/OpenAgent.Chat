@@ -1466,7 +1466,20 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
 .form-help { display: block; margin-top: 6px; color: var(--text-faint); font-size: 12px; line-height: 1.45; }
 .agent-readonly-value { display: flex; min-height: 32px; align-items: center; gap: 10px; color: var(--text-muted); font-size: 11px; }
 
-.binding-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+/* 按-Agent 分组的资源列表（MCP / Skill / RAG 页签） */
+.resource-groups { display: grid; gap: 14px; }
+.resource-group {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+}
+.resource-group-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.resource-group-heading strong { display: block; color: var(--text); font-size: 13px; font-weight: 600; }
+.resource-group-heading small { display: block; margin-top: 4px; color: var(--text-faint); font-size: 12px; }
+
+.binding-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .binding-group {
   min-width: 0;
   padding: 14px;
@@ -1477,7 +1490,8 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
 .binding-group-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding-bottom: 11px; border-bottom: 1px solid var(--border); }
 .binding-group-heading strong { display: block; color: var(--text); font-size: 13px; font-weight: 600; }
 .binding-group-heading small { display: block; margin-top: 4px; color: var(--text-faint); font-size: 12px; }
-.binding-list { display: grid; gap: 7px; padding-top: 10px; }
+.binding-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 7px; padding-top: 10px; }
+.binding-subheading { padding-top: 12px; color: var(--text-faint); font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
 .binding-item { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 8px; border-radius: var(--r-sm); background: var(--bg); }
 .binding-check-item { cursor: pointer; }
 .binding-icon { width: 26px; height: 26px; }

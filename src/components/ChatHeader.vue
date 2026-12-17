@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { resolveAgentDefaultModel } from '../shared/agentDefaultModel'
 import { AUTO_AGENT_ID, type AgentSummary, type RuntimeProfile, type ModelChoice } from '../types'
 
 const props = defineProps<{
@@ -36,6 +37,12 @@ const selectedLlm = computed({
   get: () => props.selectedLlmProfileId,
   set: value => emit('update:selectedLlmProfileId', value),
 })
+// 留空表示跟随 Agent 的默认模型：选项上直接标出它是哪一条。
+const agentDefaultModelLabel = computed(() => {
+  const id = resolveAgentDefaultModel(activeAgent.value, props.llmProfiles)
+  const name = id ? props.llmProfiles.find(profile => profile.id === id)?.name || id : ''
+  return name ? `Agent 默认模型 · ${name}` : 'Agent 默认模型'
+})
 function onCommand(command: string) {
   if (command === 'refresh') emit('refresh-agents')
   else if (command === 'theme') emit('toggle-theme')
@@ -56,8 +63,8 @@ function onCommand(command: string) {
         <el-option v-if="props.allowAuto" label="Auto · 意图路由" :value="AUTO_AGENT_ID" />
         <el-option v-for="agent in props.agents" :key="agent.agentId" :label="agent.name || agent.agentId" :value="agent.agentId" />
       </el-select>
-      <el-select v-model="selectedLlm" :empty-values="[null, undefined]" aria-label="选择模型连接" :title="props.llmProfiles.find(p => p.id === selectedLlm)?.name || 'Agent 默认模型'" class="agent-select" placeholder="选择模型连接">
-        <el-option label="Agent 默认模型" value="" />
+      <el-select v-model="selectedLlm" :empty-values="[null, undefined]" aria-label="选择模型连接" :title="props.llmProfiles.find(p => p.id === selectedLlm)?.name || agentDefaultModelLabel" class="agent-select" placeholder="选择模型连接">
+        <el-option :label="agentDefaultModelLabel" value="" />
         <el-option v-for="profile in props.llmProfiles" :key="profile.id" :label="`${profile.name || profile.id} · ${profile.modelId}`" :value="profile.id" />
       </el-select>
       <el-button circle class="secondary-action" :loading="props.refreshingAgents" aria-label="刷新 Agent 列表" title="刷新 Agent 列表" @click="emit('refresh-agents')">↻</el-button>

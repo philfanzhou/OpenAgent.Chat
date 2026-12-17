@@ -5,21 +5,23 @@ import ModelSettingsPanel from '../features/models/ModelSettingsPanel.vue'
 import ModelSettingsEditors from '../features/models/ModelSettingsEditors.vue'
 import McpSettingsPanel from '../features/mcp/McpSettingsPanel.vue'
 import McpSettingsEditors from '../features/mcp/McpSettingsEditors.vue'
+import McpAgentPicker from '../features/mcp/McpAgentPicker.vue'
 import SkillSettingsPanel from '../features/skills/SkillSettingsPanel.vue'
 import SkillSettingsEditors from '../features/skills/SkillSettingsEditors.vue'
+import SkillAgentPicker from '../features/skills/SkillAgentPicker.vue'
 import RagSettingsPanel from '../features/rag/RagSettingsPanel.vue'
 import RagSettingsEditors from '../features/rag/RagSettingsEditors.vue'
 import HealthCheckPanel from '../components/HealthCheckPanel.vue'
 import RoleAccessPanel from '../features/role-access/RoleAccessPanel.vue'
 import type { SettingsDialogContext } from './settings.types'
 const props = defineProps<{ context: SettingsDialogContext; managementEnabled: boolean }>()
-const { connectionMode, routerUrl, engineUrl, tenantId, statusText, authConfig, currentUser, agents, activeEndpointLabel, activeEndpointHost, connect, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, config, showAgentEditor, isNewAgent, loadingMcpBindingOptions, loadingSkillBindingOptions, ragInstances, boundMcpServers, boundSkills, openMcpBindingPicker, openSkillBindingPicker, removeMcpBinding, removeSkillBinding, isRagEnabled, toggleRagBinding, refreshAgents, editAgent, createAgent, saveConfig, openSettings, handleSettingsTabChange } = props.context
+const { connectionMode, routerUrl, engineUrl, tenantId, statusText, authConfig, currentUser, agents, activeEndpointLabel, activeEndpointHost, connect, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, config, showAgentEditor, isNewAgent, llmProfiles, ownedMcpServers, genericServers, ownedSkills, genericSkills, legacyInlineMcpServers, legacyInlineSkills, ragInstances, currentAgentId, openMcpPicker, openSkillPicker, addMcpToAgent, removeMcpFromAgent, addSkillToAgent, removeSkillFromAgent, newMcp, openSkillTextEditor, removeLegacySkill, isRagEnabled, toggleRagBinding, refreshAgents, editAgent, createAgent, saveConfig, openSettings, handleSettingsTabChange } = props.context
 </script>
 <template>
   <el-dialog v-model="showSettings" class="settings-dialog" modal-class="settings-overlay" width="min(1180px, calc(100vw - 40px))" top="3vh" :close-on-click-modal="false" destroy-on-close>
     <template #header>
       <div class="settings-header"><div><span class="eyebrow">OPENAGENT CONTROL PLANE</span><h2>工作台设置</h2></div><span class="settings-endpoint">{{ activeEndpointLabel }} · {{ activeEndpointHost }}</span></div>
-</template>
+    </template>
     <div class="settings-body">
       <el-tabs v-model="activeSettings" tab-position="left" class="settings-tabs" @tab-change="handleSettingsTabChange">
         <el-tab-pane label="连接" name="gateway">
@@ -61,7 +63,7 @@ const { connectionMode, routerUrl, engineUrl, tenantId, statusText, authConfig, 
           <SkillSettingsPanel :context="props.context" />
         </el-tab-pane>
         <el-tab-pane label="Agent 配置" v-if="managementEnabled" name="agent">
-          <section class="settings-section"><div class="section-heading"><div><span class="eyebrow">AGENT CONFIGURATION</span><h3>Agent 配置</h3><p>Agent 只维护指令、运行边界和能力绑定；模型在每次执行时独立选择。</p></div><div class="section-actions"><el-button @click="refreshAgents" :loading="refreshingAgents">刷新 Agent</el-button><el-button type="primary" plain @click="createAgent">新增 Agent</el-button></div></div>
+          <section class="settings-section"><div class="section-heading"><div><span class="eyebrow">AGENT CONFIGURATION</span><h3>Agent 配置</h3><p>Agent 维护指令、运行边界、默认模型，以及它可以使用的 MCP、Skill 与 RAG。没有指定 Agent 的 MCP 和 Skill 是通用资源。</p></div><div class="section-actions"><el-button @click="refreshAgents" :loading="refreshingAgents">刷新 Agent</el-button><el-button type="primary" plain @click="createAgent">新增 Agent</el-button></div></div>
             <div class="agent-card-grid"><article v-for="agent in agents" :key="agent.agentId" class="agent-card"><h4>{{ agent.name || agent.agentId }}</h4><p>{{ agent.description || agent.agentId }}</p><div class="agent-card-meta"><span>{{ agent.currentVersion || '未发布' }}</span></div><el-button type="primary" plain @click="editAgent(agent.agentId)">编辑配置</el-button></article><button class="agent-card agent-card-add" @click="createAgent"><span>＋</span><strong>新增 Agent</strong><small>创建 Agent 配置</small></button><div v-if="!agents.length" class="resource-empty">还没有 Agent</div></div>
           </section>
         </el-tab-pane>
@@ -70,7 +72,7 @@ const { connectionMode, routerUrl, engineUrl, tenantId, statusText, authConfig, 
             :key="JSON.stringify([activeEndpointHost, currentUser.tenantId, currentUser.userId])"
             @access-changed="props.context.refreshAgents(false)" />
         </el-tab-pane>
-        <el-tab-pane label="RAG 绑定" v-if="managementEnabled" name="rag">
+        <el-tab-pane label="RAG 配置" v-if="managementEnabled" name="rag">
           <RagSettingsPanel :context="props.context" />
         </el-tab-pane>
       </el-tabs>
@@ -78,14 +80,42 @@ const { connectionMode, routerUrl, engineUrl, tenantId, statusText, authConfig, 
   </el-dialog>
   <ModelSettingsEditors :context="props.context" />
   <McpSettingsEditors :context="props.context" />
+  <McpAgentPicker :context="props.context" />
   <SkillSettingsEditors :context="props.context" />
+  <SkillAgentPicker :context="props.context" />
   <RagSettingsEditors :context="props.context" />
-  <AgentEditor v-model="showAgentEditor" :config="config" :is-new-agent="isNewAgent"
+  <AgentEditor v-model="showAgentEditor" :config="config" :is-new-agent="isNewAgent" :model-options="llmProfiles"
     :saving-config="savingConfig" @save="saveConfig">
         <div class="binding-groups">
-          <article class="binding-group"><div class="binding-group-heading"><div><strong>MCP</strong><small>通过选择窗口绑定 MCP，当前仅显示已绑定项</small></div><el-button link type="primary" :loading="loadingMcpBindingOptions" @click="openMcpBindingPicker">选择 MCP</el-button></div><div v-if="boundMcpServers.length" class="binding-list"><div v-for="server in boundMcpServers" :key="server.name" class="binding-item"><span class="binding-icon mcp-avatar">M</span><div><strong>{{ server.name }}</strong><small>{{ server.type }} · {{ server.url || '配置不存在' }}</small></div><el-button link type="danger" @click="removeMcpBinding(server.name)">移除</el-button></div></div><div v-else class="binding-empty">尚未绑定 MCP，请点击“选择 MCP”。</div></article>
-          <article class="binding-group"><div class="binding-group-heading"><div><strong>Skill</strong><small>通过选择窗口绑定 Skill，当前仅显示已绑定项</small></div><el-button link type="primary" :loading="loadingSkillBindingOptions" @click="openSkillBindingPicker">选择 Skill</el-button></div><div v-if="boundSkills.length" class="binding-list"><div v-for="skill in boundSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}</small></div><el-button link type="danger" @click="removeSkillBinding(skill.skillId)">移除</el-button></div></div><div v-else class="binding-empty">尚未绑定 Skill，请点击“选择 Skill”。</div></article>
-          <article class="binding-group"><div class="binding-group-heading"><div><strong>RAG</strong><small>知识检索数据源</small></div><el-button link type="primary" @click="showAgentEditor = false; openSettings('rag')">管理 RAG</el-button></div><div v-if="ragInstances.length" class="binding-list"><label v-for="rag in ragInstances" :key="rag.id" class="binding-item binding-check-item"><span class="binding-icon rag-avatar">R</span><div><strong>{{ rag.name || rag.id }}</strong><small>{{ rag.type }} · {{ rag.collectionName || '默认数据集' }}</small></div><el-checkbox :model-value="isRagEnabled(rag.id)" @change="toggleRagBinding(rag, Boolean($event))" /></label></div><div v-else class="binding-empty">还没有 RAG，去 RAG 表格中新增。</div></article>
+          <article class="binding-group">
+            <div class="binding-group-heading"><div><strong>MCP</strong><small>专属的只对这个 Agent 可用，通用的对所有 Agent 可用；调整后立即保存。</small></div>
+              <div v-if="!isNewAgent" class="section-actions"><el-button link type="primary" @click="openMcpPicker">添加 MCP</el-button><el-button link type="primary" @click="newMcp([currentAgentId])">新建 MCP</el-button></div></div>
+            <div v-if="isNewAgent" class="binding-empty">保存 Agent 后可以配置 MCP。</div>
+            <template v-else>
+              <div v-if="ownedMcpServers.length" class="binding-subheading">专属</div>
+              <div v-if="ownedMcpServers.length" class="binding-list"><div v-for="server in ownedMcpServers" :key="server.name" class="binding-item"><span class="binding-icon mcp-avatar">M</span><div><strong>{{ server.name }}</strong><small>{{ server.url || '配置不存在' }}</small></div><el-button link type="danger" @click="removeMcpFromAgent(server)">移除</el-button></div></div>
+              <div v-if="genericServers.length" class="binding-subheading">通用</div>
+              <div v-if="genericServers.length" class="binding-list"><div v-for="server in genericServers" :key="server.name" class="binding-item"><span class="binding-icon mcp-avatar">M</span><div><strong>{{ server.name }}</strong><small>{{ server.url || '配置不存在' }}</small></div><el-button link type="primary" @click="addMcpToAgent(server)">转为专属</el-button></div></div>
+              <div v-if="legacyInlineMcpServers.length" class="binding-subheading">内嵌（存量）</div>
+              <div v-if="legacyInlineMcpServers.length" class="binding-list"><div v-for="server in legacyInlineMcpServers" :key="server.name" class="binding-item"><span class="binding-icon mcp-avatar">M</span><div><strong>{{ server.name }}</strong><small>{{ server.url }}</small></div><el-tag size="small" type="info" effect="plain">存量</el-tag></div></div>
+              <div v-if="!ownedMcpServers.length && !genericServers.length && !legacyInlineMcpServers.length" class="binding-empty">还没有可用的 MCP。</div>
+            </template>
+          </article>
+          <article class="binding-group">
+            <div class="binding-group-heading"><div><strong>Skill</strong><small>专属的只对这个 Agent 可用，通用的对所有 Agent 可用；调整后立即保存。</small></div>
+              <div v-if="!isNewAgent" class="section-actions"><el-button link type="primary" @click="openSkillPicker">添加 Skill</el-button><el-button link type="primary" @click="openSkillTextEditor(currentAgentId)">新建 Skill</el-button></div></div>
+            <div v-if="isNewAgent" class="binding-empty">保存 Agent 后可以配置 Skill。</div>
+            <template v-else>
+              <div v-if="ownedSkills.length" class="binding-subheading">专属</div>
+              <div v-if="ownedSkills.length" class="binding-list"><div v-for="skill in ownedSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}</small></div><el-button link type="danger" @click="removeSkillFromAgent(skill)">移除</el-button></div></div>
+              <div v-if="genericSkills.length" class="binding-subheading">通用</div>
+              <div v-if="genericSkills.length" class="binding-list"><div v-for="skill in genericSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}</small></div><el-button link type="primary" @click="addSkillToAgent(skill)">转为专属</el-button></div></div>
+              <div v-if="legacyInlineSkills.length" class="binding-subheading">内嵌（存量）</div>
+              <div v-if="legacyInlineSkills.length" class="binding-list"><div v-for="skill in legacyInlineSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}</small></div><el-tag size="small" type="info" effect="plain">存量</el-tag><el-button link type="danger" @click="removeLegacySkill(skill.skillId)">移除</el-button></div></div>
+              <div v-if="!ownedSkills.length && !genericSkills.length && !legacyInlineSkills.length" class="binding-empty">还没有可用的 Skill。</div>
+            </template>
+          </article>
+          <article class="binding-group"><div class="binding-group-heading"><div><strong>RAG</strong><small>知识检索数据源，随 Agent 配置一起保存</small></div><el-button link type="primary" @click="showAgentEditor = false; openSettings('rag')">管理 RAG</el-button></div><div v-if="ragInstances.length" class="binding-list"><label v-for="rag in ragInstances" :key="rag.id" class="binding-item binding-check-item"><span class="binding-icon rag-avatar">R</span><div><strong>{{ rag.name || rag.id }}</strong><small>{{ rag.type }} · {{ rag.collectionName || '默认数据集' }}</small></div><el-checkbox :model-value="isRagEnabled(rag.id)" @change="toggleRagBinding(rag, Boolean($event))" /></label></div><div v-else class="binding-empty">还没有 RAG，去 RAG 配置中新增。</div></article>
         </div>
   </AgentEditor>
 </template>

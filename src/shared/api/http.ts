@@ -200,10 +200,11 @@ export async function request<T>(path: string, init: RequestInit = {}, timeoutMs
   return await response.json() as T
 }
 
-/** 单文件 multipart 上传（'file' 字段）。 */
-export function uploadForm<T>(path: string, file: File): Promise<T> {
+/** 单文件 multipart 上传（'file' 字段），可附带少量文本字段。 */
+export function uploadForm<T>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
   const form = new FormData()
   form.set('file', file, file.name)
+  for (const [key, value] of Object.entries(fields)) form.set(key, value)
   // 上传大附件耗时波动大，给 10 分钟超时。
   return request<T>(path, { method: 'POST', body: form }, UPLOAD_TIMEOUT_MS)
 }
