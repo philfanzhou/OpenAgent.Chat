@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { getTenantId, AUTH_FAILURE_EVENT, setSessionContext } from '../shared/api/http'
 import { useAuthentication } from './useAuthentication'
-import type { AuthConfig, CurrentUserContext } from '../shared/contracts/types'
+import type { AuthSession, CurrentUserContext } from '../shared/contracts/types'
 
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn() } }))
 
-const config: AuthConfig = { mode: 'JwtBearer', authenticated: false }
+const config: AuthSession = { mode: 'JwtBearer', authenticated: false }
 const session = { ...config, authenticated: true, csrf: 'csrf-value' }
 const user = { isAuthenticated: true, userId: 'admin', tenantId: 'tenant-1' }
 
@@ -47,8 +47,8 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
-describe('BFF authentication', () => {
-  it('removes pre-migration credentials and starts SSO via the BFF', async () => {
+describe('server authentication', () => {
+  it('removes pre-migration credentials and starts SSO via the server', async () => {
     sessionStorage.setItem('openagent.auth.access-token', 'legacy')
     sessionStorage.setItem('openagent.auth.refresh-token', 'legacy')
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(config))
@@ -60,7 +60,7 @@ describe('BFF authentication', () => {
     expect(sessionStorage.length).toBe(0)
     expect(options.loadWorkspace).not.toHaveBeenCalled()
     await state.loginWithOidc()
-    expect(fetchMock).toHaveBeenLastCalledWith('/bff/login', expect.objectContaining({ method: 'POST' }))
+    expect(fetchMock).toHaveBeenLastCalledWith('/auth/login', expect.objectContaining({ method: 'POST' }))
     expect(window.location.assign).toHaveBeenCalledWith('https://sso.example/authorize')
   })
 
@@ -81,7 +81,7 @@ describe('BFF authentication', () => {
     expect(options.currentUser.value).toEqual(user)
     state.returnToWorkspace()
     await state.logout()
-    expect(fetchMock).toHaveBeenLastCalledWith('/bff/logout', expect.objectContaining({ method: 'POST' }))
+    expect(fetchMock).toHaveBeenLastCalledWith('/auth/logout', expect.objectContaining({ method: 'POST' }))
     expect(options.cancelStreams).toHaveBeenCalledWith('logout')
     expect(options.currentUser.value).toBeNull()
     expect(getTenantId()).toBe('')
@@ -112,12 +112,12 @@ describe('BFF authentication', () => {
     expect(localStorage.length).toBe(0)
   })
 
-  it('allows retry after the BFF is unavailable', async () => {
+  it('allows retry after the server is unavailable', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Network unavailable')))
     const { state, options } = authentication()
     await state.initializeAuthentication()
     expect(state.authView.value).toBe('login')
-    expect(state.authConfig.value).toBeNull()
+    expect(state.authSession.value).toBeNull()
     expect(state.authError.value).toContain('重试')
     expect(options.loadWorkspace).not.toHaveBeenCalled()
   })

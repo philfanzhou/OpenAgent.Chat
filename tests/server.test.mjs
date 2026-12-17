@@ -1,17 +1,16 @@
 import { generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import express from 'express'
-import { createApp } from '../app.mjs'
-import { readConfig } from '../config.mjs'
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 
 const origin = 'https://chat.example'
 const headers = { origin, 'x-openagent-request': '1' }
 const post = { method: 'POST', headers }
 const cleanup = []
 afterEach(() => {
-  vi.restoreAllMocks()
   while (cleanup.length) cleanup.pop()()
 })
 
@@ -29,17 +28,39 @@ function jwt(claims) {
   return data + '.' + sign('sha256', Buffer.from(data), privateKey).toString('base64url')
 }
 
+async function startHost(env, dev = false) {
+  const child = spawn('dotnet', ['tests/Host/bin/Debug/net10.0/Host.dll'], {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
+      ASPNETCORE_ENVIRONMENT: dev ? 'Development' : 'Production', ...env },
+  })
+  cleanup.push(() => child.stdin.end())
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  let error = ''
+  child.stderr.on('data', chunk => { error += chunk })
+  async function read(prefix) {
+    for (;;) {
+      const { value, done } = await lines.next()
+      if (done) throw new Error(error || 'Host exited')
+      if (value.startsWith(prefix)) return value.slice(prefix.length)
+    }
+  }
+  const base = await read('LISTEN ')
+  async function advance(seconds) {
+    child.stdin.write(seconds + '\n')
+    await read('ADVANCED')
+  }
+  return { base, advance }
+}
+
 async function setup(basic = false) {
   const provider = express()
   const router = express()
   const issuer = await listen(provider)
   const upstream = await listen(router)
-  const { app, close } = createApp(readConfig({
+  const { base, advance } = await startHost({
     PUBLIC_ORIGIN: basic ? 'http://localhost:5173' : origin, ROUTER_URL: upstream,
     DEV_BASIC: String(basic), OIDC_ISSUER: issuer, OIDC_CLIENT_ID: 'chat', OIDC_CLIENT_SECRET: 'server-secret',
-  }, basic))
-  cleanup.push(close)
-  const base = await listen(app)
+  }, basic)
   const call = (path, init = {}) => fetch(base + path, { headers, redirect: 'manual', ...init })
   const grants = []
   const revoked = []
@@ -57,7 +78,7 @@ async function setup(basic = false) {
   provider.post('/token', (req, res) => {
     const body = req.body
     grants.push(body)
-    if (req.headers.authorization !== 'Basic ' + Buffer.from('chat:server%2Dsecret').toString('base64')) return res.sendStatus(401)
+    if (req.headers.authorization !== 'Basic ' + Buffer.from('chat:server-secret').toString('base64')) return res.sendStatus(401)
     if (body.grant_type === 'refresh_token') {
       if (body.refresh_token !== 'refresh-alice') return res.status(400).json({ error: 'invalid_grant' })
       return res.json({ token_type: 'Bearer', access_token: 'renewed', expires_in: 3600, refresh_token: 'rotated' })
@@ -77,45 +98,45 @@ async function setup(basic = false) {
   })
 
   async function begin() {
-    const response = await call('/bff/login', post)
+    const response = await call('/auth/login', post)
     expect(response.status).toBe(200)
     const url = new URL((await response.json()).url)
     params = url.searchParams
     expect(url.href).not.toContain('server-secret')
     expect(params.get('code_challenge_method')).toBe('S256')
-    expect(params.get('redirect_uri')).toBe(origin + '/bff/callback')
+    expect(params.get('redirect_uri')).toBe(origin + '/auth/callback')
     const cookie = response.headers.get('set-cookie').split(';')[0]
-    return (code, state = params.get('state')) => call('/bff/callback?code=' + code + '&state=' + state, { headers: { cookie } })
+    return (code, state = params.get('state')) => call('/auth/callback?code=' + code + '&state=' + state, { headers: { cookie } })
   }
   async function login(code = 'alice') {
     const callback = await begin()
     const response = await callback(code)
     expect(response.headers.get('location')).toBe('/#/workspace')
     const value = response.headers.getSetCookie().find(item => item.startsWith('__Host-openagent='))
-    expect(value).toMatch(/Path=\/; Expires=.*; HttpOnly; Secure; SameSite=Lax/)
+    for (const flag of ['path=/', 'expires=', 'httponly', 'secure', 'samesite=lax']) expect(value.toLowerCase()).toContain(flag)
     expect(value).not.toContain('access-')
     const cookie = value.split(';')[0]
-    const status = await call('/api/v1/auth/config', { headers: { ...headers, cookie } })
+    const status = await call('/auth/session', { headers: { ...headers, cookie } })
     expect(status.headers.get('cache-control')).toBe('no-store')
     const result = await status.json()
     expect(result).toEqual({ authenticated: true, mode: 'JwtBearer', csrf: expect.any(String) })
     return { ...headers, cookie, 'x-csrf-token': result.csrf }
   }
-  return { router, call, begin, login, grants, revoked }
+  return { router, call, begin, login, grants, revoked, advance }
 }
 
-describe('BFF', () => {
-  it('rejects insecure public origins, non-local HTTP issuers and production Basic', () => {
+describe('server', () => {
+  it('rejects insecure public origins, non-local HTTP issuers and production Basic', async () => {
     const env = { PUBLIC_ORIGIN: origin, ROUTER_URL: 'http://router:5001', OIDC_ISSUER: 'https://sso.example', OIDC_CLIENT_ID: 'chat' }
-    expect(() => readConfig({ ...env, PUBLIC_ORIGIN: 'http://chat.example' })).toThrow()
-    expect(() => readConfig({ ...env, OIDC_ISSUER: 'http://sso.example' })).toThrow()
-    expect(() => readConfig({ ...env, DEV_BASIC: 'true' })).toThrow()
+    await expect(startHost({ ...env, PUBLIC_ORIGIN: 'http://chat.example' })).rejects.toThrow(/Invalid/)
+    await expect(startHost({ ...env, OIDC_ISSUER: 'http://sso.example' })).rejects.toThrow(/Invalid/)
+    await expect(startHost({ ...env, DEV_BASIC: 'true' })).rejects.toThrow(/Invalid/)
   })
 
   it('binds a one-use callback to state, nonce, PKCE and the issuer signing key', async () => {
     const { call, begin, grants } = await setup()
     const callback = await begin()
-    expect((await call('/bff/callback?code=alice')).headers.get('location')).toContain('loginError')
+    expect((await call('/auth/callback?code=alice')).headers.get('location')).toContain('loginError')
     expect((await callback('alice', 'wrong')).headers.get('location')).toContain('loginError')
     expect((await callback('alice')).headers.get('location')).toContain('loginError')
     expect(grants).toHaveLength(0)
@@ -129,8 +150,8 @@ describe('BFF', () => {
 
   it('enforces CSRF checks before login, proxy and logout, and isolates users', async () => {
     const { router, login, call } = await setup()
-    expect((await call('/bff/login', { method: 'POST', headers: { origin } })).status).toBe(403)
-    expect((await call('/bff/login', { method: 'POST', headers: { ...headers, origin: 'https://evil.example' } })).status).toBe(403)
+    expect((await call('/auth/login', { method: 'POST', headers: { origin } })).status).toBe(403)
+    expect((await call('/auth/login', { method: 'POST', headers: { ...headers, origin: 'https://evil.example' } })).status).toBe(403)
     expect((await call('/api/v1/agent/me')).status).toBe(401)
     const alice = await login()
     const bob = await login('bob')
@@ -139,7 +160,7 @@ describe('BFF', () => {
       res.json({ name: req.headers.authorization === 'Bearer access-alice' ? 'alice' : 'bob',
         tenant: req.headers['x-tenant-id'], cookie: req.headers.cookie, csrf: req.headers['x-csrf-token'] })
     })
-    for (const path of ['/bff/logout', '/api/v1/agent/chat/stream']) {
+    for (const path of ['/auth/logout', '/api/v1/agent/chat/stream']) {
       expect((await call(path, { method: 'POST', headers: { ...alice, origin: 'https://other.example' } })).status).toBe(403)
       expect((await call(path, { method: 'POST', headers: { ...alice, cookie: bob.cookie } })).status).toBe(401)
     }
@@ -147,38 +168,52 @@ describe('BFF', () => {
     expect(result.headers.has('set-cookie')).toBe(false)
     expect(await result.json()).toEqual({ name: 'alice' })
     expect(await (await call('/api/v1/agent/me', { headers: bob })).json()).toEqual({ name: 'bob' })
-    expect((await call('/api/v1/auth/password/token', { method: 'POST', headers: alice })).status).toBe(404)
+    expect((await call('/auth/login/password', { method: 'POST', headers: alice })).status).toBe(404)
+  })
+
+  it('keeps the renewed session when an older request returns 401', async () => {
+    const { advance, router, login, call } = await setup()
+    const auth = await login()
+    const started = Promise.withResolvers()
+    router.post('/api/v1/agent/old', (req, res) => started.resolve(res))
+    router.get('/ready', (req, res) => res.sendStatus(req.headers.authorization === 'Bearer renewed' ? 200 : 401))
+    const pending = call('/api/v1/agent/old', { method: 'POST', headers: auth })
+    const old = await started.promise
+    await advance(105)
+    expect((await call('/ready', { headers: auth })).status).toBe(200)
+    old.sendStatus(401)
+    expect((await pending).status).toBe(409)
+    expect((await call('/ready', { headers: auth })).status).toBe(200)
   })
 
   it('serializes concurrent renewals, revokes the rotated refresh token and invalidates logout immediately', async () => {
-    const { router, login, call, grants, revoked } = await setup()
+    const { advance, router, login, call, grants, revoked } = await setup()
     const auth = await login()
     router.get('/ready', (req, res) => res.sendStatus(req.headers.authorization === 'Bearer renewed' ? 200 : 401))
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 105_000)
+    await advance(105)
     const results = await Promise.all([1, 2, 3].map(() => call('/ready', { headers: auth })))
     expect(results.map(r => r.status)).toEqual([200, 200, 200])
     expect(grants.map(item => item.grant_type)).toEqual(['authorization_code', 'refresh_token'])
-    const response = await call('/bff/logout', { method: 'POST', headers: auth })
-    expect(response.headers.get('set-cookie')).toContain('Expires=Thu, 01 Jan 1970')
+    const response = await call('/auth/logout', { method: 'POST', headers: auth })
+    expect(response.headers.get('set-cookie')).toMatch(/expires=Thu, 01 Jan 1970/i)
     const { url } = await response.json()
     expect(new URL(url).pathname).toBe('/logout')
     expect(url).not.toContain('id_token')
     expect(revoked).toEqual(['rotated'])
     const cookie = response.headers.getSetCookie().find(item => item.startsWith('__Host-openagent-reauth=')).split(';')[0]
-    const next = await call('/bff/login', { method: 'POST', headers: { ...headers, cookie } })
+    const next = await call('/auth/login', { method: 'POST', headers: { ...headers, cookie } })
     expect(new URL((await next.json()).url).searchParams.get('prompt')).toBe('login')
     expect((await call('/ready', { headers: auth })).status).toBe(401)
   })
 
   it('fails closed on refresh rejection and expires idle sessions without touching Router', async () => {
-    const { login, call, grants } = await setup()
+    const { advance, login, call, grants } = await setup()
     const rejected = await login('bob')
     const expired = await login()
-    const now = Date.now()
-    const time = vi.spyOn(Date, 'now').mockReturnValue(now + 125_000)
+    await advance(125)
     expect((await call('/ready', { headers: rejected })).status).toBe(401)
     expect((await call('/ready', { headers: rejected })).status).toBe(401)
-    time.mockReturnValue(now + 9 * 3600_000)
+    await advance(9 * 3600)
     expect((await call('/ready', { headers: expired })).status).toBe(401)
     expect(grants).toHaveLength(3)
   })
@@ -245,7 +280,7 @@ describe('BFF', () => {
     expect([...new Uint8Array(await download.arrayBuffer())]).toEqual([0, 255])
   })
 
-  it('downloads a public share from the same origin without a BFF session', async () => {
+  it('downloads a public share from the same origin without a server session', async () => {
     const { router, call } = await setup()
     const link = '/api/v1/share/6db30b95-914d-40a5-bdab-8c4b184a214c'
     let available = true
@@ -265,12 +300,20 @@ describe('BFF', () => {
     expect(revoked.headers.get('cache-control')).toBe('no-store')
   })
 
-  it('keeps the local Basic credential in the BFF', async () => {
+  it('keeps the local Basic credential in the server', async () => {
     const { router, call } = await setup(true)
-    router.post('/api/v1/auth/password/token', (req, res) => res.json({ access_token: 'private', token_type: 'Basic' }))
-    router.get('/ready', (req, res) => res.sendStatus(req.headers.authorization === 'Basic private' ? 200 : 401))
+    const expected = 'Basic ' + Buffer.from('dev:dev').toString('base64')
+    router.get('/api/v1/agent/me', (req, res) => req.headers.authorization === expected
+      ? res.json({ isAuthenticated: true, userId: 'dev' }) : res.set('Retry-After', '30').sendStatus(401))
+    router.get('/ready', (req, res) => res.sendStatus(req.headers.authorization === expected ? 200 : 401))
     const local = { ...headers, origin: 'http://localhost:5173' }
-    const response = await call('/api/v1/auth/password/token', {
+    const denied = await call('/auth/login/password', {
+      method: 'POST', body: JSON.stringify({ username: 'dev', password: 'wrong' }), headers: { ...local, 'content-type': 'application/json' },
+    })
+    expect(denied.status).toBe(401)
+    expect(denied.headers.get('retry-after')).toBe('30')
+    expect(denied.headers.has('set-cookie')).toBe(false)
+    const response = await call('/auth/login/password', {
       method: 'POST', body: JSON.stringify({ username: 'dev', password: 'dev' }), headers: { ...local, 'content-type': 'application/json' },
     })
     const result = await response.json()

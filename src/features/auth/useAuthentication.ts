@@ -4,7 +4,7 @@ import { ApiError, AUTH_FAILURE_EVENT, setSessionContext } from '../../shared/ap
 import { HEALTH_CHECK_CACHE_KEY } from '../../shared/sessionStorageKeys'
 import { api } from './api'
 import { clearLegacyAuth, LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from './auth'
-import type { AuthConfig, CurrentUserContext } from '../../shared/contracts/types'
+import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
 
 export interface AuthenticationOptions {
   health: (path: '/health' | '/ready') => Promise<void>
@@ -20,7 +20,7 @@ const returnKey = 'openagent.login.return'
 
 export function useAuthentication(options: AuthenticationOptions) {
   const statusText = ref('未连接')
-  const authConfig = ref<AuthConfig | null>(null)
+  const authSession = ref<AuthSession | null>(null)
   const authLoading = ref(false)
   const authView = ref<'restoring' | 'login' | 'workspace' | 'forbidden'>('restoring')
   const authError = ref('')
@@ -36,7 +36,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     void options.cancelStreams('logout')
     setSessionContext()
     sessionStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
-    if (authConfig.value) authConfig.value = { mode: authConfig.value.mode, authenticated: false }
+    if (authSession.value) authSession.value = { mode: authSession.value.mode, authenticated: false }
     options.currentUser.value = null
     options.resetWorkspace()
     options.closeSettings()
@@ -46,9 +46,9 @@ export function useAuthentication(options: AuthenticationOptions) {
     replaceHash(LOGIN_HASH)
   }
 
-  async function establishSession(config: AuthConfig): Promise<void> {
+  async function establishSession(config: AuthSession): Promise<void> {
     if (!config.authenticated || !config.csrf) throw new Error('登录会话无效')
-    authConfig.value = config
+    authSession.value = config
     setSessionContext(config.csrf)
     const user = await api.getCurrentUser()
     if (!user.isAuthenticated) throw new Error('服务端未建立已认证身份')
@@ -72,13 +72,13 @@ export function useAuthentication(options: AuthenticationOptions) {
     authLoading.value = true
     authError.value = ''
     try {
-      const config = await api.getAuthConfig()
-      authConfig.value = config
+      const config = await api.getSession()
+      authSession.value = config
       if (config.authenticated) await establishSession(config)
       else showLogin()
     } catch (error) {
-      if (error instanceof ApiError && [401, 403].includes(error.status) && authConfig.value) return
-      authConfig.value = null
+      if (error instanceof ApiError && [401, 403].includes(error.status) && authSession.value) return
+      authSession.value = null
       showLogin()
       authError.value = '无法恢复登录状态，请检查服务后重试。'
     } finally {
@@ -87,7 +87,7 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
 
   async function loginWithPassword(credentials: { username: string; password: string }): Promise<void> {
-    if (authConfig.value?.mode !== 'Basic') return
+    if (authSession.value?.mode !== 'Basic') return
     authLoading.value = true
     authError.value = ''
     try {
@@ -123,7 +123,7 @@ export function useAuthentication(options: AuthenticationOptions) {
 
   function handleAuthenticationFailure(event: Event): void {
     const status = (event as CustomEvent<{ status: number }>).detail?.status
-    if (status === 401 && (authView.value !== 'login' || authConfig.value?.authenticated)) {
+    if (status === 401 && (authView.value !== 'login' || authSession.value?.authenticated)) {
       showLogin('登录已过期，请重新登录。')
     } else if (status === 403 && authView.value !== 'login') {
       authView.value = 'forbidden'
@@ -171,7 +171,7 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
 
   return {
-    statusText, authConfig, authLoading, authView, authError, authReason,
+    statusText, authSession, authLoading, authView, authError, authReason,
     loginWithPassword, loginWithOidc, returnToWorkspace, detectAuthentication,
     logout, testHealth, initializeAuthentication, disposeAuthentication,
   }

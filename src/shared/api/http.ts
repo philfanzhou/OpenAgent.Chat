@@ -31,7 +31,7 @@ function headers(extra: HeadersInit = {}): Headers {
 const defaultTimeoutMs = 120_000
 
 export async function send(url: string, init: RequestInit = {}, timeoutMs = defaultTimeoutMs): Promise<Response> {
-  if (!/^\/(?:api\/|bff\/|health(?:\/|$)|ready$)/.test(url)) throw new Error('无效的 API 路径')
+  if (!/^\/(?:api\/|auth\/|health(?:\/|$)|ready$)/.test(url)) throw new Error('无效的 API 路径')
   // 调用方自带 signal（如流式/取消）时不叠加超时；fetch 失败时原始异常照常抛出。
   const signal = init.signal
   const controller = signal ? undefined : new AbortController()

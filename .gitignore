@@ -5,3 +5,6 @@ dist/
 !.env.example
 *.pem
 *.key
+
+**/bin/
+**/obj/

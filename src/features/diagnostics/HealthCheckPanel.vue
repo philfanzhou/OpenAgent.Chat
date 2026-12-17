@@ -155,7 +155,7 @@ onMounted(() => {
 <template>
   <div class="health-check">
     <div class="section-heading">
-      <div><span class="eyebrow">SYSTEM CHECK</span><h3>健康检查</h3><p>通过 BFF 检测 Router、当前身份和工作台数据。</p></div>
+      <div><span class="eyebrow">SYSTEM CHECK</span><h3>健康检查</h3><p>通过 Chat 服务端 检测 Router、当前身份和工作台数据。</p></div>
       <el-button type="primary" :loading="running" @click="run">运行全部</el-button>
     </div>
 

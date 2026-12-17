@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { AuthConfig } from '../../shared/contracts/types'
+import type { AuthSession } from '../../shared/contracts/types'
 
 const props = defineProps<{
-  authConfig: AuthConfig | null
+  authSession: AuthSession | null
   loading: boolean
   error?: string
   reason?: string
@@ -19,7 +19,7 @@ const username = ref('')
 const password = ref('')
 const showPassword = ref(false)
 const usernameInput = ref<HTMLInputElement>()
-const isBasic = computed(() => props.authConfig?.mode === 'Basic')
+const isBasic = computed(() => props.authSession?.mode === 'Basic')
 watch(() => props.loading, async (loading, wasLoading) => {
   if (!loading && wasLoading && isBasic.value) {
     password.value = ''
@@ -79,7 +79,7 @@ function submit(): void {
         </button>
       </form>
 
-      <div v-else-if="props.authConfig?.mode === 'JwtBearer'" class="oidc-login">
+      <div v-else-if="props.authSession?.mode === 'JwtBearer'" class="oidc-login">
         <p>继续后将跳转到企业身份提供方，完成登录后自动返回工作台。</p>
         <button class="primary-action" type="button" :disabled="props.loading" @click="emit('oidcLogin')">
           <span v-if="props.loading" class="button-spinner" aria-hidden="true" />

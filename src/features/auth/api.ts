@@ -1,21 +1,21 @@
 import { jsonInit, request } from '../../shared/api/http'
-import type { AuthConfig, CurrentUserContext } from '../../shared/contracts/types'
+import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
 
 export const api = {
-  getAuthConfig(): Promise<AuthConfig> {
-    return request<AuthConfig>('/api/v1/auth/config')
+  getSession(): Promise<AuthSession> {
+    return request<AuthSession>('/auth/session')
   },
 
-  passwordLogin(username: string, password: string): Promise<AuthConfig> {
-    return request<AuthConfig>('/api/v1/auth/password/token', jsonInit('POST', { username, password }))
+  passwordLogin(username: string, password: string): Promise<AuthSession> {
+    return request<AuthSession>('/auth/login/password', jsonInit('POST', { username, password }))
   },
 
   beginLogin(): Promise<{ url: string }> {
-    return request('/bff/login', { method: 'POST' })
+    return request('/auth/login', { method: 'POST' })
   },
 
   logout(): Promise<{ url?: string }> {
-    return request('/bff/logout', { method: 'POST' })
+    return request('/auth/logout', { method: 'POST' })
   },
 
   getCurrentUser(): Promise<CurrentUserContext> {

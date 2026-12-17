@@ -1,24 +1,26 @@
-FROM node:22-alpine AS base
-WORKDIR /app
+FROM node:22-alpine AS frontend
+WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-
-FROM base AS build
 RUN pnpm install --frozen-lockfile
-COPY . .
+COPY index.html tsconfig.json vite.config.ts ./
+COPY public public
+COPY src src
 RUN pnpm build
 
-FROM base AS service
-RUN pnpm install --prod --frozen-lockfile
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY server/Chat.csproj ./
+RUN dotnet restore Chat.csproj
+COPY server/ ./
+RUN dotnet publish Chat.csproj -c Release --no-restore -o /out
 
-FROM node:22-alpine AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
-ENV NODE_ENV=production
-COPY --from=service /app/node_modules ./node_modules
-COPY --from=build /app/dist ./dist
-COPY bff/*.mjs ./bff/
-USER node
+COPY --from=build /out/ ./
+COPY --from=frontend /src/dist/ ./wwwroot/
+USER $APP_UID
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-  CMD wget -q -O /dev/null http://127.0.0.1:${PORT:-8080}/bff/live || exit 1
-CMD ["node", "bff/server.mjs"]
+  CMD ["dotnet", "Chat.dll", "--health-check"]
+ENTRYPOINT ["dotnet", "Chat.dll"]

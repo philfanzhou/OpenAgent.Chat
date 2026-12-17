@@ -16,6 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -43,9 +46,9 @@ jobs:
           curl -fsS http://127.0.0.1:8090/ -o index.html.out
           grep -q 'id="app"' index.html.out
           curl -fsS http://127.0.0.1:8090/settings | cmp index.html.out -
-          curl -fsS -H 'X-OpenAgent-Request: 1' http://127.0.0.1:8090/api/v1/auth/config | grep -q '"authenticated":false'
+          curl -fsS -H 'X-OpenAgent-Request: 1' http://127.0.0.1:8090/auth/session | grep -q '"authenticated":false'
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-OpenAgent-Request: 1' http://127.0.0.1:8090/api/v1/agent/me)" = 401
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8090/bff/login)" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8090/auth/login)" = 403
           asset=$(grep -oE '/assets/[^"]+\.js' index.html.out | head -1)
           curl -fsS "http://127.0.0.1:8090$asset" -o /dev/null
       - if: github.event_name != 'pull_request'

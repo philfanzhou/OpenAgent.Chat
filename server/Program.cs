@@ -1,0 +1,135 @@
+if (args is ["--health-check"])
+{
+    using var probe = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+    string port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
+    await probe.GetStringAsync($"http://127.0.0.1:{port}/health/live");
+    return;
+}
+
+if (args is ["--local"])
+{
+    // dotnet run uses the project directory. Real environment variables take precedence.
+    if (File.Exists("../.env.local"))
+    {
+        foreach (string line in File.ReadLines("../.env.local"))
+        {
+            string[] pair = line.Trim().Split('=', 2);
+            if (pair.Length != 2 || pair[0].StartsWith('#')) continue;
+            string key = pair[0].Trim();
+            if (Environment.GetEnvironmentVariable(key) == null)
+                Environment.SetEnvironmentVariable(key, pair[1].Trim().Trim('"', (char)39));
+        }
+    }
+    args = [];
+}
+
+await ChatHost.Build(args, TimeProvider.System).RunAsync();
+
+public static class ChatHost
+{
+    public static WebApplication Build(string[] args, TimeProvider clock)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        if (Directory.Exists("../dist") && !Directory.Exists("wwwroot"))
+            builder.Environment.WebRootFileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(
+                Path.GetFullPath("../dist"));
+        var config = Settings.Read(builder.Configuration, builder.Environment.IsDevelopment());
+        // Request logs must not record authorization codes or the callback query.
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+        builder.WebHost.UseUrls(builder.Environment.IsDevelopment()
+            ? config.Origin : $"http://0.0.0.0:{builder.Configuration["PORT"] ?? "8080"}");
+        builder.WebHost.ConfigureKestrel(k =>
+        {
+            k.Limits.MaxRequestBodySize = 110 * 1024 * 1024;
+            if (builder.Environment.IsDevelopment() && builder.Configuration["TLS_CERT"] is string cert)
+                k.ConfigureHttpsDefaults(o => o.ServerCertificate =
+                    System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(cert, builder.Configuration["TLS_KEY"]));
+        });
+        builder.Services.AddSingleton(clock);
+        builder.Services.AddSingleton(config);
+        builder.Services.AddSingleton<OidcClient>();
+        builder.Services.AddSingleton<Sessions>();
+        builder.Services.AddSingleton<RouterProxy>();
+        builder.Services.AddSingleton(_ => new HttpClient(new SocketsHttpHandler
+        {
+            UseCookies = false, AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        }) { Timeout = Timeout.InfiniteTimeSpan });
+        var app = builder.Build();
+        var sessions = app.Services.GetRequiredService<Sessions>();
+        var router = app.Services.GetRequiredService<RouterProxy>();
+        app.Use(async (ctx, next) =>
+        {
+            var headers = ctx.Response.Headers;
+            headers.XContentTypeOptions = "nosniff";
+            headers.XFrameOptions = "SAMEORIGIN";
+            headers["Referrer-Policy"] = "same-origin";
+            var request = ctx.Request;
+            if (request.Path == "/health/live" && request.Method == "GET")
+            {
+                await ctx.Response.WriteAsync("OK");
+                return;
+            }
+            if (!new[] { "/api", "/auth", "/health", "/ready" }.Any(p => request.Path.StartsWithSegments(p)))
+            {
+                await next();
+                return;
+            }
+            headers.CacheControl = "no-store";
+            headers["Referrer-Policy"] = "no-referrer";
+            headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+            try
+            {
+                var result = await sessions.HandleAsync(ctx, router);
+                await result.ExecuteAsync(ctx);
+            }
+            catch (OperationCanceledException) when (ctx.RequestAborted.IsCancellationRequested) { ctx.Abort(); }
+            catch (Exception ex)
+            {
+                if (ctx.Response.HasStarted) ctx.Abort();
+                else ctx.Response.StatusCode = ex switch
+                {
+                    BadHttpRequestException bad => bad.StatusCode,
+                    System.Text.Json.JsonException when request.Path == "/auth/login/password" => 400,
+                    _ => 502
+                };
+            }
+        });
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            OnPrepareResponse = c => c.Context.Response.Headers.CacheControl =
+                c.Context.Request.Path.StartsWithSegments("/assets") ? "public,max-age=31536000,immutable" : "no-store"
+        });
+        app.MapFallbackToFile("index.html", new StaticFileOptions
+        {
+            OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "no-store"
+        });
+        return app;
+    }
+}
+
+internal sealed record Settings(string Origin, string Router, bool Basic, string Issuer, string ClientId, string? Secret, string Scope)
+{
+    public static Settings Read(IConfiguration env, bool dev)
+    {
+        Uri Endpoint(string name, string? fallback = null)
+        {
+            if (!Uri.TryCreate(env[name] ?? fallback, UriKind.Absolute, out var url)
+                || url.UserInfo + url.Query + url.Fragment != ""
+                || !(url.Scheme == "https" || url.Scheme == "http" && (name == "ROUTER_URL" || url.IsLoopback)))
+                throw new InvalidOperationException($"Invalid {name}");
+            return url;
+        }
+        var origin = Endpoint("PUBLIC_ORIGIN", dev ? "http://localhost:5173" : null);
+        var router = Endpoint("ROUTER_URL", dev ? "http://127.0.0.1:5001" : null);
+        bool basic = env["DEV_BASIC"] == "true";
+        if (origin.AbsolutePath != "/" || basic && !(dev && origin.IsLoopback))
+            throw new InvalidOperationException("Invalid PUBLIC_ORIGIN or DEV_BASIC");
+        string scope = env["OIDC_SCOPES"] ?? "openid profile email";
+        string client = env["OIDC_CLIENT_ID"] ?? "";
+        string issuer = basic ? "" : Endpoint("OIDC_ISSUER").OriginalString;
+        if (!basic && (string.IsNullOrWhiteSpace(client) || !scope.Split(' ').Contains("openid")
+            || issuer.Contains("/.well-known/"))) throw new InvalidOperationException("Invalid OIDC settings");
+        return new(origin.GetLeftPart(UriPartial.Authority), router.AbsoluteUri.TrimEnd('/'), basic,
+            issuer, client, env["OIDC_CLIENT_SECRET"], scope);
+    }
+}

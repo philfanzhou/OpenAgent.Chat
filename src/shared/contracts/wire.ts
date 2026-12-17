@@ -348,7 +348,7 @@ export interface AgentRagInstance {
   instance: RagInstanceConfig
 }
 
-export interface AuthConfig {
+export interface AuthSession {
   mode: 'Basic' | 'JwtBearer'
   authenticated: boolean
   csrf?: string

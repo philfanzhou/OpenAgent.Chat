@@ -5,17 +5,13 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "node --env-file-if-exists=.env.local bff/server.mjs --dev",
+    "dev": "vite build && dotnet run --project server --no-launch-profile -e ASPNETCORE_ENVIRONMENT=Development -- --local",
     "build": "vue-tsc --noEmit && vite build",
     "type-check": "vue-tsc --noEmit",
-    "test": "vitest run",
+    "test": "dotnet build tests/Host && vitest run",
     "check": "pnpm test && pnpm build",
-    "preview": "node --env-file-if-exists=.env.local bff/server.mjs",
-    "start": "node bff/server.mjs"
-  },
-  "dependencies": {
-    "express": "^5.3.0",
-    "openid-client": "^6.9.1"
+    "preview": "dotnet run --project server --no-launch-profile -- --local",
+    "start": "dotnet run --project server --no-launch-profile"
   },
   "devDependencies": {
     "@fontsource/geist": "^5.3.0",
@@ -24,6 +20,7 @@
     "@types/markdown-it": "14.1.2",
     "@vitejs/plugin-vue": "^6.0.1",
     "element-plus": "^2.11.4",
+    "express": "^5.3.0",
     "markdown-it": "14.3.0",
     "typescript": "^5.9.2",
     "vite": "^7.1.3",
