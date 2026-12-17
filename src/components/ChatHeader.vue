@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AUTO_AGENT_ID, type AgentSummary, type RuntimeProfile, type LlmProviderProfile } from '../types'
+import { AUTO_AGENT_ID, type AgentSummary, type RuntimeProfile, type ModelChoice } from '../types'
 
 const props = defineProps<{
   runtimeProfiles: RuntimeProfile[]
@@ -8,7 +8,7 @@ const props = defineProps<{
   statusText: string
   agents: AgentSummary[]
   selectedAgentId: string
-  llmProfiles: LlmProviderProfile[]
+  llmProfiles: ModelChoice[]
   selectedLlmProfileId: string
   allowAuto: boolean
   refreshingAgents: boolean
@@ -36,26 +36,29 @@ const selectedLlm = computed({
   get: () => props.selectedLlmProfileId,
   set: value => emit('update:selectedLlmProfileId', value),
 })
+function onCommand(command: string) {
+  if (command === 'refresh') emit('refresh-agents')
+  else if (command === 'theme') emit('toggle-theme')
+  else if (command.startsWith('runtime:')) emit('update:selectedRuntimeId', command.slice(8))
+}
 </script>
 
 <template>
   <header class="topbar">
-    <div class="topbar-copy"><span class="topbar-kicker">WORKSPACE / CHAT</span><strong>{{ props.title }}</strong></div>
+    <slot name="leading" />
+    <div class="topbar-copy"><span class="topbar-kicker">WORKSPACE / CHAT</span><strong :title="props.title">{{ props.title }}</strong></div>
     <div class="topbar-actions">
-      <el-select :model-value="props.selectedRuntimeId" :empty-values="[null, undefined]" class="agent-select" @update:model-value="emit('update:selectedRuntimeId', $event)">
-        <el-option label="OpenCode" value="" />
-        <el-option v-for="runtime in props.runtimeProfiles" :key="runtime.id" :label="runtime.name" :value="runtime.id" />
-      </el-select>
-      <span class="connection-pill"><i :class="{ connected: props.statusText === '已连接' }" />{{ props.statusText }}</span>
-      <el-select v-model="selectedAgent" class="agent-select" placeholder="选择 Agent" @change="emit('agent-change')">
+      <span class="connection-pill" :title="props.statusText" :aria-label="props.statusText"><i :class="{ connected: props.statusText === '已连接' }" />{{ props.statusText }}</span>
+      <el-select aria-label="选择 Agent" :title="activeAgent?.name || selectedAgent" v-model="selectedAgent" class="agent-select" placeholder="选择 Agent" @change="emit('agent-change')">
         <el-option v-if="props.allowAuto" label="Auto · 意图路由" :value="AUTO_AGENT_ID" />
         <el-option v-for="agent in props.agents" :key="agent.agentId" :label="agent.name || agent.agentId" :value="agent.agentId" />
       </el-select>
-      <el-select v-model="selectedLlm" class="agent-select" placeholder="选择模型连接">
+      <el-select v-model="selectedLlm" :empty-values="[null, undefined]" aria-label="选择模型连接" :title="props.llmProfiles.find(p => p.id === selectedLlm)?.name || 'Agent 默认模型'" class="agent-select" placeholder="选择模型连接">
+        <el-option label="Agent 默认模型" value="" />
         <el-option v-for="profile in props.llmProfiles" :key="profile.id" :label="`${profile.name || profile.id} · ${profile.modelId}`" :value="profile.id" />
       </el-select>
-      <el-button circle :loading="props.refreshingAgents" aria-label="刷新 Agent 列表" title="刷新 Agent 列表" @click="emit('refresh-agents')">↻</el-button>
-      <el-button circle :aria-label="props.themeMode === 'dark' ? '切换浅色主题' : '切换深色主题'" title="切换主题" @click="emit('toggle-theme')">
+      <el-button circle class="secondary-action" :loading="props.refreshingAgents" aria-label="刷新 Agent 列表" title="刷新 Agent 列表" @click="emit('refresh-agents')">↻</el-button>
+      <el-button circle class="secondary-action" :aria-label="props.themeMode === 'dark' ? '切换浅色主题' : '切换深色主题'" title="切换主题" @click="emit('toggle-theme')">
         <svg v-if="props.themeMode === 'dark'" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.4"/>
           <path d="M8 1.5v1.8M8 12.7v1.8M14.5 8h-1.8M3.3 8H1.5M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3M12.6 12.6l-1.3-1.3M4.7 4.7L3.4 3.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
@@ -64,12 +67,27 @@ const selectedLlm = computed({
           <path d="M13.5 9.2A5.6 5.6 0 0 1 6.8 2.5a5.6 5.6 0 1 0 6.7 6.7z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
         </svg>
       </el-button>
+      <el-dropdown trigger="click" @command="onCommand">
+        <el-button class="more-trigger" circle aria-label="更多操作" title="更多操作">•••</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <slot name="shortcuts" />
+            <el-dropdown-item command="refresh" :disabled="props.refreshingAgents">刷新 Agent 和模型</el-dropdown-item>
+            <el-dropdown-item command="theme">切换{{ props.themeMode === 'dark' ? '浅色' : '深色' }}主题</el-dropdown-item>
+            <el-dropdown-item divided command="runtime:">{{ !props.selectedRuntimeId ? '✓ ' : '' }}运行时 · OpenCode</el-dropdown-item>
+            <el-dropdown-item v-for="item in props.runtimeProfiles" :key="item.id" :command="'runtime:' + item.id">
+              {{ props.selectedRuntimeId === item.id ? '✓ ' : '' }}运行时 · {{ item.name }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <el-button circle aria-label="设置" title="设置" @click="emit('settings')">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3"/>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
         </svg>
       </el-button>
+      <slot name="trailing" />
     </div>
   </header>
   <div class="route-strip">

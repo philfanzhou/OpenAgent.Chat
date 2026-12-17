@@ -16,19 +16,23 @@ function pick(headers, names) {
   return Object.fromEntries(names.filter(name => headers[name] !== undefined).map(name => [name, headers[name]]))
 }
 
-function proxy(router, req, res) {
+const publicShare = /^\/api\/v1\/share\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+
+function proxy(router, req, res, anonymous = false) {
   // Preserve encoded IDs and query strings. Never resolve an untrusted absolute URL
   // or redirect against a request carrying the user's Authorization header.
   const path = req.originalUrl.split('?')[0]
-  if (!/^\/(?:api\/v1\/(?:agent|admin)\/|(?:health(?:\/report)?|ready)$)/.test(path)
-    || /\\|(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(path)) return res.sendStatus(404)
+  if (!anonymous && (!/^\/(?:api\/v1\/(?:agent|admin)\/|(?:health(?:\/report)?|ready)$)/.test(path)
+    || /\\|(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(path))) return res.sendStatus(404)
   if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return res.sendStatus(405)
   if (res.destroyed) return
 
+  const headers = pick(req.headers, requestHeaders)
+  if (!anonymous) headers.authorization = res.locals.authorization
   const transport = router.startsWith('https:') ? https : http
   const upstream = transport.request(router + req.originalUrl, {
     method: req.method,
-    headers: { ...pick(req.headers, requestHeaders), authorization: res.locals.authorization },
+    headers,
   })
   const fail = () => {
     if (res.destroyed) return
@@ -41,7 +45,7 @@ function proxy(router, req, res) {
   res.on('close', () => upstream.destroy())
   upstream.on('response', response => {
     response.on('error', fail)
-    if (response.statusCode === 401) res.locals.invalidate()
+    if (!anonymous && response.statusCode === 401) res.locals.invalidate()
     res.setHeader('X-Accel-Buffering', 'no')
     res.writeHead(response.statusCode, pick(response.headers, responseHeaders))
     res.flushHeaders()
@@ -66,6 +70,13 @@ export function createApp(config) {
   api.use((req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; sandbox" })
     next()
+  })
+  // Public share redemption remains a normal browser navigation; only this
+  // exact path is anonymous and the Router still decides whether the link is valid.
+  api.use((req, res, next) => {
+    if (!publicShare.test(req.path)) return next()
+    if (req.method !== 'GET') return res.sendStatus(405)
+    return proxy(config.router, req, res, true)
   })
   const close = installAuth(api, config)
   api.use((req, res) => proxy(config.router, req, res))

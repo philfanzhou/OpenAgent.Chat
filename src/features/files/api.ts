@@ -1,5 +1,30 @@
-import { fetchObjectUrl, send, uploadForm } from '../../shared/api/http'
+import { fetchObjectUrl, jsonInit, request, send, uploadForm } from '../../shared/api/http'
 import type { FileAsset } from '../../shared/contracts/types'
+import type { CatalogItem, CatalogSource } from './types'
+
+const base = '/api/v1/agent/files'
+
+export const fileCatalog = {
+  list(source: CatalogSource, keyword: string, skip: number, signal: AbortSignal) {
+    const query = new URLSearchParams({ source, keyword, skip: String(skip), take: '20' })
+    return request<{ items: CatalogItem[]; nextSkip?: number | null }>(base + '/catalog?' + query, { signal })
+  },
+  reference(fileId: string, conversationId?: string) {
+    return request<CatalogItem>(base + '/' + encodeURIComponent(fileId) + '/reference',
+      jsonInit('POST', { conversationId: conversationId ?? null }))
+  },
+  share(fileId: string, mode: string) {
+    return request<{ shareId: string; url: string; expiresAt: string }>(
+      base + '/' + encodeURIComponent(fileId) + '/share', jsonInit('POST', { mode }))
+  },
+  revoke(shareId: string) {
+    return request<void>(base + '/shares/' + encodeURIComponent(shareId), { method: 'DELETE' })
+  },
+  async content(fileId: string, signal: AbortSignal, preview = false) {
+    const response = await send(base + '/catalog/' + encodeURIComponent(fileId) + '/content' + (preview ? '?preview=true' : ''), { signal })
+    return response.blob()
+  },
+}
 
 function fileContentUrl(fileId: string, conversationId: string): string {
   return `/api/v1/agent/files/${encodeURIComponent(fileId)}/content?conversationId=${encodeURIComponent(conversationId)}`
@@ -10,18 +35,18 @@ export const api = {
     return uploadForm<FileAsset>('/api/v1/agent/files', file)
   },
 
-  loadFilePreview(fileId: string, conversationId: string): Promise<string> {
-    return fetchObjectUrl(fileContentUrl(fileId, conversationId))
+  loadFilePreview(fileId: string, conversationId: string, signal?: AbortSignal): Promise<string> {
+    return fetchObjectUrl(fileContentUrl(fileId, conversationId), signal)
   },
 
-  async loadObjectPreview(objectKey: string, conversationId?: string): Promise<string> {
+  async loadObjectPreview(objectKey: string, conversationId?: string, signal?: AbortSignal): Promise<string> {
     const query = new URLSearchParams({ path: objectKey })
     if (conversationId) query.set('conversationId', conversationId)
-    return fetchObjectUrl(`/api/v1/agent/files/object?${query.toString()}`)
+    return fetchObjectUrl(`/api/v1/agent/files/object?${query.toString()}`, signal)
   },
 
-  async readFileText(fileId: string, conversationId: string): Promise<string> {
-    const response = await send(fileContentUrl(fileId, conversationId))
+  async readFileText(fileId: string, conversationId: string, signal?: AbortSignal): Promise<string> {
+    const response = await send(fileContentUrl(fileId, conversationId), { signal })
     return await response.text()
   },
 

@@ -3,7 +3,7 @@
    Single source of truth for tokens, typography, and Element Plus overrides.
    ========================================================================== */
 
-/* Fonts (Geist + Noto Sans SC, SIL OFL, commercial-free) are imported from main.ts. */
+/* Geist Latin is bundled. CJK uses the system font stack. */
 
 /* Fallback metric overrides — prevent layout shift when web fonts swap in */
 @font-face {

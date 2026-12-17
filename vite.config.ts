@@ -12,7 +12,6 @@ export default defineConfig({
         // 分离第三方库：业务代码改动不再使 vendor 缓存失效，首屏解析也更快。
         manualChunks: {
           vue: ['vue'],
-          'element-plus': ['element-plus'],
           markdown: ['markdown-it'],
         },
       },

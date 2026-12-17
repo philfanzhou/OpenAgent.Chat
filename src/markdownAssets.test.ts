@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { api } from './api'
+import { api } from './features/files/api'
 import {
   clearImagePreviewCache,
   createImageResolver,
@@ -129,3 +129,19 @@ function withApi<T>(overrides: Record<string, unknown>, action: () => Promise<T>
     }
   })
 }
+
+describe('inline image lifetime', () => {
+  it('deduplicates only within a conversation and evicts on cleanup', async () => {
+    let count = 0
+    const loadFilePreview = async () => 'blob:' + ++count
+    await withApi({ loadFilePreview }, async () => {
+      const image = (conversationId: string) => createImageResolver({
+        conversationId,
+        siblingFiles: [{ fileId: 'same', fileName: 'a.png', mediaType: 'image/png', length: 1 }],
+      }).resolve('a.png')
+      expect(await Promise.all([image('a'), image('a'), image('b')])).toEqual(['blob:1', 'blob:1', 'blob:2'])
+      clearImagePreviewCache()
+      expect(await image('b')).toBe('blob:3')
+    })
+  })
+})

@@ -90,3 +90,5 @@ location / {
 通过验证的 main 提交发布为 `ghcr.io/philfanzhou/openagent.chat:sha-<完整提交号>`。版本标签发布对应镜像。也可以从 [Releases](https://github.com/philfanzhou/OpenAgent.Chat/releases) 下载镜像归档和校验文件，运行 `sha256sum -c openagent-chat.tar.gz.sha256` 后执行 `docker load -i openagent-chat.tar.gz`。
 
 项目采用 [MIT 许可证](LICENSE)。
+
+> 现有 OpenAgent 部署不能只替换镜像：前端和业务 API 必须一起经 Chat BFF。配套部署保留旧静态模式，启用前以同一个 HTTPS origin 验收，并准备好静态镜像回退。公开文件分享仍可直接访问；创建、查看和撤销分享仍要求登录。

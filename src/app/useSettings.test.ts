@@ -32,6 +32,14 @@ function agentConfig(agentId = 'agent-1', name = 'Agent'): AgentConfigEntity {
 beforeEach(() => vi.restoreAllMocks())
 
 describe('settings composition', () => {
+  it('rejects an invalid agent response before opening the editor', async () => {
+    const { state, options } = settings()
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue([] as unknown as AgentConfigEntity)
+    await state.editAgent('agent-1')
+    expect(options.notifyError).toHaveBeenCalledWith(new Error('未获取到 Agent 配置，请刷新后重试。'))
+    expect(state.showAgentEditor.value).toBe(false)
+  })
+
   it('discards a stale loadConfig response after the selection moved on', async () => {
     const { state } = settings()
     let releaseSlow: () => void = () => {}

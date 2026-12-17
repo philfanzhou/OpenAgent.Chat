@@ -22,8 +22,13 @@ if (dev) {
   app.use(vite.middlewares)
 } else {
   app.use('/assets', express.static('dist/assets', { immutable: true, maxAge: '1y', fallthrough: false }))
+  const sendShell = (_req, res) => {
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate')
+    res.sendFile(resolve('dist/index.html'), { cacheControl: false })
+  }
+  app.get('/index.html', sendShell)
   app.use(express.static('dist', { index: false, redirect: false }))
-  app.get(/.*/, (req, res) => res.sendFile(resolve('dist/index.html')))
+  app.get(/.*/, sendShell)
 }
 
 server.requestTimeout = 600_000

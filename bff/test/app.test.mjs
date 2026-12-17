@@ -245,6 +245,26 @@ describe('BFF', () => {
     expect([...new Uint8Array(await download.arrayBuffer())]).toEqual([0, 255])
   })
 
+  it('downloads a public share from the same origin without a BFF session', async () => {
+    const { router, call } = await setup()
+    const link = '/api/v1/share/6db30b95-914d-40a5-bdab-8c4b184a214c'
+    let available = true
+    router.get(link, (req, res) => {
+      expect(req.headers.authorization).toBeUndefined()
+      if (!available) return res.sendStatus(404)
+      res.attachment('shared.txt').send('public fixture')
+    })
+    const open = await call(link, { headers: {} })
+    expect(open.status).toBe(200)
+    expect(open.headers.get('content-disposition')).toContain('shared.txt')
+    expect(open.headers.get('cache-control')).toBe('no-store')
+    expect(await open.text()).toBe('public fixture')
+    available = false
+    const revoked = await call(link, { headers: {} })
+    expect(revoked.status).toBe(404)
+    expect(revoked.headers.get('cache-control')).toBe('no-store')
+  })
+
   it('keeps the local Basic credential in the BFF', async () => {
     const { router, call } = await setup(true)
     router.post('/api/v1/auth/password/token', (req, res) => res.json({ access_token: 'private', token_type: 'Basic' }))
