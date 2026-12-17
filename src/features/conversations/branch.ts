@@ -3,11 +3,6 @@ import type { ConversationMessage, ConversationRecord } from '../../shared/prese
 
 export const actionNames = { branch: '创建分支', edit: '编辑重发', regenerate: '重新生成' }
 
-export function quoteDraft(draft: string, message: ConversationMessage) {
-  const quote = message.content.split('\n').map(line => '> ' + line).join('\n')
-  return (draft ? draft + '\n\n' : '') + quote + '\n\n'
-}
-
 export function mayBranch(record: ConversationRecord | null) {
   return record?.status === 'Completed' && !record.turns?.some(turn =>
     ['queued', 'running', 'waiting_approval', 'interrupted'].includes(turn.state)
@@ -16,6 +11,7 @@ export function mayBranch(record: ConversationRecord | null) {
 }
 
 export function prepareBranch(record: ConversationRecord, anchor: ConversationMessage, operation: BranchOperation) {
+  if (anchor.metadata?.executionStatus && anchor.metadata.executionStatus !== 'Completed') return
   if (!mayBranch(record) || anchor.toolCallId || anchor.toolName || anchor.error || anchor.metadata?.error) return
   const messages = record.messages ?? []
   const messageId = anchor.branchAnchorId ?? anchor.messageId
@@ -34,8 +30,20 @@ export function prepareBranch(record: ConversationRecord, anchor: ConversationMe
   return {
     source: { conversationId: record.conversationId, messageId, operation },
     anchorText: anchor.content,
+    anchor,
     question,
     text: question.content,
     attachments: Array.from(attachments.values()),
   }
+}
+
+// An optimistic stream row may still have a browser ID. Never substitute a nearby or repeated turn.
+export function persistedBranchAnchor(record: ConversationRecord, anchor: ConversationMessage) {
+  const rows = record.messages ?? []
+  const exact = rows.find(row => row.messageId === (anchor.branchAnchorId ?? anchor.messageId))
+  if (exact) return exact.role === anchor.role ? exact : undefined
+  const matches = rows.filter(row => row.role === anchor.role && row.content === anchor.content
+    && !row.toolName && !row.toolCallId
+    && (anchor.traceId && row.traceId ? anchor.traceId === row.traceId : anchor.sequence === row.sequence))
+  return matches.length === 1 ? matches[0] : undefined
 }

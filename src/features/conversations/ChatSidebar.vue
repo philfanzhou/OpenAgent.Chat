@@ -101,9 +101,7 @@ function formatTime(value: string): string {
         <span>新对话</span>
       </button>
       <button class="sidebar-collapse-btn" type="button" aria-label="收起侧栏" title="收起侧栏" @click="emit('toggle-collapse')">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M10 4L6 8l4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
+        <WorkspaceIcon name="leftPanel" />
       </button>
     </div>
     <button class="task-entry" type="button" @click="emit('tasks')">

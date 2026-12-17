@@ -1,8 +1,10 @@
+import type { ReplySource } from '../shared/presentation/reply'
 import { watch, type Ref } from 'vue'
 import type { ConversationRecord, ModelChoice, PendingFile, RuntimeProfile } from '../types'
 import { resolveConversationModelProfile } from '../features/models/conversationModelProfile'
 
 interface Draft {
+  reply?: ReplySource
   text: string
   files: PendingFile[]
   model: string
@@ -12,6 +14,7 @@ interface Draft {
 // Scoped to one authenticated workspace. Files stay in memory, including in-flight uploads.
 export function useConversationDrafts(options: {
   selected: Ref<ConversationRecord | null>
+  reply?: Ref<ReplySource | undefined>
   text: Ref<string>
   files: Ref<PendingFile[]>
   model: Ref<string>
@@ -34,8 +37,9 @@ export function useConversationDrafts(options: {
   }
 
   watch(() => selected.value?.conversationId, (id, previous) => {
-    drafts.set(previous, { text: text.value, files: files.value, model: model.value, runtime: runtime.value })
+    drafts.set(previous, { reply: options.reply?.value, text: text.value, files: files.value, model: model.value, runtime: runtime.value })
     const draft = drafts.get(id)
+    if (options.reply) options.reply.value = draft?.reply
     text.value = draft?.text ?? ''
     files.value = draft?.files ?? []
     restoreSelection(selected.value)
@@ -48,6 +52,7 @@ export function useConversationDrafts(options: {
     forget(id: string) { drafts.delete(id) },
     reset() {
       drafts.clear()
+      if (options.reply) options.reply.value = undefined
       text.value = ''
       files.value = []
       model.value = ''

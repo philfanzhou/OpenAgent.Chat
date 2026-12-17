@@ -112,6 +112,9 @@ export function useSettings(options: SettingsOptions) {
     try {
       const loadedConfig = await api.getAgentConfig(agentId)
       if (requestId !== loadConfigRequestSeq) return false
+      if (!loadedConfig?.config) {
+        throw new Error('未获取到 Agent 配置，请刷新后重试。')
+      }
       const legacyServers = loadedConfig.config.mcp?.servers || []
       const mcpIds: string[] = []
       for (const id of [...(loadedConfig.config.mcp?.enabledServerIds || []), ...legacyServers.map(server => server.name)]) {

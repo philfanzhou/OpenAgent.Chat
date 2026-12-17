@@ -5,11 +5,11 @@ import { api } from './api'
 import { chatFilePreview } from './features/chat/filePreview'
 import ChatHeader from './components/ChatHeader.vue'
 import ContextOverview from './features/chat/ContextOverview.vue'
+import WorkspaceIcon from './shared/WorkspaceIcon.vue'
 import TurnDetail from './features/chat/TurnDetail.vue'
-import { turnForMessage } from './features/chat/turns'
-import type { ConversationMessageDto, ConversationRecordDto } from './shared/contracts/wire'
+import type { ConversationRecordDto } from './shared/contracts/wire'
 import { useMessageBranches } from './composables/useMessageBranches'
-import { actionNames, quoteDraft } from './features/conversations/branch'
+import { actionNames } from './features/conversations/branch'
 import ChatMessages from './components/ChatMessages.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
 import MessageComposer from './components/MessageComposer.vue'
@@ -213,9 +213,9 @@ const chatStreaming = useChatStreaming({
   notifyError,
 })
 const { visible, search, filter, loading, failed, next, busy, failures, legacy } = directory
-const { message, send, retry, canRetry, stopStreaming } = chatStreaming
+const { message, reply, send, retry, canRetry, stopStreaming } = chatStreaming
 const drafts = useConversationDrafts({
-  selected: selectedConversation, text: message, files: pendingFiles,
+  selected: selectedConversation, text: message, reply, files: pendingFiles,
   model: selectedLlmProfileId, runtime: selectedRuntimeId,
   models: modelChoices, runtimes: settings.runtimeSettings.selectableProfiles,
 })
@@ -228,10 +228,17 @@ const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
 const { pending, busy: branchBusy, available, begin, confirm, returnToSource } = useMessageBranches({
   selected: selectedConversation,
   streaming: selectedConversationStreaming,
-  open: async record => {
+  open: async (record, inheritSelection) => {
+    const model = selectedLlmProfileId.value
+    const runtime = selectedRuntimeId.value
     const live = conversations.value.find(c => c.conversationId === record.conversationId && conversationStreams.isStreaming(c.conversationId))
     if (!live) replaceConversation(record)
     await selectConversation(live ?? record)
+    // The first edited or regenerated turn has no prior assistant message to restore from.
+    if (inheritSelection && selectedConversation.value?.conversationId === record.conversationId) {
+      selectedLlmProfileId.value = model
+      selectedRuntimeId.value = runtime
+    }
   },
   sendInput: chatStreaming.sendBranchInput,
   locate: (id, conversationId) => chatMessagesRef.value?.locateMessage(id, conversationId) ?? Promise.resolve(false),
@@ -315,7 +322,13 @@ async function locateTask(task: ChatTask) {
   }
 }
 
-const inspecting = ref(false)
+const panels = { overview: '概览', context: '上下文', execution: '执行', files: '文件' }
+const panel = ref<keyof typeof panels>('overview')
+const panelOpen = ref(false)
+function openDetails() {
+  if (window.matchMedia('(max-width: 860px)').matches) panelOpen.value = true
+  else if (contextCollapsed.value) toggleContext()
+}
 const inspectedId = ref('')
 const turns = computed(() => selectedConversation.value?.turns || [])
 const inspected = computed(() => inspectedId.value
@@ -323,16 +336,9 @@ const inspected = computed(() => inspectedId.value
 
 watch(() => selectedConversation.value?.conversationId, () => {
   inspectedId.value = ''
-  inspecting.value = false
+  panelOpen.value = false
+  panel.value = 'overview'
 })
-
-function inspectMessage(item: ConversationMessageDto) {
-  const turn = turnForMessage(turns.value, item)
-  if (!turn) return ElMessage.info('这条消息没有可关联的执行记录')
-  inspectedId.value = turn.id
-  inspecting.value = true
-  if (contextCollapsed.value && window.innerWidth > 860) toggleContext()
-}
 
 function handleSend(): void {
   // 发送后强制回到底部并恢复自动跟随；流式期间用户上滑阅读不会被拉回。
@@ -507,12 +513,6 @@ onBeforeUnmount(() => {
     <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
       :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change" @retry-failed="directory.retryFailed"
       @more="directory.load(true)" @retry="directory.load(Boolean(next))" :selected-conversation-id="selectedConversation?.conversationId" :streaming-conversation-ids="streamingConversationIds" :search="search" :loading="workspaceLoading || loading" :status-text="statusText" :current-user="currentUser" @update:search="search = $event" @new="newConversation" @settings="openSettings('gateway')" @logout="logout" @refresh="loadWorkspace" :pending-tasks="pendingTasks" @tasks="showTasks" @files="openFiles()" @select="selectChat" @delete="deleteConversation" @toggle-collapse="toggleSidebar" @resize-start="startSidebarResize" />
-    <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar">›</button>
-
-    <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" style="top: 42%" type="button"
-      aria-label="任务中心" title="任务中心" @click="showTasks">☷{{ pendingTasks || '' }}</button>
-    <button v-if="sidebarCollapsed" class="panel-restore sidebar-restore" style="top: 56%" type="button"
-      aria-label="文件中心" title="文件中心" @click="openFiles()">文件</button>
     <el-main v-if="page === 'files'" class="task-panel">
       <FileCenter :picking="pickingFile" :target-id="selectedConversation?.conversationId" :target-name="selectedConversation?.title || '新对话'"
         @back="showChat" @locate="locateFile" @attach="attachReference" />
@@ -521,33 +521,47 @@ onBeforeUnmount(() => {
       <TaskCenter :conversations="conversations" @back="showChat" @locate="locateTask" @pending="pendingTasks = $event" />
     </el-main>
     <el-main v-show="page === 'chat'" class="main-panel">
-      <ChatHeader :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" :allow-auto="connectionMode === 'router'" :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme" />
+      <ChatHeader :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" :allow-auto="connectionMode === 'router'" :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
+        <template v-if="sidebarCollapsed" #leading>
+          <button class="panel-toggle open-sidebar" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar"><WorkspaceIcon name="leftPanel" /></button>
+        </template>
+        <template v-if="sidebarCollapsed" #shortcuts>
+          <el-dropdown-item @click="showTasks">任务中心{{ pendingTasks ? ' · ' + pendingTasks : '' }}</el-dropdown-item>
+          <el-dropdown-item @click="openFiles()">文件中心</el-dropdown-item>
+        </template>
+        <template #trailing>
+          <button class="panel-toggle open-details" :class="{ collapsed: contextCollapsed }" type="button"
+            aria-label="展开会话详情" title="展开会话详情" @click="openDetails"><WorkspaceIcon name="rightPanel" /></button>
+        </template>
+      </ChatHeader>
 
       <div class="workspace-grid" :class="{ 'context-collapsed': contextCollapsed }">
         <section class="chat-card" :class="{ branched: selectedConversation?.branchSource }">
           <el-button v-if="selectedConversation?.branchSource" text :disabled="branchBusy" @click="returnToSource">
             {{ actionNames[selectedConversation.branchSource.operation] }} · 返回原消息 ↗
           </el-button>
-          <ChatMessages :can-branch="available" @branch="begin" @quote="message = quoteDraft(message, $event)" @inspect="inspectMessage" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
-          <MessageComposer @choose-history="openFiles(true)" :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
+          <ChatMessages :can-branch="available" @branch="begin" @quote="reply = $event" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
+          <MessageComposer :reply="reply" @cancel-reply="reply = undefined"
+            @locate-reply="selectedConversation && chatMessagesRef?.locateMessage($event, selectedConversation.conversationId)"
+            @choose-history="openFiles(true)" :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
         </section>
-        <aside class="context-panel" :class="{ inspecting }">
-          <div class="context-panel-head"><span class="context-label">INSPECTOR</span><button class="panel-collapse-btn" type="button" aria-label="收起上下文面板" title="收起" @click="inspecting ? inspecting = false : toggleContext()">›</button></div>
-          <button class="turn-tab" type="button" :aria-expanded="inspecting" @click="inspecting = !inspecting">
-            {{ inspecting ? '返回概览' : '执行过程' }}
-          </button>
-          <section v-if="inspecting">
-            <select v-if="turns.length" v-model="inspectedId" aria-label="执行轮次" class="turn-picker">
-              <option value="">最新一轮</option>
-              <option v-for="(turn, i) in turns" :key="turn.id" :value="turn.id">第 {{ i + 1 }} 轮 · {{ turn.input?.slice(0, 36) }}</option>
+        <aside class="context-panel" :class="{ inspecting: panelOpen }">
+          <div class="context-panel-head">
+            <nav class="inspector-tabs" aria-label="会话详情">
+              <button v-for="(name, key) in panels" :key="key" type="button" :class="{ 'turn-tab': key === 'execution' }"
+                :aria-pressed="panel === key" @click="panel = key"><WorkspaceIcon v-if="key === 'execution'" name="pulse" />{{ name }}</button>
+            </nav>
+            <button class="panel-toggle" type="button" aria-label="收起会话详情" title="收起会话详情" @click="panelOpen ? panelOpen = false : toggleContext()"><WorkspaceIcon name="rightPanel" /></button>
+          </div>
+          <section v-if="panel === 'execution'">
+            <select v-if="turns.length > 1" v-model="inspectedId" aria-label="执行轮次" class="turn-picker">
+              <option value="">最新一轮 · 第 {{ turns.length }} 轮</option>
+              <option v-for="(turn, i) in turns.slice(0, -1)" :key="turn.id" :value="turn.id">第 {{ i + 1 }} 轮 · {{ turn.input?.slice(0, 36) }}</option>
             </select>
             <TurnDetail v-if="inspected" :key="inspected.id" :turn="inspected" :turns="turns" :messages="currentMessages" />
             <p v-else>暂无可回读的执行记录</p>
           </section>
-          <template v-else>
-          <section><span class="context-label">ROUTING</span><strong>{{ routeMode }}</strong><p>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '由意图识别 Agent 分析请求并选择目标。' : (selectedAgent?.description || selectedAgentId) }}</p><dl><div><dt>Agent</dt><dd>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '自动选择' : (selectedAgent?.name || selectedAgentId) }}</dd></div><div><dt>模型</dt><dd>{{ modelChoices.find(item => item.id === selectedLlmProfileId)?.modelId || 'Agent 配置的模型' }}</dd></div></dl></section>
-          <section><span class="context-label">IDENTITY</span><dl><div><dt>用户名</dt><dd>{{ currentUser?.username || '未设置' }}</dd></div><div><dt>邮箱</dt><dd :title="currentUser?.email">{{ currentUser?.email || '未设置' }}</dd></div><div><dt>ID</dt><dd :title="currentUser?.userId">{{ currentUser?.userId || 'Guest' }}</dd></div><div><dt>租户</dt><dd>{{ currentUser?.tenantId || tenantId || '—' }}</dd></div><div><dt>{{ activeEndpointLabel }}</dt><dd :title="activeEndpointUrl">{{ activeEndpointHost }}</dd></div></dl></section>
-          <section>
+          <section v-else-if="panel === 'files'">
             <span class="context-label">文件 · {{ conversationFiles.length }}</span>
             <p v-if="!conversationFiles.length">当前会话暂无附件</p>
             <button v-for="file in conversationFiles" :key="file.id" class="context-file" type="button"
@@ -555,39 +569,44 @@ onBeforeUnmount(() => {
               {{ file.fileName }} · {{ file.id.slice(-6) }}
             </button>
           </section>
-          <ContextOverview
-            :messages="currentMessages"
-            :summaries="selectedConversation?.contextSummaries"
-            :selected-model="modelChoices.find(item => item.id === selectedLlmProfileId)?.modelId"
-          />
-          <section><span class="context-label">CONVERSATION</span><dl><div><dt>消息</dt><dd>{{ visibleMessageCount }}</dd></div><div><dt>状态</dt><dd>{{ conversationStatusText }}</dd></div><div><dt>ID</dt><dd class="conversation-id" :title="selectedConversation?.conversationId">{{ selectedConversation?.conversationId || '尚未创建' }}</dd></div></dl>
-            <div class="conversation-usage">
-              <div class="token-usage-head"><span>Token 实报</span><span class="token-usage-status">
-                覆盖 {{ currentUsageSummary.responseCount - currentUsageSummary.unavailableCount }}/{{ currentUsageSummary.responseCount }} 轮
-              </span></div>
-              <template v-if="usage">
-                <div class="token-usage-total"><strong>{{ formatTokenCount(usage.totalTokens) }}</strong><small>已知合计</small></div>
-                <dl class="token-usage-grid">
-                  <div><dt>输入</dt><dd>{{ formatTokenCount(usage.promptTokens) }}</dd></div>
-                  <div><dt>输出</dt><dd>{{ formatTokenCount(usage.completionTokens) }}</dd></div>
-                  <div><dt>缓存命中</dt><dd>{{ usage.cachedInputTokens != null ? formatTokenCount(usage.cachedInputTokens) : '—' }}</dd></div>
-                  <div><dt>命中率</dt><dd>{{ formatCacheHitRate(usage.cachedInputTokens, usage.promptTokens) ?? '—' }}</dd></div>
-                  <div><dt>思考</dt><dd>{{ usage.reasoningTokens != null ? formatTokenCount(usage.reasoningTokens) : '—' }}</dd></div>
-                </dl>
-              </template>
-              <small v-else>当前会话尚无实报消耗</small>
-              <div v-if="currentUsageSummary.estimatedOutput" class="context-usage-row" title="仅估算未上报轮次的回复正文，不计入已知合计">
-                <span>未上报轮次 · 文本估算</span><strong>≈ {{ formatTokenCount(currentUsageSummary.estimatedOutput) }}</strong>
+          <template v-else-if="panel === 'context'">
+            <ContextOverview
+              :messages="currentMessages"
+              :summaries="selectedConversation?.contextSummaries"
+              :selected-model="modelChoices.find(item => item.id === selectedLlmProfileId)?.modelId"
+            />
+            <section>
+              <div class="conversation-usage">
+                <div class="token-usage-head"><span>Token 实报</span><span class="token-usage-status">
+                  覆盖 {{ currentUsageSummary.responseCount - currentUsageSummary.unavailableCount }}/{{ currentUsageSummary.responseCount }} 轮
+                </span></div>
+                <template v-if="usage">
+                  <div class="token-usage-total"><strong>{{ formatTokenCount(usage.totalTokens) }}</strong><small>已知合计</small></div>
+                  <dl class="token-usage-grid">
+                    <div><dt>输入</dt><dd>{{ formatTokenCount(usage.promptTokens) }}</dd></div>
+                    <div><dt>输出</dt><dd>{{ formatTokenCount(usage.completionTokens) }}</dd></div>
+                    <div><dt>缓存命中</dt><dd>{{ usage.cachedInputTokens != null ? formatTokenCount(usage.cachedInputTokens) : '—' }}</dd></div>
+                    <div><dt>命中率</dt><dd>{{ formatCacheHitRate(usage.cachedInputTokens, usage.promptTokens) ?? '—' }}</dd></div>
+                    <div><dt>思考</dt><dd>{{ usage.reasoningTokens != null ? formatTokenCount(usage.reasoningTokens) : '—' }}</dd></div>
+                  </dl>
+                </template>
+                <small v-else>当前会话尚无实报消耗</small>
+                <div v-if="currentUsageSummary.estimatedOutput" class="context-usage-row" title="仅估算未上报轮次的回复正文，不计入已知合计">
+                  <span>未上报轮次 · 文本估算</span><strong>≈ {{ formatTokenCount(currentUsageSummary.estimatedOutput) }}</strong>
+                </div>
               </div>
-            </div>
-          </section>
-          <section class="inspector-actions"><span class="context-label">OPERATIONS</span><div class="inspector-action-grid"><el-button class="inspector-action" size="small" @click="openSettings('health')"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 4 10 2-5h6" /></svg></span><span>健康检查</span></el-button><el-button class="inspector-action" size="small" :disabled="!selectedConversation" :title="selectedConversation ? '查看本次会话的全部 LLM 交互记录' : '发送首条消息创建会话后可用'" @click="showInteractionDebug = true"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7" /></svg></span><span>会话记录</span></el-button></div></section>
+            </section>
+          </template>
+          <template v-else>
+            <section><span class="context-label">路由</span><strong>{{ routeMode }}</strong><p>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '由意图识别 Agent 分析请求并选择目标。' : (selectedAgent?.description || selectedAgentId) }}</p><dl><div><dt>Agent</dt><dd>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '自动选择' : (selectedAgent?.name || selectedAgentId) }}</dd></div><div><dt>模型</dt><dd>{{ modelChoices.find(item => item.id === selectedLlmProfileId)?.modelId || 'Agent 配置的模型' }}</dd></div></dl></section>
+            <section><span class="context-label">当前账号</span><dl><div><dt>用户名</dt><dd>{{ currentUser?.username || '未设置' }}</dd></div><div><dt>邮箱</dt><dd :title="currentUser?.email">{{ currentUser?.email || '未设置' }}</dd></div><div><dt>ID</dt><dd :title="currentUser?.userId">{{ currentUser?.userId || 'Guest' }}</dd></div><div><dt>租户</dt><dd>{{ currentUser?.tenantId || tenantId || '—' }}</dd></div><div><dt>{{ activeEndpointLabel }}</dt><dd :title="activeEndpointUrl">{{ activeEndpointHost }}</dd></div></dl></section>
+            <section><span class="context-label">当前会话</span><dl><div><dt>消息</dt><dd>{{ visibleMessageCount }}</dd></div><div><dt>状态</dt><dd>{{ conversationStatusText }}</dd></div><div><dt>ID</dt><dd class="conversation-id" :title="selectedConversation?.conversationId">{{ selectedConversation?.conversationId || '尚未创建' }}</dd></div></dl>
+            </section>
+            <section class="inspector-actions"><span class="context-label">操作</span><div class="inspector-action-grid"><el-button class="inspector-action" size="small" @click="openSettings('health')"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 4 10 2-5h6" /></svg></span><span>健康检查</span></el-button><el-button class="inspector-action" size="small" :disabled="!selectedConversation" :title="selectedConversation ? '查看本次会话的全部 LLM 交互记录' : '发送首条消息创建会话后可用'" @click="showInteractionDebug = true"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7" /></svg></span><span>会话记录</span></el-button></div></section>
           </template>
           <div class="context-resize" @pointerdown="startContextResize" />
         </aside>
       </div>
-      <button v-if="!inspecting && turns.length" class="turn-restore" type="button" @click="inspecting = true">执行过程</button>
-      <button v-if="contextCollapsed" class="panel-restore context-restore" type="button" aria-label="展开上下文面板" title="展开上下文面板" @click="toggleContext">‹</button>
     </el-main>
   </el-container>
 
@@ -615,18 +634,30 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.turn-tab, .turn-picker, .turn-restore {
+.inspector-tabs { flex: 1; display: flex; gap: clamp(4px, 4cqi, 12px); white-space: nowrap; }
+.context-panel { container-type: inline-size; }
+@container (max-width: 212px) {
+  .context-panel-head { padding-inline: 0; }
+  .inspector-tabs { justify-content: space-between; gap: 3px; margin-right: 4px; }
+  .inspector-tabs button[aria-pressed] { font-size: 12px; gap: 1px; padding-inline: 0; }
+  .inspector-action-grid { grid-template-columns: 1fr; }
+  .turn-tab svg { width: 12px; }
+}
+.inspector-tabs button { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; padding: 7px 1px; color: var(--text-muted); font-size: 13px; background: none; border: 0; border-bottom: 2px solid transparent; }
+.inspector-tabs button[aria-pressed=true] { color: var(--accent-hover); border-color: currentColor; }
+.turn-picker, .turn-restore {
   width: 100%; padding: 7px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--bg-sink); color: var(--text); cursor: pointer;
 }
-.turn-picker { margin-bottom: 12px }
-.turn-restore { display: none }
+.turn-picker { margin-bottom: 16px; font-size: 13px; padding: 8px; border-radius: 8px; background: var(--bg); }
+.open-details:not(.collapsed) { display: none }
+.open-sidebar { margin-right: 10px }
 @media (max-width: 860px) {
-  .workspace-grid .context-panel.inspecting {
+  .workspace-grid .context-panel.inspecting, .workspace-grid.context-collapsed .context-panel.inspecting {
     display: block; position: fixed; inset: 0 0 0 auto; width: min(360px, 92vw);
     background: var(--el-bg-color); z-index: 50; box-shadow: -10px 0 40px #0002;
   }
-  .turn-restore { display: block; position: fixed; top: 80px; right: 0; width: auto }
+  .open-details:not(.collapsed) { display: inline-grid }
 }
 </style>
 

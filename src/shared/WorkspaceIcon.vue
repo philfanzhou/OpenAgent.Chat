@@ -1,5 +1,7 @@
 <script setup lang="ts">
 const paths = {
+  leftPanel: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16',
+  rightPanel: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM15 4v16',
   quote: 'M5 17h4V9H3v5h3l-1 3Zm10 0h4V9h-6v5h3l-1 3Z',
   fork: 'M6 4v11a4 4 0 0 0 4 4h9m-4-4 4 4-4 4M6 7h13m-4-4 4 4-4 4',
   edit: 'M4 16 16 4l4 4L8 20H4ZM13 7l4 4',

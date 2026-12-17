@@ -45,12 +45,9 @@ function onCommand(command: string) {
 
 <template>
   <header class="topbar">
+    <slot name="leading" />
     <div class="topbar-copy"><span class="topbar-kicker">WORKSPACE / CHAT</span><strong :title="props.title">{{ props.title }}</strong></div>
     <div class="topbar-actions">
-      <el-select aria-label="运行时" :model-value="props.selectedRuntimeId" :empty-values="[null, undefined]" class="agent-select runtime-picker" @update:model-value="emit('update:selectedRuntimeId', $event)">
-        <el-option label="OpenCode" value="" />
-        <el-option v-for="runtime in props.runtimeProfiles" :key="runtime.id" :label="runtime.name" :value="runtime.id" />
-      </el-select>
       <span class="connection-pill" :title="props.statusText" :aria-label="props.statusText"><i :class="{ connected: props.statusText === '已连接' }" />{{ props.statusText }}</span>
       <el-select aria-label="选择 Agent" :title="activeAgent?.name || selectedAgent" v-model="selectedAgent" class="agent-select" placeholder="选择 Agent" @change="emit('agent-change')">
         <el-option v-if="props.allowAuto" label="Auto · 意图路由" :value="AUTO_AGENT_ID" />
@@ -74,6 +71,7 @@ function onCommand(command: string) {
         <el-button class="more-trigger" circle aria-label="更多操作" title="更多操作">•••</el-button>
         <template #dropdown>
           <el-dropdown-menu>
+            <slot name="shortcuts" />
             <el-dropdown-item command="refresh" :disabled="props.refreshingAgents">刷新 Agent 和模型</el-dropdown-item>
             <el-dropdown-item command="theme">切换{{ props.themeMode === 'dark' ? '浅色' : '深色' }}主题</el-dropdown-item>
             <el-dropdown-item divided command="runtime:">{{ !props.selectedRuntimeId ? '✓ ' : '' }}运行时 · OpenCode</el-dropdown-item>
@@ -89,6 +87,7 @@ function onCommand(command: string) {
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
         </svg>
       </el-button>
+      <slot name="trailing" />
     </div>
   </header>
   <div class="route-strip">
