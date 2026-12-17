@@ -13,7 +13,6 @@ interface AgentEditorOptions {
   agents: Ref<AgentSummary[]>
   switchSelectedAgent: (agentId: string) => void
   loadConfig: (agentId: string) => Promise<boolean>
-  syncCapabilityDrafts: () => void
   notifyError: (error: unknown) => void
 }
 
@@ -66,7 +65,6 @@ export function useAgentSettings(options: AgentEditorOptions) {
       return
     }
     config.value.agentId = agentId
-    options.syncCapabilityDrafts()
     savingConfig.value = true
     try {
       const saved = await api.saveAgentConfig(agentId, config.value)
@@ -74,7 +72,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
       options.selectedAgentId.value = agentId
       options.agents.value = [
         ...options.agents.value.filter(item => item.agentId !== agentId),
-        { tenantId: getTenantId(), agentId, name: saved.name, description: saved.description, status: saved.status, currentVersion: saved.currentVersion },
+        { tenantId: getTenantId(), agentId, name: saved.name, description: saved.description, status: saved.status, currentVersion: saved.currentVersion, defaultLlmProfileId: saved.config.openCode?.defaultLlmProfileId },
       ]
       isNewAgent.value = false
       showAgentEditor.value = false

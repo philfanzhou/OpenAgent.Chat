@@ -1,17 +1,30 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import ResourceCatalog from '../../shared/ResourceCatalog.vue'
+import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import McpTools from './McpTools.vue'
-const server = ref('')
-
 import type { useMcpSettings } from './useMcpSettings'
-
 const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
-const { showMcpEditor, mcpServers, loadMcpProfiles, selectMcp, newMcp, removeMcp, testMcpRow, testingMcp } = props.context
+const { mcpServers, agents, loadMcpProfiles, newMcp, editMcp, removeMcp, testMcpRow, testingMcp } = props.context
+const toolsServer = ref('')
 </script>
-
 <template>
-<section class="settings-section"><div class="section-heading"><div><span class="eyebrow">MCP CATALOG</span><h3>MCP 配置</h3><p>独立维护远程 MCP Server；Agent 页面只选择已注册的 Server，不在 Agent 中复制 Endpoint。</p></div><div class="section-actions"><el-button @click="loadMcpProfiles">刷新</el-button><el-button type="primary" plain @click="newMcp">新增 MCP</el-button></div></div>
-            <el-table :data="mcpServers" class="capability-table" empty-text="还没有 MCP 配置"><el-table-column label="名称" min-width="160"><template #default="scope"><strong>{{ scope.row.name }}</strong></template></el-table-column><el-table-column label="类型" width="120"><template #default="scope"><el-tag size="small" round>{{ scope.row.type }}</el-tag></template></el-table-column><el-table-column label="地址" min-width="240" show-overflow-tooltip><template #default="scope">{{ scope.row.url || '未配置' }}</template></el-table-column><el-table-column label="操作" width="298" fixed="right"><template #default="scope"><el-button link type="primary" @click="server = scope.row.name">工具</el-button><el-button link type="success" :disabled="!scope.row.url.trim() || testingMcp" @click="testMcpRow(scope.$index)">测试连接</el-button><el-button link type="primary" @click="selectMcp(scope.$index); showMcpEditor = true">编辑</el-button><el-button link type="danger" @click="removeMcp(scope.$index)">删除</el-button></template></el-table-column></el-table>
-          <McpTools v-if="server" :key="server" :id="server" @close="server = ''" />
-          </section>
+  <ResourceCatalog kind="MCP" :items="mcpServers" :agents="agents" :item-key="item => item.name"
+    :detail="item => [item.type, item.url].filter(Boolean).join(' · ')" @refresh="loadMcpProfiles">
+    <template #create="{ agentId }">
+      <el-button type="primary" @click="newMcp(agentId ? [agentId] : [])">＋ 添加 MCP</el-button>
+    </template>
+    <template #default="{ item }">
+      <el-button link @click="toolsServer = item.name">工具</el-button>
+      <el-button link @click="editMcp(item)">编辑</el-button>
+      <el-dropdown trigger="click">
+        <button class="catalog-icon" aria-label="更多 MCP 操作"><WorkspaceIcon name="more" /></button>
+        <template #dropdown><el-dropdown-menu>
+          <el-dropdown-item :disabled="!item.url.trim() || testingMcp" @click="testMcpRow(item)">测试连接</el-dropdown-item>
+          <el-dropdown-item divided @click="removeMcp(item)">删除</el-dropdown-item>
+        </el-dropdown-menu></template>
+      </el-dropdown>
+    </template>
+  </ResourceCatalog>
+  <McpTools v-if="toolsServer" :key="toolsServer" :id="toolsServer" @close="toolsServer = ''" />
 </template>

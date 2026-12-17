@@ -6,7 +6,7 @@ const { profiles, draft, editing, saving, creating, load, create, edit, save, re
 
 <template>
   <section class="settings-section">
-    <div class="section-heading"><div><span class="eyebrow">RUNTIMES</span><h3>Runtime 设置</h3><p>独立保存运行时，在会话上方选择。模型连接、Skill 和 MCP 继续使用原有设置与绑定。</p></div><div class="section-actions"><el-button @click="load">刷新</el-button><el-button type="primary" @click="create">新增 Runtime</el-button></div></div>
+    <div class="section-heading"><div><span class="eyebrow">RUNTIMES</span><h3>Runtime 配置</h3><p>独立保存运行时，在会话上方选择。模型连接、Skill 和 MCP 继续使用原有设置与绑定。</p></div><div class="section-actions"><el-button @click="load">刷新</el-button><el-button type="primary" @click="create">新增 Runtime</el-button></div></div>
     <el-table :data="profiles" empty-text="还没有 Runtime，请先新增">
       <el-table-column prop="name" label="名称" /><el-table-column prop="id" label="ID" />
       <el-table-column prop="provider" label="运行时" /><el-table-column prop="turnTimeoutSeconds" label="单轮时限（秒）" />

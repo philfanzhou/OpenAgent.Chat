@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import AgentBindingSelect from '../../shared/AgentBindingSelect.vue'
 import { computed } from 'vue'
 import type { useMcpSettings } from './useMcpSettings'
 import { MCP_NAME_MAX_LENGTH, mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
 
 const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
-const { showMcpEditor, mcpDraft, agentMcpIds, showMcpBindingPicker, mcpBindingOptions, selectedMcpIndex, toggleMcpBinding, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
+const { agents, showMcpEditor, mcpDraft, selectedMcpIndex, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
 
 const mcpNameError = computed(() => {
   const name = mcpDraft.value.name.trim()
@@ -14,12 +15,13 @@ const mcpNameError = computed(() => {
 </script>
 
 <template>
-  <el-dialog v-model="showMcpEditor" class="editor-dialog" modal-class="editor-overlay" title="编辑 MCP" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog v-model="showMcpEditor" class="editor-dialog" modal-class="editor-overlay" :title="selectedMcpIndex < 0 ? '添加 MCP' : '编辑 MCP'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <el-form label-position="top">
-      <el-form-item label="名称" :error="mcpNameError || undefined"><el-input v-model="mcpDraft.name" :disabled="selectedMcpIndex >= 0" placeholder="例如 local-tools" /><small class="form-help">名称同时作为 MCP 配置 ID 和运行时工具名的前缀，只能使用字母、数字、_、-，不超过 {{ MCP_NAME_MAX_LENGTH }} 个字符，且不能是 openagent 或以 openagent-、openagent_ 开头。编辑时不可修改，避免已有 Agent 绑定失效。</small></el-form-item>
+      <el-form-item label="名称" :error="mcpNameError || undefined"><el-input v-model="mcpDraft.name" :disabled="selectedMcpIndex >= 0" placeholder="例如 local-tools" /><small class="form-help">名称同时作为 MCP 配置 ID 和运行时工具名的前缀，只能使用字母、数字、_、-，不超过 {{ MCP_NAME_MAX_LENGTH }} 个字符，且不能是 openagent 或以 openagent-、openagent_ 开头。编辑时不可修改，避免已有 Agent 归属失效。</small></el-form-item>
       <el-form-item label="传输类型"><el-select v-model="mcpDraft.type"><el-option label="Streamable HTTP" value="Http" /><el-option label="Legacy SSE" value="SSE" /></el-select></el-form-item>
       <el-form-item label="MCP 协议版本"><el-select v-model="mcpDraft.protocolVersion" clearable filterable allow-create placeholder="自动协商（推荐）"><el-option label="2026-07-28" value="2026-07-28" /><el-option label="2025-11-25" value="2025-11-25" /><el-option label="2025-06-18" value="2025-06-18" /><el-option label="2025-03-26" value="2025-03-26" /><el-option label="2024-11-05" value="2024-11-05" /></el-select><small class="form-help">测试时要求服务端协商为指定版本；留空自动协商。聊天运行链路不使用此 SDK。</small></el-form-item>
       <el-form-item label="URL"><el-input v-model="mcpDraft.url" placeholder="https://mcp.example.com/mcp" /></el-form-item>
+      <AgentBindingSelect v-model="mcpDraft.agentIds" :agents="agents" />
     </el-form>
     <template #footer>
       <div class="mcp-editor-actions">
@@ -61,10 +63,6 @@ const mcpNameError = computed(() => {
     </template>
   </el-dialog>
 
-  <el-dialog v-model="showMcpBindingPicker" class="editor-dialog" modal-class="editor-overlay" title="选择 MCP" width="min(760px, calc(100vw - 32px))" append-to-body destroy-on-close>
-    <el-table :data="mcpBindingOptions" max-height="440" empty-text="还没有可绑定的 MCP"><el-table-column label="名称" min-width="170"><template #default="scope"><strong>{{ scope.row.name }}</strong></template></el-table-column><el-table-column label="类型" width="120"><template #default="scope"><el-tag size="small" round>{{ scope.row.type }}</el-tag></template></el-table-column><el-table-column label="地址" min-width="260" show-overflow-tooltip><template #default="scope">{{ scope.row.url }}</template></el-table-column><el-table-column label="绑定" width="90"><template #default="scope"><el-checkbox :model-value="agentMcpIds.some(id => id.toLowerCase() === scope.row.name.toLowerCase())" @change="toggleMcpBinding(scope.row, Boolean($event))" /></template></el-table-column></el-table>
-    <template #footer><el-button @click="showMcpBindingPicker = false">完成</el-button></template>
-  </el-dialog>
 </template>
 
 <style scoped>

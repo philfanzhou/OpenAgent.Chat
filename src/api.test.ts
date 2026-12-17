@@ -249,6 +249,59 @@ describe('workspace API', () => {
     expect(result.storage).toBe('object-storage')
   })
 
+  it('uploads a skill to the catalog with an optional owning Agent', async () => {
+    const responseBody = { skill: { skillId: 'weather', name: 'weather', enabled: true, agentIds: ['support'] }, storage: 'object-storage' }
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(responseBody), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })))
+    vi.stubGlobal('fetch', fetchMock)
+    const file = new File(['official skill package'], 'skill.zip', { type: 'application/zip' })
+
+    await api.uploadSkillCatalog(file, 'support')
+    await api.uploadSkillCatalog(file)
+
+    const first = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(first[0]).toBe('/api/v1/admin/skills/packages')
+    expect((first[1].body as FormData).get('agentId')).toBe('support')
+    const second = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect((second[1].body as FormData).get('agentId')).toBeNull()
+  })
+
+  it('sets MCP and Skill ownership through dedicated endpoints', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ agentIds: null }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.setMcpAgents('tools', [])
+    await api.setSkillAgents('weather', null)
+
+    const [mcpUrl, mcpInit] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(mcpUrl).toBe('/api/v1/admin/mcp/tools/agents')
+    expect(mcpInit.method).toBe('PUT')
+    expect(JSON.parse(String(mcpInit.body))).toEqual({ agentIds: [] })
+    const [skillUrl, skillInit] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(skillUrl).toBe('/api/v1/admin/skills/weather/agents')
+    expect(skillInit.method).toBe('PUT')
+    expect(JSON.parse(String(skillInit.body))).toEqual({ agentIds: null })
+  })
+
+  it('lists RAG instances across the visible Agents', async () => {
+    const responseBody = [{ agentId: 'support', instance: { id: 'knowledge', name: 'Knowledge', enabled: true, type: 'ragflow', collectionName: 'default', apiEndpoint: 'https://rag.example.test' } }]
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(responseBody), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await api.listRagInstances()
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/admin/rag/instances')
+    expect(result[0]?.agentId).toBe('support')
+  })
+
   it('updates skill markdown in place through the source endpoint', async () => {
     const markdown = '---\nname: weather\ndescription: Refreshed\n---\n\n# Instructions\n'
     const responseBody = {
