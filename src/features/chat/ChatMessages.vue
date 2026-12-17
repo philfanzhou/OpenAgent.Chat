@@ -5,6 +5,7 @@ import { around, extend, locateRow } from './messageWindow'
 import { chatFilePreview } from './filePreview'
 import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../../shared/presentation/compactionPresentation'
 import { isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
+import { isInlineHtmlFile } from '../../shared/presentation/inlineHtml'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from './messagePresentation'
 import { prettyJsonText } from '../../shared/prettyJson'
@@ -17,7 +18,7 @@ import TurnReceipts from './TurnReceipts.vue'
 import type { ConversationTurnDto, ToolApprovalDto } from '../../shared/contracts/wire'
 import PlanChecklist from './PlanChecklist.vue'
 
-const { InlineMarkdown, FilePreviewDialog, clearImagePreviewCache } = inject(chatFilePreview)!
+const { InlineMarkdown, FilePreviewDialog, InlineHtmlReport, clearImagePreviewCache } = inject(chatFilePreview)!
 const props = defineProps<{
   canBranch?: boolean
   messages: ConversationMessage[]
@@ -232,6 +233,15 @@ function openFilePreview(messageId: string, file: MessageFile): void {
   if (!file.fileId) return
   previewMessageId.value = messageId
   preview.value = file
+}
+
+// —— 内联 HTML：助手消息里的 text/html 文件直接在消息下方渲染（InlineHtmlReport 组件），不再进附件卡片。——
+function inlineHtmlFiles(message: ConversationMessage): MessageFile[] {
+  return message.role === 'assistant' ? (message.files ?? []).filter(isInlineHtmlFile) : []
+}
+
+function downloadableFiles(message: ConversationMessage): MessageFile[] {
+  return (message.files ?? []).filter(file => !isInlineHtmlFile(file))
 }
 
 async function copyTraceId(traceId: string): Promise<void> {
@@ -468,6 +478,10 @@ defineExpose({ scrollToBottom, locateMessage })
           <MarkdownContent v-else :content="item.content" :streaming="isStreamingItem(item) && Boolean(item.content)" />
         </div>
 
+        <div v-if="inlineHtmlFiles(item).length" class="inline-html-list" data-inline-html>
+          <InlineHtmlReport v-for="file in inlineHtmlFiles(item)" :key="`inline-${file.fileId || file.fileName}`" :file="file" :conversation-id="conversationId" @download="emit('download', file)" />
+        </div>
+
         <div v-if="shouldShowRuntime(item) || shouldShowUsage(item)" class="message-usage" aria-label="运行时与 Token 用量">
           <span v-if="shouldShowRuntime(item)" class="message-model" :title="'实际运行时 ' + runtimeLabel(item)">{{ runtimeLabel(item) }}</span>
           <span v-if="item.modelId" class="message-model">{{ item.modelId }}</span>
@@ -475,11 +489,11 @@ defineExpose({ scrollToBottom, locateMessage })
           <small v-if="formatTokenBreakdown(item.tokenUsage)">{{ formatTokenBreakdown(item.tokenUsage) }}</small>
         </div>
 
-        <div v-if="item.role === 'assistant' && item.files?.length" class="generated-files">
-          <div class="generated-files-heading"><span>生成的文件</span><small>{{ item.files.length }} 个可下载文件</small></div>
+        <div v-if="item.role === 'assistant' && downloadableFiles(item).length" class="generated-files">
+          <div class="generated-files-heading"><span>生成的文件</span><small>{{ downloadableFiles(item).length }} 个可下载文件</small></div>
           <div class="message-files assistant-files">
             <!-- div 而非 button：卡片内嵌预览图标按钮，原生 button 不允许交互后代。 -->
-            <div v-for="file in item.files" :key="file.fileId || file.fileName" class="message-file output-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.prevent="emit('download', file)">
+            <div v-for="file in downloadableFiles(item)" :key="file.fileId || file.fileName" class="message-file output-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.prevent="emit('download', file)">
               <img v-if="file.previewUrl" :src="file.previewUrl" :alt="file.fileName" />
               <span v-else class="message-file-type">{{ fileLabel(file) }}</span>
               <span class="message-file-meta"><strong>{{ file.fileName }}</strong><small>{{ formatFileSize(file.length) }} · 点击下载</small></span>
