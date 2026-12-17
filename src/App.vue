@@ -66,7 +66,6 @@ const selectedAgentId = ref(AUTO_AGENT_ID)
 const selectedLlmProfileId = ref('')
 const selectedRuntimeId = ref('')
 const modelChoices = ref<ModelChoice[]>([])
-const managementEnabled = ref(false)
 let workspaceVersion = 0
 const workspaceLoading = ref(false)
 const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
@@ -220,9 +219,9 @@ const drafts = useConversationDrafts({
   model: selectedLlmProfileId, runtime: selectedRuntimeId,
   models: modelChoices, runtimes: settings.runtimeSettings.selectableProfiles,
 })
-// Management data is loaded only in Development. Keep the picker synchronized after edits.
-watch(llmProfiles, profiles => {
-  if (managementEnabled.value) modelChoices.value = profiles
+// Refresh selectable models through the authorized chat catalog after changes.
+watch(llmProfiles, () => {
+  if (authView.value === 'workspace') void loadChoices().catch(notifyError)
 }, { deep: true })
 
 const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
@@ -418,7 +417,6 @@ function resetWorkspace(): void {
   selectedRuntimeId.value = ''
   resetConversations()
   drafts.reset()
-  managementEnabled.value = false
   modelChoices.value = []
   clearPendingFiles()
   showInteractionDebug.value = false
@@ -434,12 +432,11 @@ async function loadChoices(): Promise<void> {
   if (!modelChoices.value.length && !selectedConversation.value && !selectedLlmProfileId.value) {
     selectedLlmProfileId.value = catalog.models[0]?.id ?? ''
   }
-  managementEnabled.value = catalog.managementEnabled
   modelChoices.value = catalog.models
   if (selectedLlmProfileId.value && !catalog.models.some(item => item.id === selectedLlmProfileId.value)) {
     selectedLlmProfileId.value = ''
   }
-  await settings.runtimeSettings.load(managementEnabled.value)
+  await settings.runtimeSettings.load()
 }
 
 async function refreshCatalog(): Promise<void> {
@@ -594,22 +591,26 @@ onBeforeUnmount(() => {
     </el-main>
   </el-container>
 
-  <el-dialog v-if="pending" :model-value="true" :title="actionNames[pending.source.operation]" width="min(520px, 94vw)"
+  <el-dialog class="branch-dialog" v-if="pending" :model-value="true" :title="actionNames[pending.source.operation]" width="min(520px, 94vw)"
     :show-close="!branchBusy" :close-on-click-modal="false" :close-on-press-escape="!branchBusy" @close="pending = undefined">
-    <p v-if="pending.source.operation === 'branch'">复制到所选消息为止的对话。原会话和工具记录保留，不会调用模型或工具。</p>
+    <div class="branch-preview">
+      <strong>{{ selectedConversation?.title || '原对话' }}</strong>
+      <span>{{ pending.anchorText || '附件消息' }}</span>
+    </div>
+    <p v-if="pending.source.operation === 'branch'">保留截至所选消息的对话记录。原对话保持不变，不会重新调用模型或工具。</p>
     <template v-else>
       <p>新分支保留这次提问之前的对话，排除原回答。确认后发送一次提问，可能再次执行外部操作。</p>
       <el-input v-model="pending.text" type="textarea" :rows="5" aria-label="待发送内容"
         :readonly="pending.source.operation === 'regenerate' || branchBusy" />
     </template>
-    <p>随分支保留的附件 · {{ pending.attachments.join('、') || '无' }}</p>
+    <p v-if="pending.attachments.length">保留附件 · {{ pending.attachments.join('、') }}</p>
     <template #footer>
       <el-button :disabled="branchBusy" @click="pending = undefined">取消</el-button>
-      <el-button type="primary" :loading="branchBusy" @click="confirm">{{ pending.source.operation === 'branch' ? '仅创建分支' : '确认并发送' }}</el-button>
+      <el-button type="primary" :loading="branchBusy" @click="confirm">{{ pending.source.operation === 'branch' ? '创建并打开' : '确认并发送' }}</el-button>
     </template>
   </el-dialog>
 
-  <SettingsDialog v-if="showSettings && authView === 'workspace'" :management-enabled="managementEnabled" :context="settingsDialogContext" />
+  <SettingsDialog v-if="showSettings && authView === 'workspace'" :context="settingsDialogContext" />
   <InteractionDebugDialog v-if="showInteractionDebug && authView === 'workspace'" v-model:open="showInteractionDebug" :conversation-id="selectedConversation?.conversationId ?? null" :conversation-title="selectedConversation?.title" />
 </template>
 

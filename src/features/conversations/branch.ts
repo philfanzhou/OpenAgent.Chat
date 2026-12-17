@@ -33,6 +33,7 @@ export function prepareBranch(record: ConversationRecord, anchor: ConversationMe
   }
   return {
     source: { conversationId: record.conversationId, messageId, operation },
+    anchorText: anchor.content,
     question,
     text: question.content,
     attachments: Array.from(attachments.values()),

@@ -4,7 +4,7 @@ import type { ModelChoice, LlmProviderProfile, LlmTestResult } from '../../share
 const root = '/api/v1/admin/llm'
 
 export const api = {
-  availableModels(): Promise<{ models: ModelChoice[]; managementEnabled: boolean }> {
+  availableModels(): Promise<{ models: ModelChoice[] }> {
     return request('/api/v1/agent/models')
   },
 

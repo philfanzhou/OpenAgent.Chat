@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '../../shared/api/http'
@@ -12,9 +13,9 @@ const emit = defineEmits<{
   locate: [item: CatalogItem]
   attach: [item: CatalogItem, target?: string]
 }>()
-const tabs = { uploads: '我的上传', outputs: '生成文件', shares: '我的分享' }
+const tabs = { all: '全部', uploads: '我的上传', outputs: '生成文件', shares: '我的分享' }
 const statuses = { active: '有效', revoked: '已撤销', expired: '已过期', exhausted: '次数已用尽' }
-const source = ref<CatalogSource>('uploads')
+const source = ref<CatalogSource>('all')
 const keyword = ref('')
 const items = ref<CatalogItem[]>([])
 const skip = ref(0)
@@ -27,6 +28,7 @@ const previewUrl = ref('')
 const previewText = ref('')
 const previewLoading = ref(false)
 const share = ref<{ url: string; expiresAt: string }>()
+const sharing = ref<CatalogItem>()
 const mode = ref('temporary')
 let listing: AbortController | undefined
 let content: AbortController | undefined
@@ -90,11 +92,9 @@ function attach(item: CatalogItem) {
 
 function createShare(item: CatalogItem) {
   void action(async () => {
-    await ElMessageBox.confirm('获得链接的人无需登录即可下载「' + item.fileName + '」。确认创建？', '创建分享', {
-      confirmButtonText: '创建链接', cancelButtonText: '取消',
-    })
     if (disposed) return
     share.value = await fileCatalog.share(item.fileId, mode.value)
+    sharing.value = undefined
   })
 }
 
@@ -179,34 +179,44 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="center" aria-labelledby="file-title">
+  <section class="center workspace-center" aria-labelledby="file-title">
     <header>
-      <el-button text @click="emit('back')">‹ 返回对话</el-button>
-      <h1 id="file-title">{{ picking ? '从文件中心选择' : '文件中心' }}</h1>
-      <span class="target" :title="targetName">添加到 · {{ targetName }}</span>
+      <h1 id="file-title"><WorkspaceIcon name="file" />{{ picking ? '从文件中心选择' : '文件中心' }}</h1>
+      <span v-if="picking" class="target" :title="targetName">添加到 · {{ targetName }}</span>
+      <el-button text @click="emit('back')">返回对话 ↗</el-button>
     </header>
-    <div class="tools">
+    <p>从对话中查找文件，预览、下载或添加到当前草稿。</p>
+    <div class="tools center-toolbar">
       <nav aria-label="文件来源">
         <button v-for="(label, key) in tabs" :key="key" type="button" :aria-pressed="source === key" @click="source = key">{{ label }}</button>
       </nav>
       <el-input v-model="keyword" maxlength="256" clearable placeholder="搜索文件名、类型或 ID" aria-label="搜索文件" />
       <el-button @click="load(skip)" :disabled="loading">刷新</el-button>
     </div>
-    <div v-if="source !== 'shares'" class="policy">
-      分享方式
-      <select v-model="mode" aria-label="分享方式">
-        <option value="temporary">临时链接</option><option value="singleUse">仅限一次</option><option value="longTerm">长期链接</option>
-      </select>
-    </div>
+    <el-dialog :model-value="!!sharing" title="创建分享" width="min(440px, 90vw)" @close="sharing = undefined">
+      <p>获得链接的人无需登录即可下载「{{ sharing?.fileName }}」。</p>
+      <fieldset class="policy"><legend>分享方式</legend>
+        <label v-for="(label, key) in {temporary: '临时链接', singleUse: '仅限一次', longTerm: '长期链接'}" :key="key">
+          <input v-model="mode" type="radio" :value="key">{{ label }}
+        </label>
+      </fieldset>
+      <template #footer>
+        <el-button @click="sharing = undefined">取消</el-button>
+        <el-button type="primary" :loading="busy" @click="sharing && createShare(sharing)">创建链接</el-button>
+      </template>
+    </el-dialog>
     <p v-if="loading" role="status">正在加载…</p>
     <p v-else-if="error" role="alert">{{ error }} <el-button @click="load(skip)">重试</el-button></p>
     <p v-else-if="!items.length">{{ keyword ? '没有匹配的文件' : '暂无记录' }}</p>
     <ul v-else>
-      <li v-for="item in items" :key="item.shareId || item.fileId">
+      <li class="center-row" v-for="item in items" :key="item.shareId || item.fileId">
+        <span class="file-type" :class="{ uploaded: item.source === 'uploads' }">
+          {{ item.fileName.includes('.') ? item.fileName.split('.').pop()?.slice(0, 5).toUpperCase() : 'FILE' }}
+        </span>
         <div class="meta">
-          <strong>{{ item.fileName }}</strong>
-          <small>{{ size(item.length) }} · {{ item.mediaType }} · {{ date(item.createdAt) }}</small>
-          <small class="identifier" :title="item.shareId || item.fileId">{{ item.shareId || item.fileId }}</small>
+          <strong :title="item.mediaType">{{ item.fileName }}</strong>
+          <small>{{ tabs[item.source] }} · {{ size(item.length) }} · {{ date(item.createdAt) }}</small>
+          <details><summary>查看 ID</summary><code>{{ item.shareId || item.fileId }}</code></details>
           <small v-if="item.status && item.expiresAt" :class="{ active: item.status === 'active' }">
             {{ statuses[item.status] }} · {{ item.status === 'revoked' ? '撤销于' : '到期于' }} {{ date(item.expiresAt) }}
           </small>
@@ -214,10 +224,10 @@ onBeforeUnmount(() => {
         <div class="actions">
           <el-button v-if="/^(image\/|text\/|application\/(json|xml))/.test(item.mediaType)" text :disabled="busy" @click="read(item)">预览</el-button>
           <el-button text :disabled="busy" @click="read(item, true)">下载</el-button>
-          <el-button text :disabled="busy" @click="emit('locate', item)">原消息</el-button>
           <el-button v-if="item.shareId" text type="danger" :disabled="busy || item.status !== 'active'" @click="revoke(item)">撤销</el-button>
-          <el-button v-else text :disabled="busy" @click="createShare(item)">分享</el-button>
-          <el-button plain type="primary" :disabled="busy" @click="attach(item)">添加到草稿</el-button>
+          <el-button v-else text :disabled="busy" @click="mode = 'temporary'; sharing = item">分享</el-button>
+          <el-button type="primary" plain :disabled="busy" @click="attach(item)">＋ 添加到草稿</el-button>
+          <el-button text :disabled="busy" @click="emit('locate', item)">原消息 ↗</el-button>
         </div>
       </li>
     </ul>
@@ -253,11 +263,20 @@ nav { margin-right: auto; gap: 3px; border-radius: 10px; background: var(--bg-su
 nav button, select { background: transparent; color: var(--text-secondary); cursor: pointer; border-radius: 7px; border: 1px solid transparent; padding: 7px 12px; }
 nav button[aria-pressed=true], select { background: var(--bg); border-color: var(--border); color: var(--text); }
 .policy, p, small, .target, footer { font-size: 13px; color: var(--text-muted); }
-.policy { justify-content: end; margin-top: 18px; }
+.policy { padding: 0; border: none; margin: 20px 0 6px; }
+.policy label { flex: auto; display: flex; justify-content: center; align-items: center; gap: 4px; cursor: pointer;
+  border: 1px solid var(--border); padding: 12px 4px; border-radius: 9px; }
+.policy legend { margin-bottom: 8px; }
+.policy input { accent-color: var(--accent); }
+.policy label:has(:checked) { color: var(--accent-hover); background: var(--accent-soft); border-color: var(--accent-border); }
 ul { padding: 0; list-style: none; }
 li { padding: 18px 0; border-bottom: 1px solid var(--border); }
 .meta { display: grid; flex: 1 1 250px; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
-.identifier { font-family: monospace; font-size: 12px; }
+details { color: var(--text-muted); font-size: 11px; }
+summary { cursor: pointer; }
+.file-type { display: grid; place-items: center; width: 44px; height: 50px; font-weight: 650; border-radius: 9px;
+  font-size: 12px; color: var(--accent-hover); background: var(--accent-soft); }
+.uploaded { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .actions { gap: 4px; }
 .actions .el-button { margin: 0; padding: 7px; }
 .active { color: var(--accent); }

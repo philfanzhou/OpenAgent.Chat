@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElRadioButton, ElRadioGroup } from 'element-plus'
+import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
+import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 import { computed, ref, watch } from 'vue'
 import type { ConversationChange } from './api'
 import { groupConversationsByDay } from './conversationGroups'
@@ -43,8 +44,18 @@ const emit = defineEmits<{
 
 const selecting = ref(false)
 const checked = ref<string[]>([])
+const selectable = computed(() => props.conversations.map(c => c.conversationId)
+  .filter(id => !props.streamingConversationIds.includes(id)).slice(0, 100))
+function selectRow(item: ConversationRecord) {
+  if (!selecting.value) return emit('select', item)
+  const id = item.conversationId
+  if (props.busy || props.streamingConversationIds.includes(id)) return
+  if (checked.value.includes(id)) checked.value = checked.value.filter(value => value !== id)
+  else if (checked.value.length < 100) checked.value.push(id)
+}
 const conversationGroups = computed(() => groupConversationsByDay(props.conversations))
 watch(() => [props.search, props.filter], () => { checked.value = [] })
+watch(() => props.streamingConversationIds, ids => { checked.value = checked.value.filter(id => !ids.includes(id)) })
 watch(() => props.failures, () => { checked.value = [] })
 watch(() => props.conversations, items => {
   const visible = new Set(items.map(item => item.conversationId))
@@ -109,25 +120,40 @@ function formatTime(value: string): string {
     </button>
     <el-input :model-value="props.search" clearable placeholder="搜索对话" class="search-input" @update:model-value="emit('update:search', $event)" />
     <div v-if="!legacy" class="directory-bar">
-      <el-radio-group size="small" :model-value="filter" @update:model-value="emit('update:filter', String($event))">
-        <el-radio-button value="active">对话</el-radio-button>
-        <el-radio-button value="favorite">收藏</el-radio-button>
-        <el-radio-button value="archived">归档</el-radio-button>
-      </el-radio-group>
-      <el-button text size="small" @click="selecting = !selecting; checked = []">{{ selecting ? '完成' : '批量' }}</el-button>
+      <nav aria-label="对话筛选">
+        <button v-for="(label, key) in { active: '对话', favorite: '收藏', archived: '归档' }"
+          :key="key" type="button" :aria-pressed="filter === key" @click="emit('update:filter', key)">
+          <WorkspaceIcon :name="key === 'active' ? 'chat' : key === 'favorite' ? 'star' : 'archive'" />{{ label }}
+        </button>
+      </nav>
+      <button type="button" class="toggle-select" :aria-pressed="selecting" :disabled="busy"
+        @click="selecting = !selecting; checked = []"><WorkspaceIcon name="select" />{{ selecting ? '完成' : '批量' }}</button>
     </div>
-    <div v-if="selecting" class="directory-bar">
-      <span>已选 {{ checked.length }}</span>
-      <el-button size="small" :disabled="!checked.length || busy" @click="emit('change', checked, { archived: filter !== 'archived' })">{{ filter === 'archived' ? '恢复' : '归档' }}</el-button>
-      <el-button size="small" type="danger" plain :disabled="!checked.length || busy" @click="emit('change', checked, { delete: true })">删除</el-button>
-    </div>
+    <section v-if="selecting" class="selection">
+      <div><strong>已选 {{ checked.length }} 项</strong>
+        <button :disabled="busy" @click="checked = checked.length ? [] : [...selectable]">
+          {{ checked.length ? '清空选择' : conversations.length > 100 ? '选择前 100 项' : '全选当前列表' }}
+        </button>
+      </div>
+      <div>
+        <button :disabled="!checked.length || busy" @click="emit('change', checked, { favorite: filter !== 'favorite' })">
+          <WorkspaceIcon name="star" />{{ filter === 'favorite' ? '取消收藏' : '收藏' }}
+        </button>
+        <button :disabled="!checked.length || busy" @click="emit('change', checked, { archived: filter !== 'archived' })">
+          <WorkspaceIcon name="archive" />{{ filter === 'archived' ? '恢复' : '归档' }}
+        </button>
+        <button class="danger" :disabled="!checked.length || busy" @click="emit('change', checked, { delete: true })">
+          <WorkspaceIcon name="trash" />删除
+        </button>
+      </div>
+    </section>
     <div v-if="failures.length" class="directory-warning" role="alert">未修改的会话：{{ failures.join('、') }}
       <el-button v-if="!legacy" text size="small" :disabled="busy" @click="emit('retry-failed')">重试失败项</el-button></div>
-    <div class="conversation-heading"><div><span class="section-label">对话</span><strong>{{ props.conversations.length }}</strong></div><el-button text class="sidebar-refresh" :loading="props.loading" @click="emit('refresh')">同步</el-button></div>
+    <div v-if="!selecting" class="conversation-heading"><div><span class="section-label">对话</span><strong>{{ props.conversations.length }}</strong></div><el-button text class="sidebar-refresh" :loading="props.loading" @click="emit('refresh')">同步</el-button></div>
     <el-scrollbar class="conversation-list" wrap-class="conversation-list-wrap">
       <div v-for="group in conversationGroups" :key="group.label" class="conversation-group">
         <div class="conversation-group-label">{{ group.label }}</div>
-        <div v-for="item in group.items" :key="item.conversationId" class="conversation-item" :class="{ active: props.selectedConversationId === item.conversationId, streaming: props.streamingConversationIds.includes(item.conversationId) }" @click="emit('select', item)">
+        <div v-for="item in group.items" :key="item.conversationId" class="conversation-item" :class="{ active: !selecting && props.selectedConversationId === item.conversationId, chosen: selecting && checked.includes(item.conversationId), streaming: props.streamingConversationIds.includes(item.conversationId) }" @click="selectRow(item)">
           <input v-if="selecting" v-model="checked" type="checkbox" :aria-label="'选择 ' + item.title" :value="item.conversationId"
             :disabled="busy || streamingConversationIds.includes(item.conversationId) || (checked.length >= 100 && !checked.includes(item.conversationId))" @click.stop>
           <div v-else class="conversation-icon">{{ (item.title || '新').slice(0, 1) }}</div>
@@ -180,4 +206,18 @@ function formatTime(value: string): string {
 .directory-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; padding: 4px 12px; font-size: 12px; }
 .directory-warning { color: var(--el-color-danger); font-size: 12px; overflow-wrap: anywhere; max-height: 80px; overflow: auto; padding: 6px 12px; }
 .conversation-more { position: static; }
+nav, .selection > div { display: flex; align-items: center; gap: 3px; }
+.directory-bar { margin: 6px 0; }
+.directory-bar button, .selection button { display: inline-flex; align-items: center; gap: 4px; padding: 7px 6px;
+  border-radius: 7px; border: 0; font: inherit; background: transparent; color: var(--text-muted); cursor: pointer; }
+.directory-bar button:hover, .selection button:hover { background: var(--bg-hover); color: var(--text); }
+.directory-bar button[aria-pressed=true], .conversation-item.chosen { color: var(--accent-hover); background: var(--accent-soft); }
+.directory-bar .toggle-select { margin-left: auto; }
+.selection { margin: 0 12px 6px; padding: 6px 10px; border: 1px solid var(--accent-border); background: var(--bg); border-radius: 12px; font-size: 12px; }
+.selection > div { justify-content: space-between; }
+.selection > div + div { border-top: 1px solid var(--border); padding-top: 4px; }
+.selection strong { color: var(--accent-hover); }
+.selection .danger { color: var(--el-color-danger); }
+.selection button:disabled { opacity: .45; cursor: default; }
+.conversation-item input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
 </style>

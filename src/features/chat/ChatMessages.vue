@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import { ElMessage } from 'element-plus'
 import { computed, inject, shallowRef, onMounted, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { around, extend, locateRow } from './messageWindow'
@@ -416,9 +417,9 @@ defineExpose({ scrollToBottom, locateMessage })
           :class="{ running: isThinking(item) }"
         >
           <summary>
-            <span class="activity-icon thinking-icon"><i /><i /><i /></span>
+            <WorkspaceIcon :name="isThinking(item) ? 'pulse' : 'steps'" />
             <span class="process-title">{{ isThinking(item) ? '正在执行' : '执行过程' }}</span>
-            <small>{{ processSummary(item) }} · {{ isThinking(item) ? '进行中' : '已折叠' }}</small>
+            <small>{{ processSummary(item) }}</small><span class="fold-arrow">›</span>
           </summary>
           <div class="process-bundle-body">
             <details
@@ -506,11 +507,11 @@ defineExpose({ scrollToBottom, locateMessage })
           </div>
         </div>
         <div v-if="(item.role === 'user' || item.role === 'assistant') && hasMessageContent(item) && !isStreamingItem(item)" class="branch-actions">
-          <el-button v-if="item.content" size="small" text @click="emit('quote', item)">引用</el-button>
+          <button type="button" v-if="item.content" @click="emit('quote', item)" aria-label="引用" title="引用"><WorkspaceIcon name="quote" /></button>
           <template v-if="canBranch && !item.toolCallId && !item.toolName && !messageError(item)">
-            <el-button size="small" text @click="emit('branch', item, 'branch')">创建分支</el-button>
-            <el-button v-if="item.role === 'user'" size="small" text @click="emit('branch', item, 'edit')">编辑重发</el-button>
-            <el-button v-else size="small" text @click="emit('branch', item, 'regenerate')">重新生成</el-button>
+            <button type="button" @click="emit('branch', item, 'branch')" aria-label="创建分支" title="创建分支"><WorkspaceIcon name="fork" /></button>
+            <button type="button" v-if="item.role === 'user'" @click="emit('branch', item, 'edit')" aria-label="编辑重发" title="编辑重发"><WorkspaceIcon name="edit" /></button>
+            <button type="button" v-else @click="emit('branch', item, 'regenerate')" aria-label="重新生成" title="重新生成"><WorkspaceIcon name="retry" /></button>
           </template>
         </div>
         <el-button v-if="item.metadata?.extensions?.turnId || item.traceId" text size="small" @click="emit('inspect', item)">执行过程</el-button>
@@ -566,6 +567,18 @@ defineExpose({ scrollToBottom, locateMessage })
   color: var(--text-secondary); border: 1px solid var(--border); border-radius: 16px; cursor: pointer; }
 .earlier:hover { background: var(--bg-hover); }
 
-.branch-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
-.branch-actions .el-button { color: var(--text-muted); margin-left: 0; }
+.branch-actions { display: flex; gap: 3px; margin-top: 6px; }
+.user .branch-actions { justify-content: flex-end; }
+.branch-actions button { display: grid; place-items: center; border: 0; width: 29px; height: 29px;
+  cursor: pointer; background: transparent; color: var(--text-muted); border-radius: 8px; }
+.branch-actions button:hover, .branch-actions button:focus-visible { background: var(--accent-soft); color: var(--accent-hover); }
+.process-bundle { background: transparent; border: none; }
+.process-bundle > summary { display: inline-flex; gap: 7px; border: 1px solid var(--border); border-radius: 20px;
+  padding: 4px 12px; background: var(--bg-subtle); color: var(--accent-hover); }
+.process-bundle .process-title { font-size: 12px; }
+.process-bundle .fold-arrow { font-size: 18px; line-height: 1; color: var(--text-muted); }
+.process-bundle[open] .fold-arrow { transform: rotate(90deg); }
+.process-bundle .process-bundle-body { margin: 4px 0 0 18px; padding: 0 0 0 10px; border-left: 2px solid var(--accent-border); }
+.process-bundle .process-step-index { color: var(--accent-hover); background: var(--accent-soft); }
+
 </style>
