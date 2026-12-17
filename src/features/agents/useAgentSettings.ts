@@ -13,7 +13,6 @@ interface AgentEditorOptions {
   agents: Ref<AgentSummary[]>
   switchSelectedAgent: (agentId: string) => void
   loadConfig: (agentId: string) => Promise<boolean>
-  syncCapabilityDrafts: () => void
   notifyError: (error: unknown) => void
 }
 
@@ -66,7 +65,6 @@ export function useAgentSettings(options: AgentEditorOptions) {
       return
     }
     config.value.agentId = agentId
-    options.syncCapabilityDrafts()
     savingConfig.value = true
     try {
       const saved = await api.saveAgentConfig(agentId, config.value)

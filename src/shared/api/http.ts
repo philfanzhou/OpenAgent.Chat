@@ -201,10 +201,12 @@ export async function request<T>(path: string, init: RequestInit = {}, timeoutMs
 }
 
 /** 单文件 multipart 上传（'file' 字段），可附带少量文本字段。 */
-export function uploadForm<T>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
+export function uploadForm<T>(path: string, file: File, fields: Record<string, string | string[]> = {}): Promise<T> {
   const form = new FormData()
   form.set('file', file, file.name)
-  for (const [key, value] of Object.entries(fields)) form.set(key, value)
+  for (const [key, value] of Object.entries(fields)) {
+    for (const item of Array.isArray(value) ? value : [value]) form.append(key, item)
+  }
   // 上传大附件耗时波动大，给 10 分钟超时。
   return request<T>(path, { method: 'POST', body: form }, UPLOAD_TIMEOUT_MS)
 }

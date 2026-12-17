@@ -5,12 +5,12 @@ import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import McpTools from './McpTools.vue'
 import type { useMcpSettings } from './useMcpSettings'
 const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
-const { mcpServers, agents, loadMcpProfiles, newMcp, editMcp, removeMcp, testMcpRow, setMcpAgents, testingMcp } = props.context
+const { mcpServers, agents, loadMcpProfiles, newMcp, editMcp, removeMcp, testMcpRow, testingMcp } = props.context
 const toolsServer = ref('')
 </script>
 <template>
   <ResourceCatalog kind="MCP" :items="mcpServers" :agents="agents" :item-key="item => item.name"
-    :detail="item => [item.type, item.url].filter(Boolean).join(' · ')" @refresh="loadMcpProfiles" :save="setMcpAgents">
+    :detail="item => [item.type, item.url].filter(Boolean).join(' · ')" @refresh="loadMcpProfiles">
     <template #create="{ agentId }">
       <el-button type="primary" @click="newMcp(agentId ? [agentId] : [])">＋ 添加 MCP</el-button>
     </template>

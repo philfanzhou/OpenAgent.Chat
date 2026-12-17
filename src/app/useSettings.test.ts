@@ -44,6 +44,21 @@ const ragInstance: RagInstanceConfig = { id: 'rag-1', name: 'K', enabled: true, 
 beforeEach(() => vi.restoreAllMocks())
 
 describe('settings composition', () => {
+  it('clears previously visible resources when role policies change', async () => {
+    const { state, options } = settings()
+    state.config.value = agentConfig()
+    state.skillCatalog.value = [{ skillId: 'private', name: 'Private', enabled: true, agentIds: ['agent-1'] }]
+    state.mcpServers.value = [{ name: 'internal', type: 'Http', url: 'http://internal', agentIds: ['agent-1'] }]
+    state.allRagInstances.value = [{ agentId: 'agent-1', instance: ragInstance }]
+    vi.spyOn(agentsApi, 'listAgents').mockResolvedValue([])
+    await state.refreshAccess()
+    expect(state.config.value).toBeNull()
+    expect(state.skillCatalog.value).toEqual([])
+    expect(state.mcpServers.value).toEqual([])
+    expect(state.allRagInstances.value).toEqual([])
+    expect(options.agents.value).toEqual([])
+  })
+
   it('rejects an invalid agent response before opening the editor', async () => {
     const { state, options } = settings()
     vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue([] as unknown as AgentConfigEntity)
@@ -122,49 +137,32 @@ describe('settings composition', () => {
     expect(state.showAgentEditor.value).toBe(false)
   })
 
-  it('saves RAG instances edited in the module through the Agent configuration', async () => {
-    const { state, options } = settings()
-    const config = agentConfig()
-    state.config.value = config
-    state.ragInstances.value = [{ ...ragInstance, name: 'Renamed' }]
-    state.toggleRagBinding({ ...ragInstance }, true)
-    const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(config)
-
-    await state.saveConfig()
-
-    expect(save).toHaveBeenCalledWith('agent-1', expect.objectContaining({
-      config: expect.objectContaining({
-        rag: expect.objectContaining({ enabled: true, enabledRagInstanceIds: ['rag-1'], instances: [expect.objectContaining({ name: 'Renamed' })] }),
-      }),
-    }))
-    expect(options.agents.value[0]?.tenantId).toBe(getTenantId())
-    expect(options.notifyError).not.toHaveBeenCalled()
-  })
-})
-
-describe('settings composition RAG and reset', () => {
-  it('removes a deleted RAG instance from the agent config bindings', async () => {
+  it('edits RAG scope independently of its storage Agent and keeps cancellation local', async () => {
     const { state } = settings()
-    state.config.value = {
-      agentId: 'agent-1', name: 'Agent', description: '', status: 0, currentVersion: '',
-      config: {
-        instructions: '', mcp: { servers: [] },
-        skills: { enabledSkills: [], instances: [] },
-        rag: { enabled: true, enabledRagInstanceIds: ['rag-1'], instances: [ragInstance] },
-      },
-    }
-    state.ragInstances.value = [ragInstance]
-    state.selectedRagIndex.value = 0
-    const spy = vi.spyOn(ragApi, 'deleteRag').mockResolvedValue(undefined)
-    const list = vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([])
-
-    await state.deleteRag()
-
-    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-1')
-    expect(list).toHaveBeenCalled()
-    expect(state.config.value?.config.rag?.enabledRagInstanceIds).toEqual([])
+    state.config.value = agentConfig()
+    state.allRagInstances.value = [{ agentId: 'agent-2', instance: { ...ragInstance, agentIds: [] } }]
+    expect(state.availableRag.value).toHaveLength(1)
+    state.editRagOf('agent-2', 'rag-1')
+    state.ragDraft.value.agentIds?.push('agent-2')
+    expect(state.availableRag.value).toHaveLength(1)
+    const updated = { ...ragInstance, agentIds: ['agent-2'] }
+    const save = vi.spyOn(ragApi, 'saveRag').mockResolvedValue(updated)
+    vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-2', instance: updated }])
+    await state.saveRag()
+    expect(save).toHaveBeenCalledWith('rag-1', 'agent-2', expect.objectContaining({ agentIds: ['agent-2'] }))
+    expect(state.availableRag.value).toEqual([])
+    expect(state.config.value?.agentId).toBe('agent-1')
     expect(state.config.value?.config.rag?.instances).toEqual([])
-    expect(state.ragInstances.value).toEqual([])
+  })
+
+  it('deletes the source record and refreshes the RAG catalog', async () => {
+    const { state } = settings()
+    state.allRagInstances.value = [{ agentId: 'agent-2', instance: ragInstance }]
+    vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([])
+    const spy = vi.spyOn(ragApi, 'deleteRag').mockResolvedValue(undefined)
+    await state.deleteRagOf('agent-2', 'rag-1')
+    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-2')
+    expect(state.allRagInstances.value).toEqual([])
   })
 
   it('clears capability catalogs and drafts when the selected Agent changes', () => {
@@ -172,14 +170,12 @@ describe('settings composition RAG and reset', () => {
     state.config.value = agentConfig()
     state.mcpServers.value = [{ name: 'private-orders', url: 'http://mcp', type: 'Http', agentIds: ['agent-1'] }]
     state.skillCatalog.value = [{ skillId: 'private-report', name: 'Report', enabled: true, agentIds: ['agent-1'] }]
-    state.ragInstances.value = [{ ...ragInstance }]
     state.allRagInstances.value = [{ agentId: 'agent-1', instance: ragInstance }]
 
     state.handleAgentChange()
 
     expect(state.mcpServers.value).toEqual([])
     expect(state.skillCatalog.value).toEqual([])
-    expect(state.ragInstances.value).toEqual([])
     expect(state.allRagInstances.value).toEqual([])
     expect(state.config.value).toBeNull()
   })

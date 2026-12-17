@@ -67,7 +67,7 @@ export function useMcpSettings(options: SettingsOptions) {
     if (index >= 0) mcpServers.value[index] = server
     else mcpServers.value.push(server)
     if (selectedMcpIndex.value >= 0 && isSameServerName(mcpServers.value[selectedMcpIndex.value]?.name ?? '', server.name)) {
-      mcpDraft.value = { ...server }
+      mcpDraft.value = { ...server, agentIds: [...(server.agentIds ?? [])] }
     }
   }
 
@@ -92,7 +92,7 @@ export function useMcpSettings(options: SettingsOptions) {
     }
   }
 
-  /** 把 server 共享给当前 Agent；通用的 server 会因此变为专属。 */
+  /** 把 server 共享给当前 Agent；通用的 server 将改为按名单开放。 */
   async function addMcpToAgent(server: McpServerConfig): Promise<void> {
     const agentId = currentAgentId.value
     if (!agentId) {
@@ -100,7 +100,7 @@ export function useMcpSettings(options: SettingsOptions) {
       return
     }
     if (isGenericResource(server)
-      && !await confirm(`将「${server.name}」转为当前 Agent 专属？其他 Agent 将不再可用。`)) {
+      && !await confirm(`将「${server.name}」绑定到当前 Agent？未绑定的 Agent 将不可见、不可调用。可在资源明细中继续添加其他 Agent。`)) {
       return
     }
     await setMcpAgents(server, [...(server.agentIds ?? []), agentId])
@@ -110,7 +110,7 @@ export function useMcpSettings(options: SettingsOptions) {
   async function removeMcpFromAgent(server: McpServerConfig): Promise<void> {
     const remaining = (server.agentIds ?? []).filter(agentId => agentId !== currentAgentId.value)
     if (remaining.length === 0
-      && !await confirm(`「${server.name}」只归属当前 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
+      && !await confirm(`「${server.name}」当前只绑定了一个 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
       return
     }
     await setMcpAgents(server, remaining)
@@ -140,7 +140,7 @@ export function useMcpSettings(options: SettingsOptions) {
     const server = mcpServers.value[index]
     if (!server) return
     selectedMcpIndex.value = index
-    mcpDraft.value = { ...server }
+    mcpDraft.value = { ...server, agentIds: [...(server.agentIds ?? [])] }
   }
 
   function editMcp(server: McpServerConfig): void {

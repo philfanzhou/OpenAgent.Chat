@@ -10,7 +10,6 @@ import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { useAgentSettings } from '../features/agents/useAgentSettings'
 import { shouldFallbackAgentSelection } from '../shared/agentSelection'
 import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type ConnectionMode } from '../shared/contracts/types'
-import { createEmptyRagConfig } from '../shared/ragConfig'
 
 export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'role-access' | 'rag'
 
@@ -49,25 +48,13 @@ export function useSettings(options: SettingsOptions) {
   const skill = useSkillSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
   const rag = useRagSettings({
     selectedAgentId: options.selectedAgentId, config, agents: options.agents,
-    switchToAgent, notifyError: options.notifyError,
+    notifyError: options.notifyError,
   })
 
   const { savingConfig, showAgentEditor, isNewAgent, createAgent, editAgent, saveConfig } = useAgentSettings({
     config, agents: options.agents, selectedAgentId: options.selectedAgentId, notifyError: options.notifyError,
     switchSelectedAgent, loadConfig,
-    syncCapabilityDrafts: syncCapabilityDraftsToAgent,
   })
-
-  // 只有 RAG 仍内嵌在 Agent 配置里，随「保存 Agent 配置」一起持久化。
-  function syncCapabilityDraftsToAgent(): void {
-    if (!config.value) return
-    const current = config.value.config.rag || createEmptyRagConfig()
-    config.value.config.rag = {
-      ...current,
-      enabledRagInstanceIds: [...current.enabledRagInstanceIds],
-      instances: rag.ragInstances.value.map(item => ({ ...item })),
-    }
-  }
 
   // 归属功能之前内嵌在 Agent 配置里的 MCP/Skill 定义：只能原样保留（Skill 可移除），不能调整归属。
   const legacyInlineMcpServers = computed(() => config.value?.config.mcp?.servers ?? [])
@@ -132,10 +119,6 @@ export function useSettings(options: SettingsOptions) {
       if (requestId !== loadConfigRequestSeq) return false
       if (!loadedConfig?.config) throw new Error('未获取到 Agent 配置，请刷新后重试。')
       config.value = loadedConfig
-      const enabledRagInstanceIds = new Set(config.value.config.rag?.enabledRagInstanceIds || [])
-      rag.ragInstances.value = (config.value.config.rag?.instances || []).map(item => ({ ...item, enabled: enabledRagInstanceIds.size ? enabledRagInstanceIds.has(item.id) : item.enabled }))
-      rag.selectedRagIndex.value = rag.ragInstances.value.length ? 0 : -1
-      if (rag.selectedRagIndex.value >= 0) rag.selectRag(rag.selectedRagIndex.value)
       return true
     } catch (error) {
       if (requestId === loadConfigRequestSeq) options.notifyError(error)
@@ -150,7 +133,6 @@ export function useSettings(options: SettingsOptions) {
     mcp.showMcpPicker.value = false
     skill.skillCatalog.value = []
     skill.showSkillPicker.value = false
-    rag.ragInstances.value = []
     rag.allRagInstances.value = []
     rag.selectedRagIndex.value = -1
   }
@@ -173,6 +155,11 @@ export function useSettings(options: SettingsOptions) {
     return loadConfig(agentId)
   }
 
+  async function refreshAccess(): Promise<void> {
+    handleAgentChange()
+    await refreshAgents(false)
+  }
+
   // Panel lazy load: fetch the data a panel needs when it is opened or selected.
   function loadPanelData(panel: string | number): void {
     if (panel === 'llm') void loadLlmProfiles()
@@ -180,12 +167,9 @@ export function useSettings(options: SettingsOptions) {
     if (panel === 'skill') void skill.loadSkillCatalog()
     if (panel === 'agent') {
       void loadLlmProfiles()
-      void loadConfig()
+      void refreshAgents(false)
     }
-    if (panel === 'rag') {
-      void loadConfig()
-      void rag.loadRagInstances()
-    }
+    if (panel === 'rag') void rag.loadRagInstances()
   }
 
   function openSettings(panel: SettingsPanel): void {
@@ -206,7 +190,7 @@ export function useSettings(options: SettingsOptions) {
   }
 
   async function createAgentWithCatalog(): Promise<void> {
-    await Promise.all([loadLlmProfiles(), createAgent(), mcp.loadMcpProfiles(), skill.loadSkillCatalog()])
+    await Promise.all([loadLlmProfiles(), createAgent(), mcp.loadMcpProfiles(), skill.loadSkillCatalog(), rag.loadRagInstances()])
   }
 
   function resetSettings(): void {
@@ -243,7 +227,7 @@ export function useSettings(options: SettingsOptions) {
     showAgentEditor,
     isNewAgent,
     loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm,
-    refreshAgents, refreshCatalog, loadConfig, switchToAgent,
+    refreshAgents, refreshAccess, refreshCatalog, loadConfig, switchToAgent,
     editAgent: editAgentWithCatalog,
     createAgent: createAgentWithCatalog,
     saveConfig, handleAgentChange, selectAgent, openSettings, handleSettingsTabChange, resetSettings,

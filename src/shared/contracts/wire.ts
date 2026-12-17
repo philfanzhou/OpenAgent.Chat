@@ -312,7 +312,7 @@ export interface LlmTestResult {
   traceId?: string | null
 }
 
-export interface RagInstanceConfig {
+export interface RagInstanceConfig extends AgentOwnershipFields {
   id: string
   name: string
   enabled: boolean

@@ -52,6 +52,7 @@ export function useSkillSettings(options: SettingsOptions) {
 
   const skillEditorInstructions = ref('')
 
+  const skillAgentIds = ref<string[]>([])
   const editingSkillId = ref('')
 
   const skillCatalog = ref<SkillCatalogItem[]>([])
@@ -98,7 +99,7 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  /** 把 Skill 共享给当前 Agent；通用的 Skill 会因此变为专属。 */
+  /** 把 Skill 共享给当前 Agent；通用的 Skill 将改为按名单开放。 */
   async function addSkillToAgent(skill: SkillCatalogItem): Promise<void> {
     const agentId = currentAgentId.value
     if (!agentId) {
@@ -106,7 +107,7 @@ export function useSkillSettings(options: SettingsOptions) {
       return
     }
     if (isGenericResource(skill)
-      && !await confirm(`将「${skill.name || skill.skillId}」转为当前 Agent 专属？其他 Agent 将不再可用。`)) {
+      && !await confirm(`将「${skill.name || skill.skillId}」绑定到当前 Agent？未绑定的 Agent 将不可见、不可调用。可在资源明细中继续添加其他 Agent。`)) {
       return
     }
     await setSkillAgents(skill, [...(skill.agentIds ?? []), agentId])
@@ -116,7 +117,7 @@ export function useSkillSettings(options: SettingsOptions) {
   async function removeSkillFromAgent(skill: SkillCatalogItem): Promise<void> {
     const remaining = (skill.agentIds ?? []).filter(agentId => agentId !== currentAgentId.value)
     if (remaining.length === 0
-      && !await confirm(`「${skill.name || skill.skillId}」只归属当前 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
+      && !await confirm(`「${skill.name || skill.skillId}」当前只绑定了一个 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
       return
     }
     await setSkillAgents(skill, remaining)
@@ -155,6 +156,7 @@ export function useSkillSettings(options: SettingsOptions) {
 
   function openSkillTextEditor(groupKey?: string): void {
     setUploadGroup(groupKey)
+    skillAgentIds.value = groupKey ? [groupKey] : []
     editingSkillId.value = ''
     skillEditorMode.value = 'form'
     skillEditorName.value = DEFAULT_SKILL_NAME
@@ -189,6 +191,7 @@ export function useSkillSettings(options: SettingsOptions) {
   async function editSkill(skill: SkillCatalogItem): Promise<void> {
     try {
       const source = await api.getSkillSource(skill.skillId)
+      skillAgentIds.value = [...(skill.agentIds ?? [])]
       editingSkillId.value = skill.skillId
       skillMarkdownDraft.value = source.markdown
       const parsed = parseSkillMarkdown(source.markdown)
@@ -203,11 +206,11 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  async function uploadSkillFile(file: File): Promise<void> {
+  async function uploadSkillFile(file: File, ids?: string[]): Promise<void> {
     const extension = file.name.toLowerCase().split('.').pop()
     if (extension !== 'zip' && extension !== 'md') throw new Error('Skill 只能上传 .zip 或单文件 .md')
     if (file.size === 0 || file.size > MAX_SKILL_PACKAGE_BYTES) throw new Error('Skill 文件必须在 1B 到 4MB 之间')
-    const installed = await api.uploadSkillCatalog(file, uploadAgentId)
+    const installed = await api.uploadSkillCatalog(file, ids ?? uploadAgentId)
     upsert(installed.skill)
     ElMessage.success(`Skill 已上传 · ${describeResourceOwners(installed.skill, options.agents.value)}`)
   }
@@ -250,11 +253,11 @@ export function useSkillSettings(options: SettingsOptions) {
     try {
       if (editingSkillId.value) {
         // 编辑已有 Skill 时原地替换 SKILL.md：包内其余文件保持不变。
-        const updated = await api.updateSkillSource(editingSkillId.value, skillMarkdownDraft.value)
+        const updated = await api.updateSkillSource(editingSkillId.value, skillMarkdownDraft.value, skillAgentIds.value)
         upsert(updated)
         ElMessage.success('Skill 内容已更新，包内其余文件保持不变')
       } else {
-        await uploadSkillFile(new File([skillMarkdownDraft.value], `${frontmatter.name}.md`, { type: 'text/markdown' }))
+        await uploadSkillFile(new File([skillMarkdownDraft.value], `${frontmatter.name}.md`, { type: 'text/markdown' }), skillAgentIds.value)
       }
       showSkillTextEditor.value = false
     } catch (error) {
@@ -265,5 +268,5 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  return { agents: options.agents, currentAgentId, uploadingSkill, skillPackageInput, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, chooseSkillPackage, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
+  return { skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, skillPackageInput, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, chooseSkillPackage, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
 }

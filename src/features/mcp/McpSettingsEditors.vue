@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AgentBindingSelect from '../../shared/AgentBindingSelect.vue'
 import { computed } from 'vue'
 import type { useMcpSettings } from './useMcpSettings'
 import { MCP_NAME_MAX_LENGTH, mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
@@ -20,12 +21,7 @@ const mcpNameError = computed(() => {
       <el-form-item label="传输类型"><el-select v-model="mcpDraft.type"><el-option label="Streamable HTTP" value="Http" /><el-option label="Legacy SSE" value="SSE" /></el-select></el-form-item>
       <el-form-item label="MCP 协议版本"><el-select v-model="mcpDraft.protocolVersion" clearable filterable allow-create placeholder="自动协商（推荐）"><el-option label="2026-07-28" value="2026-07-28" /><el-option label="2025-11-25" value="2025-11-25" /><el-option label="2025-06-18" value="2025-06-18" /><el-option label="2025-03-26" value="2025-03-26" /><el-option label="2024-11-05" value="2024-11-05" /></el-select><small class="form-help">测试时要求服务端协商为指定版本；留空自动协商。聊天运行链路不使用此 SDK。</small></el-form-item>
       <el-form-item label="URL"><el-input v-model="mcpDraft.url" placeholder="https://mcp.example.com/mcp" /></el-form-item>
-      <el-form-item label="绑定 Agent">
-        <el-select v-model="mcpDraft.agentIds" multiple filterable clearable placeholder="通用 · 所有 Agent">
-          <el-option v-for="agent in agents" :key="agent.agentId" :label="agent.name || agent.agentId" :value="agent.agentId" />
-        </el-select>
-        <small class="form-help">不选择时所有 Agent 均可使用。选择后仅绑定的 Agent 可用。</small>
-      </el-form-item>
+      <AgentBindingSelect v-model="mcpDraft.agentIds" :agents="agents" />
     </el-form>
     <template #footer>
       <div class="mcp-editor-actions">
