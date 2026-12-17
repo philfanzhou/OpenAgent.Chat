@@ -33,10 +33,12 @@ import { formatCacheHitRate, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './types'
 
 import InlineMarkdown from './components/InlineMarkdown.vue'
+import InlineHtmlReport from './components/InlineHtmlReport.vue'
 import { clearImagePreviewCache } from './features/files/markdownAssets'
 
 provide(chatFilePreview, {
   InlineMarkdown,
+  InlineHtmlReport,
   FilePreviewDialog: defineAsyncComponent(() => import('./components/FilePreviewDialog.vue')),
   clearImagePreviewCache,
 })
