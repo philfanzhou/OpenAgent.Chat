@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../compactionPresentation'
 import { isHtmlFile, isMarkdownFile, isTextPreview } from '../composables/useFileHandling'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from '../features/chat/queueNotice'
+import { INLINE_HTML_DEFAULT_HEIGHT, isInlineHtmlFile, parseInlineHtmlHeight } from '../inlineHtml'
 import { isSelfContainedImageRef } from '../markdownAssets'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from '../messagePresentation'
 import { formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../tokenUsage'
@@ -290,8 +291,89 @@ async function loadPreviewContent(): Promise<void> {
   }
 }
 
+// —— 内联 HTML：助手消息里的 text/html 文件直接在消息下方用沙箱 iframe 渲染，而不是作为附件卡片。——
+// 报告页通过 parent.postMessage({ source: 'openagent.inline-html', type: 'height', height }) 自适应高度。
+const inlineHtmlHeights = ref(new Map<string, number>())
+const inlineHtmlUrls = ref(new Map<string, string>())
+const inlineHtmlFailed = ref(new Set<string>())
+const inlineHtmlPending = new Map<string, Promise<string>>()
+
+function inlineHtmlFiles(message: ConversationMessage): MessageFile[] {
+  return message.role === 'assistant' ? (message.files ?? []).filter(isInlineHtmlFile) : []
+}
+
+function downloadableFiles(message: ConversationMessage): MessageFile[] {
+  return (message.files ?? []).filter(file => !isInlineHtmlFile(file))
+}
+
+/** 渲染时懒加载：命中缓存直接返回 blob URL，否则触发一次加载并返回空（下一轮渲染再挂 iframe）。 */
+function inlineHtmlSrc(messageId: string, file: MessageFile): string | undefined {
+  const fileId = file.fileId
+  if (!fileId) return undefined
+  const cached = file.previewUrl || inlineHtmlUrls.value.get(fileId)
+  if (cached) return cached
+  if (inlineHtmlFailed.value.has(fileId) || !props.conversationId) return undefined
+  void ensureInlineHtmlUrl(messageId, file)
+  return undefined
+}
+
+function ensureInlineHtmlUrl(messageId: string, file: MessageFile): Promise<string> {
+  const fileId = file.fileId || ''
+  const pending = inlineHtmlPending.get(fileId)
+  if (pending) return pending
+  const conversationId = props.conversationId
+  const task = (async () => {
+    try {
+      if (!conversationId) throw new Error('missing conversationId')
+      const url = await api.loadFilePreview(fileId, conversationId)
+      const next = new Map(inlineHtmlUrls.value)
+      next.set(fileId, url)
+      inlineHtmlUrls.value = next
+      return url
+    } catch {
+      const failed = new Set(inlineHtmlFailed.value)
+      failed.add(fileId)
+      inlineHtmlFailed.value = failed
+      throw new Error(`inline html preview failed: ${fileId}`)
+    } finally {
+      inlineHtmlPending.delete(fileId)
+    }
+  })()
+  inlineHtmlPending.set(fileId, task)
+  void task.catch(() => undefined)
+  return task
+}
+
+function inlineHtmlStyle(file: MessageFile): Record<string, string> {
+  const height = inlineHtmlHeights.value.get(file.fileId || '') ?? INLINE_HTML_DEFAULT_HEIGHT
+  return { height: `${height}px` }
+}
+
+function openInlineHtml(messageId: string, file: MessageFile): void {
+  const url = inlineHtmlSrc(messageId, file)
+  if (url) window.open(url, '_blank', 'noopener')
+}
+
+function onInlineHtmlMessage(event: MessageEvent): void {
+  const height = parseInlineHtmlHeight(event.data)
+  if (height == null) return
+  const frame = [...document.querySelectorAll<HTMLIFrameElement>('iframe.inline-html-frame')]
+    .find(candidate => candidate.contentWindow === event.source)
+  const fileId = frame?.dataset.fileId
+  if (!fileId) return
+  const current = inlineHtmlHeights.value
+  if (current.get(fileId) === height) return
+  const next = new Map(current)
+  next.set(fileId, height)
+  inlineHtmlHeights.value = next
+}
+
+onMounted(() => window.addEventListener('message', onInlineHtmlMessage))
+
 onBeforeUnmount(() => {
+  window.removeEventListener('message', onInlineHtmlMessage)
   for (const url of previewObjectUrls.values()) URL.revokeObjectURL(url)
+  for (const url of inlineHtmlUrls.value.values()) URL.revokeObjectURL(url)
 })
 
 async function copyTraceId(traceId: string): Promise<void> {
@@ -472,6 +554,33 @@ defineExpose({ scrollToBottom })
 
         <div v-if="item.content || isStreamingItem(item)" class="message-bubble"><MarkdownContent :content="item.content" :streaming="isStreamingItem(item) && Boolean(item.content)" :resolve-image="imageLookup(item.messageId)" /></div>
 
+        <div v-if="inlineHtmlFiles(item).length" class="inline-html-list" data-inline-html>
+          <div v-for="file in inlineHtmlFiles(item)" :key="`inline-${file.fileId || file.fileName}`" class="inline-html">
+            <div class="inline-html-bar">
+              <strong :title="file.fileName">{{ file.fileName }}</strong>
+              <small>HTML 报告 · 内联预览</small>
+              <div class="inline-html-actions">
+                <button type="button" class="inline-html-btn" title="新窗口打开" aria-label="新窗口打开" @click="openInlineHtml(item.messageId, file)">↗</button>
+                <button type="button" class="inline-html-btn" title="下载" aria-label="下载 HTML" @click="emit('download', file)">↓</button>
+              </div>
+            </div>
+            <iframe
+              v-if="inlineHtmlSrc(item.messageId, file)"
+              :key="file.fileId"
+              :src="inlineHtmlSrc(item.messageId, file)"
+              :data-file-id="file.fileId"
+              class="inline-html-frame"
+              :style="inlineHtmlStyle(file)"
+              sandbox="allow-scripts"
+              referrerpolicy="no-referrer"
+              :title="file.fileName"
+              loading="lazy"
+            />
+            <div v-else-if="inlineHtmlFailed.has(file.fileId || '')" class="inline-html-failed">报告预览加载失败，请下载后查看。</div>
+            <div v-else class="inline-html-loading">正在加载报告…</div>
+          </div>
+        </div>
+
         <div v-if="shouldShowRuntime(item) || shouldShowUsage(item)" class="message-usage" aria-label="运行时与 Token 用量">
           <span v-if="shouldShowRuntime(item)" class="message-model" :title="'实际运行时 ' + runtimeLabel(item)">{{ runtimeLabel(item) }}</span>
           <span v-if="item.modelId" class="message-model">{{ item.modelId }}</span>
@@ -479,11 +588,11 @@ defineExpose({ scrollToBottom })
           <small v-if="formatTokenBreakdown(item.tokenUsage)">{{ formatTokenBreakdown(item.tokenUsage) }}</small>
         </div>
 
-        <div v-if="item.role === 'assistant' && item.files?.length" class="generated-files">
-          <div class="generated-files-heading"><span>生成的文件</span><small>{{ item.files.length }} 个可下载文件</small></div>
+        <div v-if="item.role === 'assistant' && downloadableFiles(item).length" class="generated-files">
+          <div class="generated-files-heading"><span>生成的文件</span><small>{{ downloadableFiles(item).length }} 个可下载文件</small></div>
           <div class="message-files assistant-files">
             <!-- div 而非 button：卡片内嵌预览图标按钮，原生 button 不允许交互后代。 -->
-            <div v-for="file in item.files" :key="file.fileId || file.fileName" class="message-file output-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.prevent="emit('download', file)">
+            <div v-for="file in downloadableFiles(item)" :key="file.fileId || file.fileName" class="message-file output-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.prevent="emit('download', file)">
               <img v-if="file.previewUrl" :src="file.previewUrl" :alt="file.fileName" />
               <span v-else class="message-file-type">{{ fileLabel(file) }}</span>
               <span class="message-file-meta"><strong>{{ file.fileName }}</strong><small>{{ formatFileSize(file.length) }} · 点击下载</small></span>

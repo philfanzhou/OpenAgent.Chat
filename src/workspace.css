@@ -1620,3 +1620,16 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
   .thinking-dots i,
   .status-spinner { animation: none; }
 }
+
+/* —— 内联 HTML 报告：助手消息里的 text/html 文件在消息下方用沙箱 iframe 直接渲染（不进附件卡片）。 —— */
+.inline-html-list { display: flex; width: 100%; flex-direction: column; gap: 10px; margin-top: 12px; }
+.inline-html { overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); }
+.inline-html-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-subtle); }
+.inline-html-bar strong { overflow: hidden; flex: 1; min-width: 0; color: var(--text); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.inline-html-bar small { color: var(--text-faint); font-size: 11px; }
+.inline-html-actions { display: flex; flex: 0 0 auto; gap: 4px; }
+.inline-html-btn { display: grid; width: 24px; height: 24px; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--r-pill); color: var(--text-muted); background: transparent; font-size: 13px; line-height: 1; cursor: pointer; transition: color var(--dur) var(--ease), background-color var(--dur) var(--ease); }
+.inline-html-btn:hover { color: var(--accent-hover); background: var(--accent-soft); }
+.inline-html-frame { display: block; width: 100%; height: 560px; border: 0; background: #fff; transition: height var(--dur) var(--ease); }
+.inline-html-loading, .inline-html-failed { display: grid; height: 120px; place-items: center; color: var(--text-faint); font-size: 12px; }
+.inline-html-failed { color: var(--text-muted); }
