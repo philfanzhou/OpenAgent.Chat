@@ -1,6 +1,6 @@
 import type { FileAsset } from '../../shared/contracts/wire'
 
-export type CatalogSource = 'uploads' | 'outputs' | 'shares'
+export type CatalogSource = 'all' | 'uploads' | 'outputs' | 'shares'
 export type ShareStatus = 'active' | 'revoked' | 'expired' | 'exhausted'
 
 export interface CatalogItem extends Pick<FileAsset, 'fileId' | 'fileName' | 'mediaType' | 'length' | 'createdAt'> {

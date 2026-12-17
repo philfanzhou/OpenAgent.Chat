@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ElMessage } from 'element-plus'
+import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
+import { ElMessage, ElTooltip } from 'element-plus'
 import { computed, inject, shallowRef, onMounted, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { around, extend, locateRow } from './messageWindow'
 import { chatFilePreview } from './filePreview'
@@ -9,12 +10,14 @@ import { isInlineHtmlFile } from '../../shared/presentation/inlineHtml'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from './messagePresentation'
 import { prettyJsonText } from '../../shared/prettyJson'
-import { reportedUsage, formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
+import { formatContextUsage, reportedUsage, formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
 import type { BranchOperation } from '../../shared/contracts/wire'
 import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity, ToolActivity } from '../../shared/contracts/types'
 import MarkdownContent from '../../shared/presentation/MarkdownContent.vue'
 import ApprovalRequests from './ApprovalRequests.vue'
-import TurnReceipts from './TurnReceipts.vue'
+import ReplyCard from './ReplyCard.vue'
+import { resolveReplies, type ReplySource } from '../../shared/presentation/reply'
+import { pendingResult } from './turns'
 import type { ConversationTurnDto, ToolApprovalDto } from '../../shared/contracts/wire'
 import PlanChecklist from './PlanChecklist.vue'
 
@@ -36,9 +39,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   suggest: [value: string]
   download: [file: MessageFile]
-  quote: [message: ConversationMessage]
+  quote: [message: ReplySource]
   branch: [message: ConversationMessage, operation: BranchOperation]
-  inspect: [message: ConversationMessage]
   retry: []
   approve: [approval: ToolApprovalDto]
   deny: [approval: ToolApprovalDto]
@@ -75,9 +77,23 @@ const timelineRows = computed<TimelineRow[]>(() => timelineItems.value.map(item 
       timestamp: item.summary.lastCompressedAt,
       contextSummary: item.summary,
     }))
-const receipts = computed(() => props.turns?.filter(turn => turn.state === 'interrupted' || turn.operations?.length) ?? [])
+const attention = computed(() => props.turns?.filter(turn => turn.state === 'interrupted'
+  || (!['queued', 'running', 'waiting_approval'].includes(turn.state) && pendingResult(turn))) ?? [])
+function usageLabel(item: ConversationMessage) {
+  const usage = reportedUsage(item)
+  if (!usage) {
+    const window = item.metadata?.contextWindow
+    return window && formatContextUsage([item]) ? `${formatTokenCount(window.used)} tokens` : ''
+  }
+  return formatTokenCount(usage.totalTokens || usage.promptTokens + usage.completionTokens) + ' tokens'
+}
 const displayMessages = computed(() => timelineRows.value
   .filter((item): item is ConversationMessage & { timelineKind: 'message' } => item.timelineKind === 'message'))
+
+const replies = computed(() => resolveReplies(displayMessages.value))
+function bodyOf(item: ConversationMessage) {
+  return replies.value.get(item.messageId)?.body ?? item.content
+}
 
 function hasMessageContent(message: ConversationMessage): boolean {
   return Boolean(message.content || message.files?.length)
@@ -91,17 +107,6 @@ function isStreamingItem(message: ConversationMessage): boolean {
 /** 思考阶段：消息正在流式生成，且尚未输出正文内容。 */
 function isThinking(message: ConversationMessage): boolean {
   return isStreamingItem(message) && !message.content
-}
-
-function shouldShowRuntime(message: ConversationMessage): boolean {
-  return shouldShowUsage(message) && Boolean(message.metadata?.extensions?.runtimeProvider)
-}
-
-/** 实际运行时标识 tag：Provider + 对端版本；不展示用户侧 Runtime 配置名称。 */
-function runtimeLabel(message: ConversationMessage): string {
-  const ext = message.metadata?.extensions ?? {}
-  const provider = ext.runtimeProvider ?? ''
-  return ext.runtimeAgentVersion ? `${provider} ${ext.runtimeAgentVersion}` : provider
 }
 
 function shouldShowUsage(message: ConversationMessage): boolean {
@@ -121,7 +126,7 @@ function processSummary(message: ConversationMessage): string {
   const reasoningCount = activities.filter(activity => activity.kind === 'reasoning').length
   const toolCount = activities.length - reasoningCount
   const parts = []
-  if (reasoningCount) parts.push(`${reasoningCount} 段思考`)
+  if (reasoningCount > 1) parts.push(`${reasoningCount} 段思考`)
   if (toolCount) parts.push(`${toolCount} 项操作`)
   return parts.join(' · ')
 }
@@ -414,51 +419,48 @@ defineExpose({ scrollToBottom, locateMessage })
           <span v-if="formatTimestamp(item.timestamp)">{{ formatTimestamp(item.timestamp) }}</span>
         </div>
 
+        <details v-if="processActivities(item).length" class="reasoning" :open="isThinking(item) || undefined">
+          <summary>
+            {{ isThinking(item) ? '正在思考' : '思考过程' }}<small v-if="processSummary(item)">{{ processSummary(item) }}</small><span>›</span>
+          </summary>
+          <div class="process-bundle-body">
+            <template
+              v-for="(activity, activityIndex) in processActivities(item)"
+              :key="activity.kind === 'tool' ? activity.tool.callId || `${activity.tool.name}-${activityIndex}` : `reasoning-${activityIndex}`"
+            >
+              <pre v-if="activity.kind === 'reasoning'" class="process-reasoning">{{ activity.content }}</pre>
+              <details v-else
+                class="process-step"
+                :class="{ running: !activity.tool.result && isStreamingItem(item) }"
+              >
+                <summary class="process-step-head">
+                  <span class="process-step-index">{{ activityIndex + 1 }}</span>
+                  <span class="process-step-copy">
+                    <strong>{{ toolPresentation(activity.tool.name).displayName }}</strong>
+                    <small>{{ toolPresentation(activity.tool.name).kind }}</small>
+                  </span>
+                  <span class="process-step-status" :class="{ done: activity.tool.result != null, running: isStreamingItem(item) && activity.tool.result == null }">
+                    {{ toolStatusText(activity.tool, isStreamingItem(item)) }}
+                  </span>
+                  <span class="process-step-chevron">›</span>
+                </summary>
+                <div class="process-step-body">
+                  <div class="process-tool-body">
+                    <div v-if="toolArgumentsText(activity.tool)" class="tool-section"><span>输入</span><pre class="tool-args">{{ toolArgumentsText(activity.tool) }}</pre></div>
+                    <div v-if="toolResultText(activity.tool)" class="tool-section"><span>输出</span><pre class="tool-result">{{ toolResultText(activity.tool) }}</pre></div>
+                    <div v-else class="tool-waiting"><span class="status-spinner" />{{ isStreamingItem(item) ? '等待工具返回结果…' : '本次调用未返回可展示结果' }}</div>
+                  </div>
+                </div>
+              </details>
+            </template>
+          </div>
+        </details>
+
         <PlanChecklist
           v-if="item.plan"
           :plan="item.plan"
           :streaming="isStreamingItem(item)"
         />
-
-        <details
-          v-if="processActivities(item).length"
-          class="process-activity process-bundle"
-          :class="{ running: isThinking(item) }"
-        >
-          <summary>
-            <span class="activity-icon thinking-icon"><i /><i /><i /></span>
-            <span class="process-title">{{ isThinking(item) ? '正在执行' : '执行过程' }}</span>
-            <small>{{ processSummary(item) }} · {{ isThinking(item) ? '进行中' : '已折叠' }}</small>
-          </summary>
-          <div class="process-bundle-body">
-            <details
-              v-for="(activity, activityIndex) in processActivities(item)"
-              :key="activity.kind === 'tool' ? activity.tool.callId || `${activity.tool.name}-${activityIndex}` : `reasoning-${activityIndex}`"
-              class="process-step"
-              :class="{ running: activity.kind === 'tool' && !activity.tool.result && isStreamingItem(item) }"
-            >
-              <summary class="process-step-head">
-                <span class="process-step-index">{{ activityIndex + 1 }}</span>
-                <span class="process-step-copy">
-                  <strong>{{ activity.kind === 'reasoning' ? '思考' : toolPresentation(activity.tool.name).displayName }}</strong>
-                  <small>{{ activity.kind === 'reasoning' ? '模型推理' : toolPresentation(activity.tool.name).kind }}</small>
-                </span>
-                <span v-if="activity.kind === 'tool'" class="process-step-status" :class="{ done: activity.tool.result != null, running: isStreamingItem(item) && activity.tool.result == null }">
-                  {{ toolStatusText(activity.tool, isStreamingItem(item)) }}
-                </span>
-                <span class="process-step-chevron">›</span>
-              </summary>
-              <div class="process-step-body">
-                <pre v-if="activity.kind === 'reasoning'" class="process-reasoning">{{ activity.content }}</pre>
-                <div v-else class="process-tool-body">
-                  <div v-if="toolArgumentsText(activity.tool)" class="tool-section"><span>输入</span><pre class="tool-args">{{ toolArgumentsText(activity.tool) }}</pre></div>
-                  <div v-if="toolResultText(activity.tool)" class="tool-section"><span>输出</span><pre class="tool-result">{{ toolResultText(activity.tool) }}</pre></div>
-                  <div v-else class="tool-waiting"><span class="status-spinner" />{{ isStreamingItem(item) ? '等待工具返回结果…' : '本次调用未返回可展示结果' }}</div>
-                </div>
-              </div>
-            </details>
-          </div>
-        </details>
 
         <div v-if="item.role === 'user' && item.files?.length" class="message-files user-files">
           <!-- div 而非 button：卡片内嵌预览图标按钮，原生 button 不允许交互后代。 -->
@@ -473,20 +475,15 @@ defineExpose({ scrollToBottom, locateMessage })
         </div>
 
         <div v-if="item.content || isStreamingItem(item)" class="message-bubble">
-          <InlineMarkdown v-if="item.content?.includes('![')" :key="conversationId" :content="item.content"
+          <ReplyCard v-if="replies.has(item.messageId)" :source="replies.get(item.messageId)!.source"
+            @locate="conversationId && locateMessage(replies.get(item.messageId)!.source.messageId, conversationId)" />
+          <InlineMarkdown v-if="bodyOf(item)?.includes('![')" :key="conversationId" :content="bodyOf(item)"
             :files="siblings(item.messageId)" :conversation-id="conversationId" :signal="images.signal" :streaming="isStreamingItem(item)" />
-          <MarkdownContent v-else :content="item.content" :streaming="isStreamingItem(item) && Boolean(item.content)" />
+          <MarkdownContent v-else :content="bodyOf(item)" :streaming="isStreamingItem(item) && Boolean(bodyOf(item))" />
         </div>
 
         <div v-if="inlineHtmlFiles(item).length" class="inline-html-list" data-inline-html>
           <InlineHtmlReport v-for="file in inlineHtmlFiles(item)" :key="`inline-${file.fileId || file.fileName}`" :file="file" :conversation-id="conversationId" @download="emit('download', file)" />
-        </div>
-
-        <div v-if="shouldShowRuntime(item) || shouldShowUsage(item)" class="message-usage" aria-label="运行时与 Token 用量">
-          <span v-if="shouldShowRuntime(item)" class="message-model" :title="'实际运行时 ' + runtimeLabel(item)">{{ runtimeLabel(item) }}</span>
-          <span v-if="item.modelId" class="message-model">{{ item.modelId }}</span>
-          <span :class="{ unavailable: !reportedUsage(item) }">Token · {{ formatTokenUsage(reportedUsage(item)) }}</span>
-          <small v-if="formatTokenBreakdown(item.tokenUsage)">{{ formatTokenBreakdown(item.tokenUsage) }}</small>
         </div>
 
         <div v-if="item.role === 'assistant' && downloadableFiles(item).length" class="generated-files">
@@ -519,16 +516,27 @@ defineExpose({ scrollToBottom, locateMessage })
             <button v-if="messageError(item)?.traceId" type="button" class="message-error-trace" title="复制 TraceId" @click="copyTraceId(messageError(item)!.traceId!)">TraceId · {{ messageError(item)?.traceId }}</button>
           </div>
         </div>
-        <div v-if="(item.role === 'user' || item.role === 'assistant') && hasMessageContent(item) && !isStreamingItem(item)" class="branch-actions">
-          <el-button v-if="item.content" size="small" text @click="emit('quote', item)">引用</el-button>
-          <template v-if="canBranch && !item.toolCallId && !item.toolName && !messageError(item)">
-            <el-button size="small" text @click="emit('branch', item, 'branch')">创建分支</el-button>
-            <el-button v-if="item.role === 'user'" size="small" text @click="emit('branch', item, 'edit')">编辑重发</el-button>
-            <el-button v-else size="small" text @click="emit('branch', item, 'regenerate')">重新生成</el-button>
+        <div v-if="item.role === 'assistant' || item.role === 'user'" class="branch-actions">
+          <template v-if="hasMessageContent(item) && !isStreamingItem(item)">
+            <button type="button" v-if="item.content" @click="emit('quote', { messageId: item.messageId, role: item.role, timestamp: item.timestamp, content: bodyOf(item) })" aria-label="引用" title="引用"><WorkspaceIcon name="quote" /></button>
+            <template v-if="canBranch && !item.toolCallId && !item.toolName && !messageError(item)
+              && (!item.metadata?.executionStatus || item.metadata.executionStatus === 'Completed')">
+              <button type="button" @click="emit('branch', item, 'branch')" aria-label="创建分支" title="创建分支"><WorkspaceIcon name="fork" /></button>
+              <button type="button" v-if="item.role === 'user'" @click="emit('branch', item, 'edit')" aria-label="编辑重发" title="编辑重发"><WorkspaceIcon name="edit" /></button>
+              <button type="button" v-else @click="emit('branch', item, 'regenerate')" aria-label="重新生成" title="重新生成"><WorkspaceIcon name="retry" /></button>
+            </template>
           </template>
+          <button v-if="props.canRetry && item.messageId === displayMessages.at(-1)?.messageId" type="button"
+            :disabled="props.streaming" aria-label="重试" title="重试" @click="emit('retry')"><WorkspaceIcon name="retry" /></button>
+          <span v-if="shouldShowUsage(item) && item.modelId" :title="item.modelId">{{ item.modelId }}</span>
+          <el-tooltip v-if="shouldShowUsage(item) && usageLabel(item)" placement="top"
+            :show-after="0" :hide-after="0" transition=""
+            :content="reportedUsage(item)
+              ? [formatTokenUsage(item.tokenUsage), formatTokenBreakdown(item.tokenUsage)].filter(Boolean).join(' · ')
+              : `窗口占用 ${formatContextUsage([item])}，未记录本轮用量`">
+            <span class="token-count" tabindex="0">{{ usageLabel(item) }}</span>
+          </el-tooltip>
         </div>
-        <el-button v-if="item.metadata?.extensions?.turnId || item.traceId" text size="small" @click="emit('inspect', item)">执行过程</el-button>
-        <el-button v-if="props.canRetry && item.messageId === displayMessages.at(-1)?.messageId" size="small" :disabled="props.streaming" @click="emit('retry')">重试</el-button>
       </div>
 
       <div v-if="item.role === 'user'" class="user-mark" aria-hidden="true">{{ (props.currentUser?.userId || 'U').slice(0, 1).toUpperCase() }}</div>
@@ -564,7 +572,10 @@ defineExpose({ scrollToBottom, locateMessage })
       <button class="earlier" @click="page(1)">加载后续消息</button>
       <button class="earlier" @click="scrollToBottom(true)">回到最新消息</button>
     </template>
-    <TurnReceipts v-if="receipts.length" :turns="receipts" />
+    <div v-for="turn in attention" :key="turn.id" class="attention" role="alert">
+      {{ turn.state === 'interrupted' ? '执行中断' : '操作结果待确认' }} · {{ turn.input }}
+      <span v-if="pendingResult(turn)">请先核对外部系统中的操作结果，避免重复执行。</span>
+    </div>
     <ApprovalRequests v-if="props.approvals?.length" :approvals="props.approvals" :turns="props.turns" @approve="emit('approve', $event)" @deny="emit('deny', $event)" />
   </el-scrollbar>
 
@@ -580,6 +591,25 @@ defineExpose({ scrollToBottom, locateMessage })
   color: var(--text-secondary); border: 1px solid var(--border); border-radius: 16px; cursor: pointer; }
 .earlier:hover { background: var(--bg-hover); }
 
-.branch-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
-.branch-actions .el-button { color: var(--text-muted); margin-left: 0; }
+.branch-actions { display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%;
+  margin-top: 5px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.branch-actions span { overflow: hidden; text-overflow: ellipsis; min-width: 0; padding-left: 8px; }
+.branch-actions span + span { border-left: 1px solid var(--border-strong); margin-left: 6px; }
+.branch-actions .token-count { cursor: help; flex-shrink: 0; }
+.branch-actions button { flex-shrink: 0; }
+.attention { padding: 12px; border-radius: 9px; background: var(--el-color-warning-light-9); color: var(--el-color-warning); overflow-wrap: anywhere; }
+.user .branch-actions { justify-content: flex-end; }
+.branch-actions button { display: grid; place-items: center; border: 0; width: 29px; height: 29px;
+  cursor: pointer; background: transparent; color: var(--text-muted); border-radius: 8px; }
+.branch-actions button:hover, .branch-actions button:focus-visible { background: var(--accent-soft); color: var(--accent-hover); }
+.reasoning { width: 100%; color: var(--text-muted); font-size: 13px; margin: 0 0 10px; }
+.reasoning > summary { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; list-style: none; font-weight: 550; }
+.reasoning > summary svg { color: var(--accent-hover); }
+.reasoning > summary small { font-weight: 400; color: var(--text-faint); }
+.reasoning > summary span { font-size: 18px; line-height: 1; }
+.reasoning[open] > summary span { transform: rotate(90deg); }
+.reasoning > summary::-webkit-details-marker { display: none; }
+.reasoning .process-bundle-body { margin: 8px 0 0 7px; padding: 0 0 0 10px; border-left: 2px solid var(--accent-border); }
+.reasoning .process-step-index { color: var(--accent-hover); background: var(--accent-soft); }
+
 </style>

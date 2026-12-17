@@ -16,8 +16,8 @@ it('shows each saved receipt under its turn and leaves uncertain operations pend
     render: () => h(TurnReceipts, { turns: [{ ...turn, state }] }),
   }))
   const interrupted = await render('interrupted')
-  expect(interrupted).toMatch(/已中断[\s\S]*创建工单[\s\S]*create_a[\s\S]*已完成[\s\S]*TICKET-1[\s\S]*create_b[\s\S]*结果待确认/)
+  expect(interrupted).toMatch(/工具结果[\s\S]*create_a[\s\S]*已完成[\s\S]*TICKET-1[\s\S]*create_b[\s\S]*结果待确认/)
   expect(interrupted).toContain('外部系统核对')
-  expect(await render('running')).toContain('等待回执')
-  expect(await render('completed')).toMatch(/<strong[^>]*>已完成<\/strong>/)
+  expect(await render('running')).toContain('等待返回结果')
+  expect(await render('completed')).toContain('TICKET-1')
 })

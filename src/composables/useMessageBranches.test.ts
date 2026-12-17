@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../features/conversations/api'
-import { mayBranch, prepareBranch, quoteDraft } from '../features/conversations/branch'
+import { mayBranch, persistedBranchAnchor, prepareBranch } from '../features/conversations/branch'
 import { buildDisplayMessages } from '../messagePresentation'
 import type { ConversationMessage, ConversationRecord } from '../types'
 import { useMessageBranches } from './useMessageBranches'
@@ -36,8 +36,7 @@ function setup() {
 
 beforeEach(() => vi.resetAllMocks())
 describe('versioned message actions', () => {
-  it('preserves the draft and uses the actual answer ID instead of the collapsed call', () => {
-    expect(quoteDraft('draft', answer)).toBe('draft\n\n> answer\n\n')
+  it('uses the actual answer ID instead of the collapsed call', () => {
     const displayed = buildDisplayMessages(record.messages!)
     const plan = prepareBranch(record, displayed[1]!, 'regenerate')
     expect(plan?.source.messageId).toBe('a')
@@ -61,7 +60,7 @@ describe('versioned message actions', () => {
     branches.pending.value!.text = 'edited'
     const source = branches.pending.value!.source
     vi.mocked(api.createBranch).mockResolvedValue({ conversationId: 'child', created: true, source, fileIds: ['f'] })
-    vi.mocked(api.getConversation).mockResolvedValue({ ...record, conversationId: 'child', version: 1, branchSource: source })
+    vi.mocked(api.getConversation).mockImplementation(async id => id === record.conversationId ? record : ({ ...record, conversationId: 'child', version: 1, branchSource: source }))
     await Promise.all([branches.confirm(), branches.confirm()])
     expect(question.content).toBe('question')
     expect(api.createBranch).toHaveBeenCalledTimes(1)
@@ -74,7 +73,7 @@ describe('versioned message actions', () => {
     const source = branches.pending.value!.source
     vi.mocked(api.createBranch).mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValueOnce({ conversationId: 'child', created: false, source })
-    vi.mocked(api.getConversation).mockResolvedValue({ ...record, conversationId: 'child', version: 1, branchSource: source })
+    vi.mocked(api.getConversation).mockImplementation(async id => id === record.conversationId ? record : ({ ...record, conversationId: 'child', version: 1, branchSource: source }))
     await branches.confirm()
     expect(notify).toHaveBeenCalledOnce()
     await branches.confirm()
@@ -89,9 +88,31 @@ describe('versioned message actions', () => {
       branches.begin(operation === 'regenerate' ? answer : question, operation)
       const source = branches.pending.value!.source
       vi.mocked(api.createBranch).mockResolvedValue({ conversationId: 'child', created: true, source, fileIds: operation === 'regenerate' ? [] : ['lost'] })
-      vi.mocked(api.getConversation).mockResolvedValue({ ...record, conversationId: 'child', version: 1, branchSource: source })
+      vi.mocked(api.getConversation).mockImplementation(async id => id === record.conversationId ? record : ({ ...record, conversationId: 'child', version: 1, branchSource: source }))
       await branches.confirm()
       expect(sendInput).not.toHaveBeenCalled()
     }
   })
+})
+
+it('matches a temporary answer to its saved row without guessing between repeated turns', () => {
+  const temporary = { ...answer, messageId: 'local' }
+  expect(persistedBranchAnchor(record, temporary)?.messageId).toBe('a')
+  expect(persistedBranchAnchor(record, { ...temporary, content: 'different' })).toBeUndefined()
+  expect(persistedBranchAnchor({ ...record, messages: [answer, { ...answer, messageId: 'b' }] }, temporary)).toBeUndefined()
+})
+
+it('uses the saved ID for a pure fork and requests parent selection inheritance', async () => {
+  const selected = ref<ConversationRecord | null>({ ...record, messages: [question, { ...answer, messageId: 'local' }] })
+  const open = vi.fn(async () => {})
+  const sendInput = vi.fn()
+  const branches = useMessageBranches({ selected, streaming: ref(false), open, sendInput, locate: vi.fn(), notify: vi.fn() })
+  const source = { operation: 'branch' as const, conversationId: 'parent', messageId: 'a' }
+  vi.mocked(api.getConversation).mockResolvedValueOnce(record).mockResolvedValueOnce({ ...record, conversationId: 'child', branchSource: source })
+  vi.mocked(api.createBranch).mockResolvedValue({ conversationId: 'child', created: true, source })
+  branches.begin(selected.value!.messages![1]!, 'branch')
+  await branches.confirm()
+  expect(api.createBranch).toHaveBeenCalledWith(source, expect.any(String))
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'child' }), true)
+  expect(sendInput).not.toHaveBeenCalled()
 })

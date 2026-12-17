@@ -48,7 +48,7 @@ function expiryText(approval: ToolApprovalDto): string {
         </div>
         <p v-else-if="needsReview(approval)">本轮已结束，请刷新并核对审批结果。</p>
         <template v-else>
-          <p class="approval-execution">执行状态：{{ approval.state === 1 && !approval.execution ? '等待执行回执' : executionLabels[approval.execution] ?? '未执行' }}</p>
+          <p class="approval-execution">执行状态：{{ approval.state === 1 && !approval.execution ? '等待执行结果' : executionLabels[approval.execution] ?? '未执行' }}</p>
           <p v-if="approval.execution === 2 && approval.executionError" class="approval-error">{{ approval.executionError }}</p>
         </template>
       </div>

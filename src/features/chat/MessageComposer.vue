@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import ReplyCard from './ReplyCard.vue'
+import type { ReplySource } from '../../shared/presentation/reply'
 import { randomUuid } from '../../shared/browserCrypto'
 import { formatFileSize } from './messagePresentation'
 import type { PendingFile } from '../../shared/presentation/pendingFile'
 
 const props = defineProps<{
+  reply?: ReplySource
   modelValue: string
   endpointUrl: string
   endpointLabel: string
@@ -16,6 +19,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
+  'cancel-reply': []
+  'locate-reply': [id: string]
   send: []
   stop: []
   'files-change': [files: PendingFile[]]
@@ -23,6 +28,8 @@ const emit = defineEmits<{
   'retry-file': [id: string]
 }>()
 
+const editor = ref<{ focus: () => void }>()
+watch(() => props.reply, () => editor.value?.focus(), { flush: 'post' })
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const BYTES_PER_MB = 1024 * 1024
@@ -139,7 +146,8 @@ function handleDrop(event: DragEvent): void {
     </div>
     <div class="composer-box">
       <div v-if="dragDepth > 0" class="composer-drop-hint"><svg viewBox="0 0 20 20" fill="none"><path d="M7 10.8 11.8 6a2.1 2.1 0 1 1 3 3l-6.2 6.2a3.5 3.5 0 0 1-5-5L10 3.8" /></svg>松开鼠标添加附件</div>
-      <el-input :model-value="props.modelValue" type="textarea" :autosize="{ minRows: 2, maxRows: 10 }" resize="none" placeholder="向 Agent 发送消息（Shift+Enter 换行）" @update:model-value="emit('update:modelValue', $event)" @keydown="handleKeydown" />
+      <ReplyCard v-if="reply" :source="reply" removable @remove="emit('cancel-reply')" @locate="emit('locate-reply', reply.messageId)" />
+      <el-input ref="editor" :model-value="props.modelValue" type="textarea" :autosize="{ minRows: 2, maxRows: 10 }" resize="none" placeholder="向 Agent 发送消息（Shift+Enter 换行）" @update:model-value="emit('update:modelValue', $event)" @keydown="handleKeydown" />
       <input ref="fileInput" class="file-input" type="file" multiple @change="handleFileChange" />
       <div class="composer-footer">
         <div class="composer-hints"><el-button text class="file-button" aria-label="添加附件" @click="openFilePicker"><svg viewBox="0 0 20 20" fill="none"><path d="M7 10.8 11.8 6a2.1 2.1 0 1 1 3 3l-6.2 6.2a3.5 3.5 0 0 1-5-5L10 3.8" /></svg><span>添加附件</span></el-button><el-button text @click="emit('choose-history')" title="最多 10 个附件，单文件 100 MB">从文件中心选择</el-button></div>

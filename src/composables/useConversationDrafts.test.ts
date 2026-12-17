@@ -1,3 +1,4 @@
+import type { ReplySource } from '../shared/presentation/reply'
 import { appendReference } from '../features/files/drafts'
 import { ref } from 'vue'
 import { expect, it } from 'vitest'
@@ -7,7 +8,7 @@ import { useConversationDrafts } from './useConversationDrafts'
 function setup() {
   const options = {
     selected: ref<ConversationRecord | null>(null),
-    text: ref(''), files: ref<PendingFile[]>([]), model: ref(''), runtime: ref(''),
+    reply: ref<ReplySource>(), text: ref(''), files: ref<PendingFile[]>([]), model: ref(''), runtime: ref(''),
     models: ref([{ id: 'm', modelId: 'model', name: 'M', contextTokens: 32000 }]),
     runtimes: ref([{ id: 'pi', provider: 'Pi', name: 'Pi', turnTimeoutSeconds: 60 }]),
   }
@@ -58,4 +59,18 @@ it('keeps a historical reference with its own draft and clears it on logout', ()
   selected.value = null
   selected.value = a
   expect(files.value).toEqual([])
+})
+
+it('restores a quote with its own conversation and clears it on logout', () => {
+  const options = setup()
+  const source = { role: 'user', messageId: 'm1', timestamp: '', content: 'original' }
+  const { reply, drafts } = options
+  options.selected.value = { conversationId: 'a' } as ConversationRecord
+  reply.value = source
+  options.selected.value = { conversationId: 'b' } as ConversationRecord
+  expect(reply.value).toBeUndefined()
+  options.selected.value = { conversationId: 'a' } as ConversationRecord
+  expect(reply.value).toEqual(source)
+  drafts.reset()
+  expect(reply.value).toBeUndefined()
 })
