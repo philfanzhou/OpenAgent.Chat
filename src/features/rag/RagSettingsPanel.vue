@@ -1,12 +1,47 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
+import { describeResourceOwners } from '../../shared/agentOwnership'
+import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import type { useRagSettings } from './useRagSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useRagSettings> }>()
-const { ragInstances, ragEnabledText, isRagEnabled, selectRag, newRag, editRag, deleteRag, testRagRow } = props.context
+const { agents, allRagInstances, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances } = props.context
+const filter = ref('')
+const query = ref('')
+const rows = computed(() => allRagInstances.value.filter(({ instance }) =>
+  (!filter.value || !instance.agentIds?.length || instance.agentIds.includes(filter.value))
+  && [instance.name, instance.id, instance.apiEndpoint].some(text => text?.toLowerCase().includes(query.value.trim().toLowerCase()))))
 </script>
-
 <template>
-<section class="settings-section"><div class="section-heading"><div><span class="eyebrow">CAPABILITIES</span><h3>RAG 绑定</h3><p>按表格维护检索实例，并可逐条测试 RAG 服务地址。</p></div><div class="section-actions"><el-button type="primary" plain @click="newRag">新增 RAG</el-button></div></div>
-            <div class="capability-summary"><strong>{{ ragEnabledText }}</strong></div><el-table :data="ragInstances" class="capability-table" empty-text="还没有绑定 RAG"><el-table-column label="名称" min-width="180"><template #default="scope"><strong>{{ scope.row.name || scope.row.id }}</strong><small class="table-subtext">{{ scope.row.id }}</small></template></el-table-column><el-table-column label="类型" width="130"><template #default="scope"><el-tag size="small" round>{{ scope.row.type }}</el-tag></template></el-table-column><el-table-column label="Endpoint" min-width="260" show-overflow-tooltip><template #default="scope">{{ scope.row.apiEndpoint || '未配置' }}</template></el-table-column><el-table-column label="状态" width="110"><template #default="scope"><span class="table-status" :class="{ muted: !isRagEnabled(scope.row.id) }"><i />{{ isRagEnabled(scope.row.id) ? '已绑定' : '未绑定' }}</span></template></el-table-column><el-table-column label="操作" width="190" fixed="right"><template #default="scope"><el-button link type="primary" @click="editRag(scope.$index)">编辑</el-button><el-button link @click="testRagRow(scope.$index)">测试</el-button><el-button link type="danger" @click="selectRag(scope.$index); deleteRag()">删除</el-button></template></el-table-column></el-table>
-          </section>
+  <section class="settings-section catalog">
+    <header>
+      <div><h3>RAG 配置 <small>{{ allRagInstances.length }}</small></h3><p>未绑定时通用。可在明细中设置哪些 Agent 能看到并调用此资源。</p></div>
+      <el-button type="primary" :disabled="!agents.length" @click="newRag">＋ 添加 RAG</el-button>
+    </header>
+    <div class="catalog-filters">
+      <el-input v-model="query" placeholder="搜索名称或地址" clearable />
+      <el-select v-model="filter" placeholder="全部 Agent" clearable filterable>
+        <el-option v-for="agent in agents" :key="agent.agentId" :value="agent.agentId" :label="agent.name || agent.agentId" />
+      </el-select>
+      <button class="catalog-icon" aria-label="刷新列表" @click="loadRagInstances"><WorkspaceIcon name="retry" /></button>
+    </div>
+    <div class="catalog-grid">
+      <div class="catalog-row catalog-head"><span>名称与状态</span><span>绑定 Agent</span><span>操作</span></div>
+      <div v-for="{ agentId, instance } in rows" :key="JSON.stringify([agentId, instance.id])" class="catalog-row">
+        <div class="catalog-name"><i><WorkspaceIcon name="data" /></i>
+          <div><strong>{{ instance.name || instance.id }}</strong>
+            <span>{{ instance.enabled ? '已启用' : '已停用' }} · {{ instance.type }} · {{ instance.apiEndpoint }}</span>
+          </div>
+        </div>
+        <span class="catalog-model" :title="describeResourceOwners(instance, agents)">{{ describeResourceOwners(instance, agents) }}</span>
+        <span v-if="!agentId" class="catalog-model">只读</span>
+        <div v-else class="catalog-actions">
+          <el-button link @click="testRagRowOf(agentId, instance.id)">测试</el-button>
+          <el-button link @click="editRagOf(agentId, instance.id)">编辑</el-button>
+          <el-button link @click="deleteRagOf(agentId, instance.id)">删除</el-button>
+        </div>
+      </div>
+      <div v-if="!rows.length" class="catalog-empty">{{ allRagInstances.length ? '没有匹配的数据源' : '尚未添加数据源' }}</div>
+    </div>
+  </section>
 </template>

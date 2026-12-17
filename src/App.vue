@@ -28,6 +28,7 @@ import { usePanelLayout } from './app/usePanelLayout'
 import { useSettings } from './composables/useSettings'
 import { buildDisplayMessages } from './messagePresentation'
 import { shouldFallbackAgentSelection } from './shared/agentSelection'
+import { resolveAgentDefaultModel } from './shared/agentDefaultModel'
 import { errorMessage } from './shared/errorMessage'
 import { formatCacheHitRate, formatTokenCount } from './tokenUsage'
 import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './types'
@@ -134,7 +135,7 @@ const {
   config,
   llmProfiles,
   refreshAgents,
-  handleAgentChange,
+  handleAgentChange: resetAgentCapabilities,
   openSettings,
   resetSettings,
 } = settings
@@ -382,6 +383,14 @@ const routeMode = computed(() => connectionMode.value === 'engine'
     ? '自动意图路由'
     : '显式 Agent')
 
+// 切换 Agent：清掉上一个 Agent 的能力草稿，并切到新 Agent 的默认模型。
+// 默认模型不在当前用户可选的模型列表里（已删除或无权限）时保持当前选择不切换。
+function handleAgentChange(): void {
+  resetAgentCapabilities()
+  const next = resolveAgentDefaultModel(selectedAgent.value, modelChoices.value)
+  if (next) selectedLlmProfileId.value = next
+}
+
 const visibleMessageCount = computed(() => buildDisplayMessages(currentMessages.value)
   .filter(m => m.role === 'user' || m.role === 'assistant').length)
 const usage = computed(() => currentUsageSummary.value.usage)
@@ -438,7 +447,7 @@ async function loadChoices(): Promise<void> {
   const catalog = await api.availableModels()
   if (version !== workspaceVersion) return
   if (!modelChoices.value.length && !selectedConversation.value && !selectedLlmProfileId.value) {
-    selectedLlmProfileId.value = catalog.models[0]?.id ?? ''
+    selectedLlmProfileId.value = resolveAgentDefaultModel(selectedAgent.value, catalog.models) ?? catalog.models[0]?.id ?? ''
   }
   modelChoices.value = catalog.models
   if (selectedLlmProfileId.value && !catalog.models.some(item => item.id === selectedLlmProfileId.value)) {
@@ -469,7 +478,7 @@ async function loadWorkspace(): Promise<void> {
     if (shouldFallbackAgentSelection(connectionMode.value, selectedAgentId.value, agents.value)) {
       selectedAgentId.value = agents.value[0]?.agentId || ''
       config.value = null
-      // 兜底切换后清掉旧 Agent 的能力绑定草稿，避免旧绑定写入新 Agent。
+      // 兜底切换等同于用户切换 Agent：清掉旧 Agent 的能力草稿并套用新 Agent 的默认模型。
       handleAgentChange()
     }
     await restoreSelectedConversation()

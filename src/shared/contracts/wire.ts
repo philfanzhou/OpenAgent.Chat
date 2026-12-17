@@ -9,6 +9,8 @@ export interface AgentSummary {
   description: string
   status: number
   currentVersion: string
+  /** Agent 的默认模型连接；未设置或引用已失效时为空。 */
+  defaultLlmProfileId?: string | null
 }
 
 export interface CurrentUserContext {
@@ -225,7 +227,13 @@ export interface LlmInteractionRecord {
   durationMs: number
 }
 
-export interface McpServerConfig {
+/** 归属字段：agentIds 为空数组表示通用，非空表示专属，旧记录由后端换算有效绑定。 */
+export interface AgentOwnershipFields {
+  agentIds?: string[] | null
+  isClassified?: boolean | null
+}
+
+export interface McpServerConfig extends AgentOwnershipFields {
   name: string
   url: string
   type: 'Http' | 'SSE'
@@ -255,7 +263,7 @@ export interface McpConfig {
   servers: McpServerConfig[]
 }
 
-export interface SkillInstanceConfig {
+export interface SkillInstanceConfig extends AgentOwnershipFields {
   skillId: string
   name: string
   enabled: boolean
@@ -304,7 +312,7 @@ export interface LlmTestResult {
   traceId?: string | null
 }
 
-export interface RagInstanceConfig {
+export interface RagInstanceConfig extends AgentOwnershipFields {
   id: string
   name: string
   enabled: boolean
@@ -333,6 +341,12 @@ export interface RagTestResult {
   latencyMs: number
   error?: string | null
   traceId?: string | null
+}
+
+/** 内嵌在 Agent 配置里的 RAG 实例，按 Agent 汇总列出。 */
+export interface AgentRagInstance {
+  agentId: string
+  instance: RagInstanceConfig
 }
 
 export interface AuthConfig {
@@ -373,6 +387,8 @@ export interface AgentConfigEntity {
 /** Agent 级 OpenCode 运行时配置；apiKey 在响应中脱敏为空串，保存时留空表示保持不变。 */
 export interface OpenCodeAgentConfig {
   model?: OpenCodeModelBinding
+  /** 默认模型连接的 Id；切换到该 Agent 时聊天用它作为模型，为空表示未设置。 */
+  defaultLlmProfileId?: string | null
 }
 
 export interface OpenCodeModelBinding {

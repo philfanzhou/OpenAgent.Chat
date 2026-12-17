@@ -4,8 +4,9 @@ import { api as agentsApi } from '../features/agents/api'
 import { api as mcpApi } from '../features/mcp/api'
 import { api as modelsApi } from '../features/models/api'
 import { api as ragApi } from '../features/rag/api'
+import { api as skillsApi } from '../features/skills/api'
 import { getTenantId } from '../shared/api/http'
-import type { AgentConfigEntity, AgentSummary, ConnectionMode } from '../shared/contracts/types'
+import type { AgentConfigEntity, AgentSummary, ConnectionMode, RagInstanceConfig } from '../shared/contracts/types'
 import { useSettings } from './useSettings'
 
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
@@ -30,9 +31,34 @@ function agentConfig(agentId = 'agent-1', name = 'Agent'): AgentConfigEntity {
   }
 }
 
+// loadConfig 同时拉取当前用户可见的 MCP / Skill 目录与 RAG 实例；测试里让它们保持为空。
+function stubCatalogs() {
+  vi.spyOn(mcpApi, 'listMcpProfiles').mockResolvedValue([])
+  vi.spyOn(skillsApi, 'listSkills').mockResolvedValue([])
+  vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([])
+  vi.spyOn(modelsApi, 'listLlmProfiles').mockResolvedValue([])
+}
+
+const ragInstance: RagInstanceConfig = { id: 'rag-1', name: 'K', enabled: true, type: 'ragflow', collectionName: 'c', apiEndpoint: 'http://rag' }
+
 beforeEach(() => vi.restoreAllMocks())
 
 describe('settings composition', () => {
+  it('clears previously visible resources when role policies change', async () => {
+    const { state, options } = settings()
+    state.config.value = agentConfig()
+    state.skillCatalog.value = [{ skillId: 'private', name: 'Private', enabled: true, agentIds: ['agent-1'] }]
+    state.mcpServers.value = [{ name: 'internal', type: 'Http', url: 'http://internal', agentIds: ['agent-1'] }]
+    state.allRagInstances.value = [{ agentId: 'agent-1', instance: ragInstance }]
+    vi.spyOn(agentsApi, 'listAgents').mockResolvedValue([])
+    await state.refreshAccess()
+    expect(state.config.value).toBeNull()
+    expect(state.skillCatalog.value).toEqual([])
+    expect(state.mcpServers.value).toEqual([])
+    expect(state.allRagInstances.value).toEqual([])
+    expect(options.agents.value).toEqual([])
+  })
+
   it('rejects an invalid agent response before opening the editor', async () => {
     const { state, options } = settings()
     vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue([] as unknown as AgentConfigEntity)
@@ -43,6 +69,7 @@ describe('settings composition', () => {
 
   it('discards a stale loadConfig response after the selection moved on', async () => {
     const { state } = settings()
+    stubCatalogs()
     let releaseSlow: () => void = () => {}
     const gate = new Promise<void>(resolve => { releaseSlow = resolve })
     const spy = vi.spyOn(agentsApi, 'getAgentConfig')
@@ -59,26 +86,47 @@ describe('settings composition', () => {
     expect(state.config.value?.agentId).toBe('agent-2')
     expect(state.config.value?.name).toBe('Fast')
   })
-  it('keeps one MCP binding when a legacy server differs only in case', async () => {
-    const { state } = settings()
-    const server = { name: 'Orders', url: 'http://mcp', type: 'Http' as const }
-    const config = agentConfig()
-    config.config.mcp = { enabledServerIds: ['orders', 'ORDERS'], servers: [server] }
-    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(config)
-    const lookup = vi.spyOn(mcpApi, 'getMcpProfile').mockRejectedValue(new Error('legacy only'))
+
+  it('loads the visible MCP and Skill catalogs together with the Agent config', async () => {
+    const { state, options } = settings()
+    const server = { name: 'orders', url: 'http://mcp', type: 'Http' as const, agentIds: ['agent-2'] }
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig())
+    vi.spyOn(mcpApi, 'listMcpProfiles').mockResolvedValue([server])
+    vi.spyOn(skillsApi, 'listSkills').mockResolvedValue([{ skillId: 'reports', name: 'Reports', enabled: true, agentIds: [] }])
+    vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-2', instance: { id: 'rag-2', name: 'K', enabled: true, type: 'ragflow', collectionName: 'c', apiEndpoint: 'http://rag' } }])
 
     await state.loadConfig()
 
-    expect(lookup).toHaveBeenCalledExactlyOnceWith('orders')
-    expect(state.boundMcpServers.value).toEqual([server])
-    state.toggleMcpBinding(server, true)
-    expect(state.agentMcpIds.value).toEqual(['orders'])
-    state.toggleMcpBinding(server, false)
-    expect(state.agentMcpIds.value).toEqual([])
+    expect(state.mcpServers.value).toEqual([server])
+    expect(state.skillCatalog.value).toEqual([expect.objectContaining({ skillId: 'reports' })])
+    expect(state.allRagInstances.value).toEqual([expect.objectContaining({ agentId: 'agent-2' })])
+    expect(options.notifyError).not.toHaveBeenCalled()
+  })
+
+  it('returns legacy MCP and Skill binding lists unchanged so unassigned resources keep working', async () => {
+    const { state } = settings()
+    const config = agentConfig()
+    config.config.mcp = { enabledServerIds: ['orders', 'ORDERS'], servers: [] }
+    config.config.skills = { enabledSkills: ['reports'], instances: [] }
+    state.config.value = config
+    const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(config)
+    const lookup = vi.spyOn(mcpApi, 'getMcpProfile')
+
+    await state.saveConfig()
+
+    expect(save).toHaveBeenCalledWith('agent-1', expect.objectContaining({
+      config: expect.objectContaining({
+        mcp: { enabledServerIds: ['orders', 'ORDERS'], servers: [] },
+        skills: { enabledSkills: ['reports'], instances: [] },
+      }),
+    }))
+    // 归属功能不再逐条解析旧绑定；列表原样回传。
+    expect(lookup).not.toHaveBeenCalled()
   })
 
   it('ignores a pending edit after the settings are reset', async () => {
     const { state } = settings()
+    stubCatalogs()
     vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig())
 
     const editing = state.editAgent('agent-1')
@@ -89,60 +137,58 @@ describe('settings composition', () => {
     expect(state.showAgentEditor.value).toBe(false)
   })
 
-  it('saves bindings selected in independent modules through the Agent configuration', async () => {
-    const { state, options } = settings()
-    const config = agentConfig()
-    state.config.value = config
-    state.toggleMcpBinding({ name: 'orders', url: 'http://mcp', type: 'Http' }, true)
-    state.toggleSkillBinding({ skillId: 'reports', name: 'Reports', enabled: false }, true)
-    const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(config)
-
-    await state.saveConfig()
-
-    expect(save).toHaveBeenCalledWith('agent-1', expect.objectContaining({
-      config: expect.objectContaining({
-        mcp: { enabledServerIds: ['orders'], servers: [] },
-        skills: { enabledSkills: ['reports'], instances: [] },
-      }),
-    }))
-    expect(options.agents.value[0]?.tenantId).toBe(getTenantId())
-    expect(options.notifyError).not.toHaveBeenCalled()
-  })
-
-const ragInstance: import('../shared/contracts/types').RagInstanceConfig = { id: 'rag-1', name: 'K', enabled: true, type: 'ragflow', collectionName: 'c', apiEndpoint: 'http://rag' }
-  it('removes a deleted RAG instance from the agent config bindings', async () => {
+  it('edits RAG scope independently of its storage Agent and keeps cancellation local', async () => {
     const { state } = settings()
-    state.config.value = {
-      agentId: 'agent-1', name: 'Agent', description: '', status: 0, currentVersion: '',
-      config: {
-        instructions: '', mcp: { servers: [] },
-        skills: { enabledSkills: [], instances: [] },
-        rag: { enabled: true, enabledRagInstanceIds: ['rag-1'], instances: [ragInstance] },
-      },
-    }
-    state.ragInstances.value = [ragInstance]
-    state.selectedRagIndex.value = 0
-    const spy = vi.spyOn(ragApi, 'deleteRag').mockResolvedValue(undefined)
-
-    await state.deleteRag()
-
-    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-1')
-    expect(state.config.value?.config.rag?.enabledRagInstanceIds).toEqual([])
+    state.config.value = agentConfig()
+    state.allRagInstances.value = [{ agentId: 'agent-2', instance: { ...ragInstance, agentIds: [] } }]
+    expect(state.availableRag.value).toHaveLength(1)
+    state.editRagOf('agent-2', 'rag-1')
+    state.ragDraft.value.agentIds?.push('agent-2')
+    expect(state.availableRag.value).toHaveLength(1)
+    const updated = { ...ragInstance, agentIds: ['agent-2'] }
+    const save = vi.spyOn(ragApi, 'saveRag').mockResolvedValue(updated)
+    vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-2', instance: updated }])
+    await state.saveRag()
+    expect(save).toHaveBeenCalledWith('rag-1', 'agent-2', expect.objectContaining({ agentIds: ['agent-2'] }))
+    expect(state.availableRag.value).toEqual([])
+    expect(state.config.value?.agentId).toBe('agent-1')
     expect(state.config.value?.config.rag?.instances).toEqual([])
-    expect(state.ragInstances.value).toEqual([])
   })
-  it('clears capability bindings when the selected Agent changes', () => {
+
+  it('deletes the source record and refreshes the RAG catalog', async () => {
     const { state } = settings()
-    state.toggleMcpBinding({ name: 'private-orders', url: 'http://mcp', type: 'Http' }, true)
-    state.toggleSkillBinding({ skillId: 'private-report', name: 'Report', enabled: false }, true)
-    state.ragInstances.value = [{ id: 'private-knowledge', name: 'Knowledge', enabled: true, type: 'ragflow', collectionName: 'default', apiEndpoint: 'http://rag' }]
+    state.allRagInstances.value = [{ agentId: 'agent-2', instance: ragInstance }]
+    vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([])
+    const spy = vi.spyOn(ragApi, 'deleteRag').mockResolvedValue(undefined)
+    await state.deleteRagOf('agent-2', 'rag-1')
+    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-2')
+    expect(state.allRagInstances.value).toEqual([])
+  })
+
+  it('clears capability catalogs and drafts when the selected Agent changes', () => {
+    const { state } = settings()
+    state.config.value = agentConfig()
+    state.mcpServers.value = [{ name: 'private-orders', url: 'http://mcp', type: 'Http', agentIds: ['agent-1'] }]
+    state.skillCatalog.value = [{ skillId: 'private-report', name: 'Report', enabled: true, agentIds: ['agent-1'] }]
+    state.allRagInstances.value = [{ agentId: 'agent-1', instance: ragInstance }]
 
     state.handleAgentChange()
 
-    expect(state.boundMcpServers.value).toEqual([])
-    expect(state.boundSkills.value).toEqual([])
-    expect(state.ragInstances.value).toEqual([])
+    expect(state.mcpServers.value).toEqual([])
+    expect(state.skillCatalog.value).toEqual([])
+    expect(state.allRagInstances.value).toEqual([])
     expect(state.config.value).toBeNull()
+  })
+
+  it('switches to another Agent before loading its config for an inline edit', async () => {
+    const { state, options } = settings()
+    stubCatalogs()
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig('agent-2'))
+
+    await state.switchToAgent('agent-2')
+
+    expect(options.selectedAgentId.value).toBe('agent-2')
+    expect(state.config.value?.agentId).toBe('agent-2')
   })
 
   it('closes module editors and removes MCP diagnostics when the workspace is reset', async () => {
@@ -174,5 +220,3 @@ const ragInstance: import('../shared/contracts/types').RagInstanceConfig = { id:
     expect(options.notifyError).toHaveBeenCalledWith(error)
   })
 })
-
-
