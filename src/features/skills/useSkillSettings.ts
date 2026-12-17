@@ -1,7 +1,7 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, SkillCatalogItem, SkillInstanceConfig } from '../../shared/contracts/types'
-import { GENERIC_GROUP_ID, UNASSIGNED_GROUP_ID, isGenericResource, ownsResource } from '../../shared/agentOwnership'
+import { describeResourceOwners, isGenericResource, ownsResource } from '../../shared/agentOwnership'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { composeSkillMarkdown, parseSkillMarkdown } from './markdown'
@@ -33,7 +33,7 @@ interface SettingsOptions {
  * Markdown editor in sync, and exposes ownership, upload, edit and delete actions.
  *
  * Ownership lives on the catalog entry: generic Skills (empty agentIds) are available
- * to every Agent, owned Skills only to theirs, and unassigned ones (null) to none.
+ * to every Agent, owned Skills only to the selected Agents.
  */
 export function useSkillSettings(options: SettingsOptions) {
   const uploadingSkill = ref(false)
@@ -61,10 +61,6 @@ export function useSkillSettings(options: SettingsOptions) {
 
   const showSkillPicker = ref(false)
 
-  const showSkillOwnership = ref(false)
-
-  const skillOwnershipTarget = ref<SkillCatalogItem | null>(null)
-
   const currentAgentId = computed(() => options.agentId() ?? '')
 
   // 名称带 skill 前缀：app 层会把各 feature 的返回值展开进同一个对象。
@@ -72,7 +68,7 @@ export function useSkillSettings(options: SettingsOptions) {
 
   const genericSkills = computed(() => skillCatalog.value.filter(isGenericResource))
 
-  // 通用、未归类和归属其他 Agent 的 Skill 都可以共享给当前 Agent。
+  // 通用和归属其他 Agent 的 Skill 都可以共享给当前 Agent。
   const skillPickerOptions = computed(() => skillCatalog.value.filter(skill => !ownsResource(skill, currentAgentId.value)))
 
   function upsert(skill: SkillInstanceConfig): void {
@@ -116,24 +112,14 @@ export function useSkillSettings(options: SettingsOptions) {
     await setSkillAgents(skill, [...(skill.agentIds ?? []), agentId])
   }
 
-  /** 解除当前 Agent 的归属；它是最后一个归属时 Skill 变为未归类。 */
+  /** 解除当前 Agent 的归属；它是最后一个归属时 Skill 恢复通用。 */
   async function removeSkillFromAgent(skill: SkillCatalogItem): Promise<void> {
     const remaining = (skill.agentIds ?? []).filter(agentId => agentId !== currentAgentId.value)
     if (remaining.length === 0
-      && !await confirm(`「${skill.name || skill.skillId}」只归属当前 Agent，解除后它将变为未归类，不再对任何 Agent 生效。`)) {
+      && !await confirm(`「${skill.name || skill.skillId}」只归属当前 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
       return
     }
-    await setSkillAgents(skill, remaining.length === 0 ? null : remaining)
-  }
-
-  function openSkillOwnership(skill: SkillCatalogItem): void {
-    skillOwnershipTarget.value = skill
-    showSkillOwnership.value = true
-  }
-
-  async function saveSkillOwnership(agentIds: string[] | null): Promise<void> {
-    if (skillOwnershipTarget.value) await setSkillAgents(skillOwnershipTarget.value, agentIds)
-    skillOwnershipTarget.value = null
+    await setSkillAgents(skill, remaining)
   }
 
   async function openSkillPicker(): Promise<void> {
@@ -153,9 +139,9 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  // 分组键是 Agent 时上传归属该 Agent；通用分组与未归类分组都上传为通用 Skill。
+  // 分组键是 Agent 时上传归属该 Agent；未指定时新建通用 Skill。
   function setUploadGroup(groupKey?: string): void {
-    uploadAgentId = groupKey && groupKey !== GENERIC_GROUP_ID && groupKey !== UNASSIGNED_GROUP_ID ? groupKey : undefined
+    uploadAgentId = groupKey || undefined
   }
 
   function chooseSkillPackage(groupKey?: string): void {
@@ -223,7 +209,7 @@ export function useSkillSettings(options: SettingsOptions) {
     if (file.size === 0 || file.size > MAX_SKILL_PACKAGE_BYTES) throw new Error('Skill 文件必须在 1B 到 4MB 之间')
     const installed = await api.uploadSkillCatalog(file, uploadAgentId)
     upsert(installed.skill)
-    ElMessage.success(uploadAgentId ? `Skill 已上传并归属 ${uploadAgentId}` : 'Skill 已上传为通用 Skill')
+    ElMessage.success(`Skill 已上传 · ${describeResourceOwners(installed.skill, options.agents.value)}`)
   }
 
   async function uploadSkillPackage(event: Event): Promise<void> {
@@ -279,5 +265,5 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  return { agents: options.agents, currentAgentId, uploadingSkill, skillPackageInput, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, showSkillOwnership, skillOwnershipTarget, addSkillToAgent, removeSkillFromAgent, openSkillPicker, openSkillOwnership, saveSkillOwnership, loadSkillCatalog, chooseSkillPackage, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
+  return { agents: options.agents, currentAgentId, uploadingSkill, skillPackageInput, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, chooseSkillPackage, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
 }

@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import ResourceOwnershipDialog from '../../shared/ResourceOwnershipDialog.vue'
 import type { useSkillSettings } from './useSkillSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useSkillSettings> }>()
-const { agents, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, showSkillOwnership, skillOwnershipTarget, saveSkillOwnership, switchSkillEditorMode, saveTextSkill } = props.context
+const { agents, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, switchSkillEditorMode, saveTextSkill } = props.context
 </script>
 
 <template>
@@ -19,5 +18,4 @@ const { agents, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEd
     <template #footer><el-button @click="showSkillTextEditor = false">取消</el-button><el-button type="primary" :loading="uploadingSkill" @click="saveTextSkill">校验并保存 Skill</el-button></template>
   </el-dialog>
 
-  <ResourceOwnershipDialog v-model="showSkillOwnership" :agents="agents" :resource-name="skillOwnershipTarget?.name || skillOwnershipTarget?.skillId || ''" :current="skillOwnershipTarget?.agentIds ?? null" @save="saveSkillOwnership" />
 </template>

@@ -74,7 +74,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
       options.selectedAgentId.value = agentId
       options.agents.value = [
         ...options.agents.value.filter(item => item.agentId !== agentId),
-        { tenantId: getTenantId(), agentId, name: saved.name, description: saved.description, status: saved.status, currentVersion: saved.currentVersion },
+        { tenantId: getTenantId(), agentId, name: saved.name, description: saved.description, status: saved.status, currentVersion: saved.currentVersion, defaultLlmProfileId: saved.config.openCode?.defaultLlmProfileId },
       ]
       isNewAgent.value = false
       showAgentEditor.value = false

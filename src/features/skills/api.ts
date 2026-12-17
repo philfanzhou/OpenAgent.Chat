@@ -13,7 +13,7 @@ export const api = {
     return uploadForm<{ skill: SkillInstanceConfig; storage: string }>(`${root}/packages`, file, agentId ? { agentId } : {})
   },
 
-  /** 设置归属：空数组表示通用，null 表示未归类（不对任何 Agent 生效）。 */
+  /** 设置归属：空数组与 null 均恢复通用。 */
   setSkillAgents(skillId: string, agentIds: string[] | null): Promise<SkillInstanceConfig> {
     return request<SkillInstanceConfig>(`${root}/${encodeURIComponent(skillId)}/agents`, jsonInit('PUT', { agentIds }))
   },

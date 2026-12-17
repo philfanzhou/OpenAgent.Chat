@@ -132,7 +132,6 @@ describe('useMcpSettings ownership', () => {
   })
 
   it.each([
-    ['unassigned', null],
     ['owned by another Agent', ['agent-2']],
   ])('adds a server that is %s without confirmation', async (_scenario, agentIds: string[] | null) => {
     const server: McpServerConfig = { name: 'other', url: 'https://example.test', type: 'Http', agentIds }
@@ -147,17 +146,17 @@ describe('useMcpSettings ownership', () => {
     expect(api.setMcpAgents).toHaveBeenCalledWith('other', merged)
   })
 
-  it('asks before the last ownership is removed and then marks the server unassigned', async () => {
+  it('asks before the last ownership is removed and then makes the server generic', async () => {
     const owned: McpServerConfig = { name: 'solo', url: 'https://example.test', type: 'Http', agentIds: ['agent-1'] }
-    vi.mocked(api.setMcpAgents).mockResolvedValueOnce({ ...owned, agentIds: null })
+    vi.mocked(api.setMcpAgents).mockResolvedValueOnce({ ...owned, agentIds: [] })
     const state = useMcpSettings(options)
     state.mcpServers.value = [owned]
 
     await state.removeMcpFromAgent(owned)
 
     expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
-    expect(api.setMcpAgents).toHaveBeenCalledWith('solo', null)
-    expect(state.mcpServers.value[0]?.agentIds).toBeNull()
+    expect(api.setMcpAgents).toHaveBeenCalledWith('solo', [])
+    expect(state.mcpServers.value[0]?.agentIds).toEqual([])
   })
 
   it('keeps the other owners when the current Agent releases a shared server', async () => {

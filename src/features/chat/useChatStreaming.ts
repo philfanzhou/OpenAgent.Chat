@@ -1,3 +1,4 @@
+import { replyText, type ReplySource } from '../../shared/presentation/reply'
 import { blocksRetry, finishTurn, observeTurn, turnForMessage } from './turns'
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -80,6 +81,7 @@ function mergePersistedApprovals(persisted: ConversationRecord, local: ToolAppro
 export function useChatStreaming(options: ChatStreamingOptions, services: ChatServices) {
   const { api, makeLocalConversation, mergeOptimisticUserMessages, toMessageFile, rememberSelection } = services
   const message = ref('')
+  const reply = ref<ReplySource>()
 
   const canRetry = computed(() => {
     const conversation = options.selectedConversation.value
@@ -105,6 +107,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
   }
 
   function clearDraft(): void {
+    reply.value = undefined
     message.value = ''
     options.pendingFiles.value = []
   }
@@ -132,7 +135,8 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       options.notifyError(new Error('请等待文件上传完成，或移除上传失败的文件后再发送'))
       return
     }
-    const requestContent = content || '请处理我上传的文件'
+    const body = content || '请处理我上传的文件'
+    const requestContent = !resume && !retryMessage && reply.value ? replyText(reply.value, body) : body
     const isNewConversation = !options.selectedConversation.value
     // Snapshot the entire request before file.text(), selection changes or async routing.
     const model = options.selectedLlmProfileId.value
@@ -497,5 +501,5 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     return runTurn(undefined, input)
   }
 
-  return { message, send, sendBranchInput, retry, canRetry, reconnect, stopStreaming, clearDraft }
+  return { message, reply, send, sendBranchInput, retry, canRetry, reconnect, stopStreaming, clearDraft }
 }

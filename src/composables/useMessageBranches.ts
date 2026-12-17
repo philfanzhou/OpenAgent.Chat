@@ -1,7 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, toMessageFile } from '../features/conversations/api'
-import { mayBranch, prepareBranch } from '../features/conversations/branch'
+import { mayBranch, persistedBranchAnchor, prepareBranch } from '../features/conversations/branch'
 import { randomUuid } from '../shared/browserCrypto'
 import type { BranchOperation } from '../shared/contracts/wire'
 import type { ConversationMessage, ConversationRecord } from '../types'
@@ -9,7 +9,7 @@ import type { ConversationMessage, ConversationRecord } from '../types'
 export function useMessageBranches(options: {
   selected: Ref<ConversationRecord | null>
   streaming: Ref<boolean>
-  open: (record: ConversationRecord) => Promise<void>
+  open: (record: ConversationRecord, inheritSelection?: boolean) => Promise<void>
   sendInput: (input: ConversationMessage) => Promise<void>
   locate: (id: string, conversationId: string) => Promise<boolean>
   notify: (error: unknown) => void
@@ -41,6 +41,15 @@ export function useMessageBranches(options: {
     }
     busy.value = true
     try {
+      const parent = await api.getConversation(plan.source.conversationId)
+      if (plan !== pending.value || parent.conversationId !== plan.source.conversationId) return
+      const anchor = persistedBranchAnchor(parent, plan.anchor)
+      const verified = anchor && prepareBranch(parent, anchor, plan.source.operation)
+      if (!verified || verified.question.content !== plan.question.content
+        || JSON.stringify(verified.attachments) !== JSON.stringify(plan.attachments)) {
+        throw new Error('原消息尚未保存或已变化，请重新打开会话后再试。')
+      }
+      plan.source.messageId = verified.source.messageId
       const result = await api.createBranch(plan.source, key)
       if (plan !== pending.value) return
       const target = await api.getConversation(result.conversationId)
@@ -50,7 +59,7 @@ export function useMessageBranches(options: {
         || target.branchSource.messageId !== plan.source.messageId || target.branchSource.operation !== plan.source.operation) {
         throw new Error('分支来源不一致，已停止操作')
       }
-      await options.open(target)
+      await options.open(target, result.created)
       if (!resend || options.selected.value?.conversationId !== target.conversationId) return
       if (!result.created || target.version !== 1 || !mayBranch(target)
         || options.selected.value.version !== 1 || !mayBranch(options.selected.value) || options.streaming.value) {

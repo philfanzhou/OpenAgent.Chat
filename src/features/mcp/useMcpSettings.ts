@@ -33,7 +33,7 @@ interface SettingsOptions {
  *
  * Ownership lives on the server, not in the Agent configuration: generic servers
  * (empty agentIds) are available to every Agent, owned servers only to theirs,
- * and unassigned servers (null) to none. Every ownership change is saved at once.
+ * and resources without bindings are shared. Changes are saved immediately.
  */
 export function useMcpSettings(options: SettingsOptions) {
   const showMcpEditor = ref(false)
@@ -45,10 +45,6 @@ export function useMcpSettings(options: SettingsOptions) {
   const showMcpPicker = ref(false)
 
   const loadingMcpPicker = ref(false)
-
-  const showMcpOwnership = ref(false)
-
-  const mcpOwnershipTarget = ref<McpServerConfig | null>(null)
 
   const selectedMcpIndex = ref(-1)
   const testingMcp = ref(false)
@@ -63,7 +59,7 @@ export function useMcpSettings(options: SettingsOptions) {
 
   const genericServers = computed(() => mcpServers.value.filter(isGenericResource))
 
-  // 通用、未归类和归属其他 Agent 的 server 都可以共享给当前 Agent。
+  // 通用和归属其他 Agent 的 server 都可以共享给当前 Agent。
   const mcpPickerOptions = computed(() => mcpServers.value.filter(server => !ownsResource(server, currentAgentId.value)))
 
   function upsert(server: McpServerConfig): void {
@@ -110,24 +106,14 @@ export function useMcpSettings(options: SettingsOptions) {
     await setMcpAgents(server, [...(server.agentIds ?? []), agentId])
   }
 
-  /** 解除当前 Agent 的归属；它是最后一个归属时 server 变为未归类。 */
+  /** 解除当前 Agent 的归属；它是最后一个归属时 server 恢复通用。 */
   async function removeMcpFromAgent(server: McpServerConfig): Promise<void> {
     const remaining = (server.agentIds ?? []).filter(agentId => agentId !== currentAgentId.value)
     if (remaining.length === 0
-      && !await confirm(`「${server.name}」只归属当前 Agent，解除后它将变为未归类，不再对任何 Agent 生效。`)) {
+      && !await confirm(`「${server.name}」只归属当前 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
       return
     }
-    await setMcpAgents(server, remaining.length === 0 ? null : remaining)
-  }
-
-  function openMcpOwnership(server: McpServerConfig): void {
-    mcpOwnershipTarget.value = server
-    showMcpOwnership.value = true
-  }
-
-  async function saveMcpOwnership(agentIds: string[] | null): Promise<void> {
-    if (mcpOwnershipTarget.value) await setMcpAgents(mcpOwnershipTarget.value, agentIds)
-    mcpOwnershipTarget.value = null
+    await setMcpAgents(server, remaining)
   }
 
   async function openMcpPicker(): Promise<void> {
@@ -247,5 +233,5 @@ export function useMcpSettings(options: SettingsOptions) {
     }
   }
 
-  return { agents: options.agents, currentAgentId, showMcpEditor, mcpDraft, mcpServers, ownedMcpServers, genericServers, mcpPickerOptions, showMcpPicker, loadingMcpPicker, showMcpOwnership, mcpOwnershipTarget, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, addMcpToAgent, removeMcpFromAgent, openMcpPicker, openMcpOwnership, saveMcpOwnership, loadMcpProfiles, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
+  return { agents: options.agents, currentAgentId, showMcpEditor, mcpDraft, mcpServers, ownedMcpServers, genericServers, mcpPickerOptions, showMcpPicker, loadingMcpPicker, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, addMcpToAgent, removeMcpFromAgent, openMcpPicker, setMcpAgents, loadMcpProfiles, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
 }

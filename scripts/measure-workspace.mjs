@@ -60,7 +60,7 @@ try {
             : u.endsWith('/conversation-directory')
               ? { items: [c] }
             : u.endsWith('/models')
-              ? { models: [], managementEnabled: false }
+              ? { models: [] }
             : u.endsWith('/tasks')
               ? { items: [], pendingCount: 0 }
             : u.endsWith('conversations')

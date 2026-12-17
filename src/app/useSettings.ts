@@ -130,6 +130,7 @@ export function useSettings(options: SettingsOptions) {
         rag.loadRagInstances(),
       ])
       if (requestId !== loadConfigRequestSeq) return false
+      if (!loadedConfig?.config) throw new Error('未获取到 Agent 配置，请刷新后重试。')
       config.value = loadedConfig
       const enabledRagInstanceIds = new Set(config.value.config.rag?.enabledRagInstanceIds || [])
       rag.ragInstances.value = (config.value.config.rag?.instances || []).map(item => ({ ...item, enabled: enabledRagInstanceIds.size ? enabledRagInstanceIds.has(item.id) : item.enabled }))
@@ -147,12 +148,8 @@ export function useSettings(options: SettingsOptions) {
     config.value = null
     mcp.mcpServers.value = []
     mcp.showMcpPicker.value = false
-    mcp.showMcpOwnership.value = false
-    mcp.mcpOwnershipTarget.value = null
     skill.skillCatalog.value = []
     skill.showSkillPicker.value = false
-    skill.showSkillOwnership.value = false
-    skill.skillOwnershipTarget.value = null
     rag.ragInstances.value = []
     rag.allRagInstances.value = []
     rag.selectedRagIndex.value = -1

@@ -227,7 +227,7 @@ export interface LlmInteractionRecord {
   durationMs: number
 }
 
-/** 归属字段：agentIds 为空数组表示通用，非空表示专属，null 表示未归类。 */
+/** 归属字段：agentIds 为空数组表示通用，非空表示专属，旧记录由后端换算有效绑定。 */
 export interface AgentOwnershipFields {
   agentIds?: string[] | null
   isClassified?: boolean | null
