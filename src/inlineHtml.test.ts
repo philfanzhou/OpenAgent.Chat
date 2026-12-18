@@ -46,9 +46,11 @@ describe('partitionAssistantFiles', () => {
     const html = { fileId: '1', fileName: 'a.html', mediaType: 'text/html' }
     const png = { fileId: '2', fileName: 'b.png', mediaType: 'image/png' }
     const pdf = { fileId: '3', fileName: 'c.pdf', mediaType: 'application/pdf' }
-    const { inlineHtml, downloads } = partitionAssistantFiles([html, png, pdf])
+    const mp3 = { fileId: '4', fileName: 'd.mp3', mediaType: 'application/octet-stream' }
+    const { inlineHtml, inlineMedia, downloads } = partitionAssistantFiles([html, png, pdf, mp3])
     expect(inlineHtml).toEqual([html])
-    expect(downloads).toEqual([png, pdf])
-    expect(partitionAssistantFiles(undefined)).toEqual({ inlineHtml: [], downloads: [] })
+    expect(inlineMedia).toEqual([png, mp3])
+    expect(downloads).toEqual([pdf])
+    expect(partitionAssistantFiles(undefined)).toEqual({ inlineHtml: [], inlineMedia: [], downloads: [] })
   })
 })

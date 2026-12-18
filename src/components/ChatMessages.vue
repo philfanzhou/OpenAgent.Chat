@@ -6,6 +6,7 @@ import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../compacti
 import { isHtmlFile, isMarkdownFile, isTextPreview } from '../composables/useFileHandling'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from '../features/chat/queueNotice'
 import { INLINE_HTML_DEFAULT_HEIGHT, isInlineHtmlFile, parseInlineHtmlHeight } from '../inlineHtml'
+import { inlineMediaKind, isInlineMediaFile } from '../inlineMedia'
 import { isSelfContainedImageRef } from '../markdownAssets'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from '../messagePresentation'
 import { formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../tokenUsage'
@@ -221,6 +222,7 @@ const filePreview = ref<{ open: boolean; loading: boolean; messageId: string; fi
 const previewText = ref<string | null>(null)
 const previewImageUrl = ref<string | null>(null)
 const previewHtmlUrl = ref<string | null>(null)
+const previewAudioUrl = ref<string | null>(null)
 const previewFailed = ref(false)
 // 弹窗内容缓存：文本常驻内存即可，blob URL（图片/HTML）在组件卸载时统一释放。
 const previewTextCache = new Map<string, string>()
@@ -244,6 +246,7 @@ const previewDialogWidth = computed(() => (previewIsHtml.value
 function isPreviewable(file: MessageFile): boolean {
   return Boolean(file.fileId) && (
     file.mediaType.startsWith('image/')
+    || file.mediaType.startsWith('audio/')
     || isTextPreview(file.mediaType)
     || isMarkdownFile(file.mediaType, file.fileName))
 }
@@ -254,6 +257,7 @@ function openFilePreview(messageId: string, file: MessageFile): void {
   previewText.value = null
   previewImageUrl.value = null
   previewHtmlUrl.value = null
+  previewAudioUrl.value = null
   previewFailed.value = false
   void loadPreviewContent()
 }
@@ -267,7 +271,14 @@ async function loadPreviewContent(): Promise<void> {
   const fileId = file.fileId
   const conversationId = props.conversationId
   try {
-    if (file.mediaType.startsWith('image/') || isHtmlFile(file.mediaType, file.fileName)) {
+    if (file.mediaType.startsWith('audio/')) {
+      let url = file.previewUrl || previewObjectUrls.get(fileId)
+      if (!url) {
+        url = await api.loadFilePreview(fileId, conversationId)
+        previewObjectUrls.set(fileId, url)
+      }
+      previewAudioUrl.value = url
+    } else if (file.mediaType.startsWith('image/') || isHtmlFile(file.mediaType, file.fileName)) {
       // 浏览器 iframe/img 无法携带 Authorization 头，鉴权 fetch 后以 blob URL 交付渲染。
       let url = file.previewUrl || previewObjectUrls.get(fileId)
       if (!url) {
@@ -303,7 +314,14 @@ function inlineHtmlFiles(message: ConversationMessage): MessageFile[] {
 }
 
 function downloadableFiles(message: ConversationMessage): MessageFile[] {
-  return (message.files ?? []).filter(file => !isInlineHtmlFile(file))
+  return (message.files ?? []).filter(file => !isInlineHtmlFile(file) && !isInlineMediaFile(file))
+}
+
+// —— 内联媒体：助手消息里的图片 / 音频直接在消息下方展示或播放（复用内联 HTML 的 blob URL 缓存），不进附件卡片。——
+function inlineMediaFiles(message: ConversationMessage): MessageFile[] {
+  return message.role === 'assistant'
+    ? (message.files ?? []).filter(file => !isInlineHtmlFile(file) && isInlineMediaFile(file))
+    : []
 }
 
 /** 渲染时懒加载：命中缓存直接返回 blob URL，否则触发一次加载并返回空（下一轮渲染再挂 iframe）。 */
@@ -581,6 +599,23 @@ defineExpose({ scrollToBottom })
           </div>
         </div>
 
+        <div v-if="inlineMediaFiles(item).length" class="inline-media-list" data-inline-media>
+          <div v-for="file in inlineMediaFiles(item)" :key="`media-${file.fileId || file.fileName}`" class="inline-media" :class="`inline-media--${inlineMediaKind(file) || 'image'}`">
+            <div class="inline-html-bar">
+              <strong :title="file.fileName">{{ file.fileName }}</strong>
+              <small>{{ inlineMediaKind(file) === 'audio' ? '音频 · 内联播放' : '图片 · 内联展示' }}</small>
+              <div class="inline-html-actions">
+                <button v-if="inlineMediaKind(file) === 'image'" type="button" class="inline-html-btn" title="新窗口打开" aria-label="新窗口打开" :disabled="!inlineHtmlSrc(item.messageId, file)" @click="openInlineHtml(item.messageId, file)">↗</button>
+                <button type="button" class="inline-html-btn" title="下载" :aria-label="`下载 ${file.fileName}`" @click="emit('download', file)">↓</button>
+              </div>
+            </div>
+            <img v-if="inlineMediaKind(file) === 'image' && inlineHtmlSrc(item.messageId, file)" :src="inlineHtmlSrc(item.messageId, file)" :alt="file.fileName" class="inline-media-image" title="点击新窗口查看原图" @click="openInlineHtml(item.messageId, file)" />
+            <audio v-else-if="inlineMediaKind(file) === 'audio' && inlineHtmlSrc(item.messageId, file)" :src="inlineHtmlSrc(item.messageId, file)" class="inline-media-audio" controls preload="metadata">您的浏览器不支持音频播放，请下载后收听。</audio>
+            <div v-else-if="inlineHtmlFailed.has(file.fileId || '')" class="inline-html-failed">媒体加载失败，请下载后查看。</div>
+            <div v-else class="inline-html-loading">正在加载…</div>
+          </div>
+        </div>
+
         <div v-if="shouldShowRuntime(item) || shouldShowUsage(item)" class="message-usage" aria-label="运行时与 Token 用量">
           <span v-if="shouldShowRuntime(item)" class="message-model" :title="'实际运行时 ' + runtimeLabel(item)">{{ runtimeLabel(item) }}</span>
           <span v-if="item.modelId" class="message-model">{{ item.modelId }}</span>
@@ -661,6 +696,7 @@ defineExpose({ scrollToBottom })
     </template>
     <div v-loading="filePreview.loading" class="file-preview-body">
       <img v-if="previewImageUrl" :src="previewImageUrl" :alt="filePreview.file?.fileName" />
+      <audio v-else-if="previewAudioUrl" :src="previewAudioUrl" class="file-preview-audio" controls autoplay />
       <iframe
         v-else-if="previewHtmlUrl"
         :src="previewHtmlUrl"

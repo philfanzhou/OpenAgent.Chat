@@ -1,4 +1,5 @@
 import type { MessageFile } from './types'
+import { isInlineMediaFile } from './inlineMedia'
 
 type InlineHtmlCandidate = Pick<MessageFile, 'fileName' | 'mediaType'> & { fileId?: string }
 
@@ -36,10 +37,11 @@ export function clampInlineHtmlHeight(height: number): number {
 /** 把助手消息的文件分成「内联 HTML」与「可下载卡片」两组，HTML 不再重复出现在附件区。 */
 export function partitionAssistantFiles(
   files: InlineHtmlCandidate[] | undefined,
-): { inlineHtml: InlineHtmlCandidate[]; downloads: InlineHtmlCandidate[] } {
+): { inlineHtml: InlineHtmlCandidate[]; inlineMedia: InlineHtmlCandidate[]; downloads: InlineHtmlCandidate[] } {
   const list = files ?? []
   return {
     inlineHtml: list.filter(isInlineHtmlFile),
-    downloads: list.filter(file => !isInlineHtmlFile(file)),
+    inlineMedia: list.filter(file => !isInlineHtmlFile(file) && isInlineMediaFile(file)),
+    downloads: list.filter(file => !isInlineHtmlFile(file) && !isInlineMediaFile(file)),
   }
 }
