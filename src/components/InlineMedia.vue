@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { api } from '../features/files/api'
 import { inlineMediaKind } from '../shared/presentation/inlineMedia'
-import type { MessageFile } from '../types'
+import type { MessageFile } from '../shared/contracts/types'
 
 /**
  * 助手消息里的图片 / 音频文件直接在消息下方展示：图片用 <img>（点击新窗口看原图），
