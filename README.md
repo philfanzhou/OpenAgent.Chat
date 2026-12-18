@@ -2,11 +2,10 @@
 
 Vue 3 工作台与 ASP.NET Core 10 服务同源部署。生产镜像只运行 .NET 10，由 Kestrel 提供静态页面、登录会话和流式 API 转发。Node.js 用于构建前端和运行测试。
 
-```text
-浏览器 ── HTTPS / Cookie ──► OpenAgent.Chat 服务端 ── 用户的 Bearer Token ──► Router
-                                  │
-                                  └── OIDC Discovery、授权码交换、刷新、撤销
-```
+## 代码入口
+
+- [src/features](src/features) 按业务域组织 API、状态和界面。各域只依赖本域和 [shared](src/shared)，跨域协作由 [app](src/app) 组合或通过回调传入。依赖规则见 [边界测试](src/moduleBoundaries.test.ts)。
+- [浏览器请求](src/shared/api/http.ts) 访问同源服务。[服务入口](server/Program.cs) 处理登录路由，[OIDC 客户端](server/OidcClient.cs) 对接身份提供方，[会话管理](server/Sessions.cs) 保存凭据，[代理](server/RouterProxy.cs) 转发到 Router。
 
 ## 本地开发
 
@@ -19,7 +18,9 @@ cp .env.example .env.local
 pnpm dev
 ```
 
-开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。示例使用本机 Router 的开发密码入口，**请勿输入真实密码**。只有 `pnpm dev` 且入口为本机时才允许显式开启 `DEV_BASIC=true`。浏览器通过 `POST /auth/login/password` 登录。Chat 服务端通过 `GET /api/v1/agent/me` 校验 Basic 身份，登录响应只携带会话描述和工作台所需的用户字段。凭据仅保存在服务端会话。
+开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。
+
+示例使用本机 Router 的开发密码入口，**请勿输入真实密码**。只有 `pnpm dev` 且入口为本机时才允许显式开启 `DEV_BASIC=true`。浏览器通过 `POST /auth/login/password` 登录。Chat 服务端通过 `GET /api/v1/agent/me` 校验 Basic 身份，登录响应只携带会话描述和工作台所需的用户字段。凭据仅保存在服务端会话。
 
 本地联调 SSO 时删除 `DEV_BASIC`，在 `.env.local` 填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `TLS_CERT`、`TLS_KEY` 文件路径及 `PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
 
@@ -42,12 +43,14 @@ pnpm dev
 - SPA 调用 `GET /auth/session` 获取登录模式、会话状态及已登录会话的 CSRF 随机值。浏览器只在内存中持有这个校验值。访问凭据、刷新凭据及 PKCE verifier 留在 Chat 服务端。首次加载会删除旧版标签页中遗留的认证数据。
 - `POST /auth/login` 创建有效期 5 分钟的一次性登录记录，返回 IdP 跳转地址。浏览器跳转到 IdP 后通过 `GET /auth/callback` 返回。Chat 服务端校验登录 Cookie、state、nonce 和 ID Token 签名等，成功后签发新的随机会话 ID。Cookie 使用 `__Host-` 前缀、HttpOnly、Secure、SameSite=Lax 和 Path=/。
 - 浏览器 API 需要 `X-OpenAgent-Request: 1`，写入还需 Origin 与 PUBLIC_ORIGIN 一致。已登录的代理请求和退出操作必须携带对应会话的 `X-CSRF-Token`。不开放跨域访问。回调与存活探针有独立入口。
-- Chat 服务端仅转发 `/api/v1/agent/*`、`/api/v1/admin/*`、`/health`、`/ready` 和 `/health/report`。Router 用当前用户的 Access Token 判定身份、租户、角色及 ACL。前端继续通过 `/api/v1/agent/me` 读取身份。浏览器不能指定上游、覆盖认证头或指定租户。原来的 Engine 直连和依赖探测入口已移除。
+- Chat 服务端仅转发 `/api/v1/agent/*`、`/api/v1/admin/*`、`/health`、`/ready` 和 `/health/report`。Router 用当前用户的 Access Token 判定身份、租户、角色及 ACL。前端继续通过 `/api/v1/agent/me` 读取身份。浏览器不能指定上游、覆盖认证头或指定租户。
 - 有刷新凭据时，下一个请求会在 Access Token 临近到期时触发续期。同一会话的并发请求共享刷新结果。已建立的 SSE 不受续期干扰。刷新失败或 Router 返回 401 时重新登录，403 保留会话。不重放聊天、上传等写请求。
 - `POST /auth/logout` 先删除会话并清理 Cookie，再按 IdP 支持情况尝试撤销 Refresh Token 和跳转到结束会话端点。跳转使用 client_id，部分 IdP 会显示退出确认页。下次登录请求带上 `prompt=login`。
 - **单实例部署**。会话在进程内存中存放，绝对有效期 8 小时。最多同时保存 10,000 个登录会话与 2,000 个待回调记录，定期清理。进程重启、滚动替换会要求重新登录。当前没有共享会话库，不能在多副本间随机分发请求。
 
 ## 构建与部署
+
+> 现有 OpenAgent 部署不能只替换镜像：前端和业务 API 必须一起经 Chat 服务端。启用前以同一个 HTTPS origin 验收，并准备好静态镜像回退。公开文件分享仍可直接访问；创建、查看和撤销分享仍要求登录。
 
 ```bash
 pnpm check       # .NET 集成测试、Vitest、vue-tsc 和 Vite 生产构建
@@ -71,7 +74,7 @@ docker run --rm --env-file .env.production -e OIDC_CLIENT_SECRET \
   --network openagent -p 127.0.0.1:8090:8080 openagent-chat:local
 ```
 
-示例假设 Router 已加入名为 `openagent` 的 Docker 网络。将入口的 HTTPS 流量全部转发到 `127.0.0.1:8090`，保留 Origin、Cookie、请求路径及查询参数。默认监听 8080，设置 PORT 可与现有容器网络对齐。入口不要记录回调查询串、Cookie 或认证头。禁用 API 缓存、SSE 缓冲和上传缓冲，按附件上限配置请求体大小及超时。以已有 TLS 站点中的 Nginx 为例
+示例假设 Router 已加入名为 `openagent` 的 Docker 网络。将入口的 HTTPS 流量全部转发到 `127.0.0.1:8090`，保留 Origin、Cookie、请求路径及查询参数。入口不要记录回调查询串、Cookie 或认证头。禁用 API 缓存、SSE 缓冲和上传缓冲，按附件上限配置请求体大小及超时。以已有 TLS 站点中的 Nginx 为例
 
 ```nginx
 location / {
@@ -90,5 +93,3 @@ location / {
 通过验证的 main 提交发布为 `ghcr.io/philfanzhou/openagent.chat:sha-<完整提交号>`。版本标签发布对应镜像。也可以从 [Releases](https://github.com/philfanzhou/OpenAgent.Chat/releases) 下载镜像归档和校验文件，运行 `sha256sum -c openagent-chat.tar.gz.sha256` 后执行 `docker load -i openagent-chat.tar.gz`。
 
 项目采用 [MIT 许可证](LICENSE)。
-
-> 现有 OpenAgent 部署不能只替换镜像：前端和业务 API 必须一起经 Chat 服务端。启用前以同一个 HTTPS origin 验收，并准备好静态镜像回退。公开文件分享仍可直接访问；创建、查看和撤销分享仍要求登录。
