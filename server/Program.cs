@@ -1,8 +1,7 @@
 if (args is ["--health-check"])
 {
     using var probe = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
-    string port = Environment.GetEnvironmentVariable("OPENAGENT_CHAT_LISTEN_PORT") ?? "8080";
-    await probe.GetStringAsync($"http://127.0.0.1:{port}/health/live");
+    await probe.GetStringAsync("http://127.0.0.1:8080/health/live");
     return;
 }
 
@@ -37,7 +36,7 @@ public static class ChatHost
         // Request logs must not record authorization codes or the callback query.
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         builder.WebHost.UseUrls(builder.Environment.IsDevelopment()
-            ? config.Origin : $"http://0.0.0.0:{builder.Configuration["OPENAGENT_CHAT_LISTEN_PORT"] ?? "8080"}");
+            ? config.Origin : "http://0.0.0.0:8080");
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.Limits.MaxRequestBodySize = 110 * 1024 * 1024;

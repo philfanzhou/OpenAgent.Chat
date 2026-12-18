@@ -25,6 +25,8 @@ pnpm dev
 
 ## SSO 和运行时配置
 
+使用 OpenAgent 配套 Compose 时，只编辑 `deploy/openagent/.env`。Compose 从 `Authentication__Mode` 和 `Authentication__Authority` 注入认证模式和签发方。Basic 填写 Chat 公开来源，JwtBearer 另填客户端 ID。独立启动时使用下表的运行时变量。
+
 以 `https://chat.example.com` 为例，在 IdP 注册支持 Authorization Code + PKCE S256 的客户端，使用 query 回调模式。注册登录回调 `https://chat.example.com/auth/callback` 和退出返回地址 `https://chat.example.com/`。给客户端授予 Router 需要的 API scope 和 audience，保留现有租户、角色及用户声明映射。启用 Refresh Token，按提供方要求申请相应 scope。
 
 | 环境变量 | 用途 |
@@ -36,7 +38,6 @@ pnpm dev
 | `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
 | `OPENAGENT_CHAT_OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
 | `OPENAGENT_CHAT_OIDC_SCOPES` | 空格分隔，默认 `openid profile email`，必须包含 `openid` |
-| `OPENAGENT_CHAT_LISTEN_PORT` | 生产 HTTP 监听端口，默认 8080。开发使用 OPENAGENT_CHAT_PUBLIC_ORIGIN 中的端口 |
 
 ## 请求和会话
 
@@ -73,7 +74,7 @@ docker run --rm --env-file .env.production -e OPENAGENT_CHAT_OIDC_CLIENT_SECRET 
   --network openagent -p 127.0.0.1:8090:8080 openagent-chat:local
 ```
 
-示例假设 Router 已加入名为 `openagent` 的 Docker 网络。将入口的 HTTPS 流量全部转发到 `127.0.0.1:8090`，保留 Origin、Cookie、请求路径及查询参数。默认监听 8080，设置 OPENAGENT_CHAT_LISTEN_PORT 可与现有容器网络对齐。入口不要记录回调查询串、Cookie 或认证头。禁用 API 缓存、SSE 缓冲和上传缓冲，按附件上限配置请求体大小及超时。以已有 TLS 站点中的 Nginx 为例
+示例假设 Router 已加入名为 `openagent` 的 Docker 网络。将入口的 HTTPS 流量全部转发到 `127.0.0.1:8090`，保留 Origin、Cookie、请求路径及查询参数。容器固定监听 8080，通过宿主机端口映射或反向代理调整外部端口。入口不要记录回调查询串、Cookie 或认证头。禁用 API 缓存、SSE 缓冲和上传缓冲，按附件上限配置请求体大小及超时。以已有 TLS 站点中的 Nginx 为例
 
 ```nginx
 location / {
