@@ -2,7 +2,7 @@ import { ref, type Ref } from 'vue'
 import { ApiError, AUTH_FAILURE_EVENT, setSessionContext } from '../../shared/api/http'
 import { HEALTH_CHECK_CACHE_KEY } from '../../shared/sessionStorageKeys'
 import { api } from './api'
-import { clearLegacyAuth, LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from './auth'
+import { LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from './auth'
 import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
 
 export interface AuthenticationOptions {
@@ -95,7 +95,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       const { user, ...session } = await api.passwordLogin(credentials.username, credentials.password)
       await establishSession(session, user)
     } catch {
-      authError.value = '登录失败，请检查开发服务和账号后重试。'
+      authError.value = '登录失败，请检查账号和密码后重试。'
     } finally {
       authLoading.value = false
     }
@@ -153,7 +153,6 @@ export function useAuthentication(options: AuthenticationOptions) {
 
   async function initializeAuthentication(): Promise<void> {
     window.addEventListener(AUTH_FAILURE_EVENT, handleAuthenticationFailure)
-    clearLegacyAuth()
     localStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
     const failed = new URLSearchParams(window.location.search).has('loginError')
     const saved = sessionStorage.getItem(returnKey)

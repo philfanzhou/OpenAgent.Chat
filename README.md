@@ -18,39 +18,37 @@ cp .env.example .env.local
 pnpm dev
 ```
 
-开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。
+开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。将 http://localhost:5173/auth/callback 注册为 OIDC 回调地址。
 
-示例使用本机 Router 的开发密码入口，**请勿输入真实密码**。只有 `pnpm dev` 且入口为本机时才允许显式开启 `DEV_BASIC=true`。浏览器通过 `POST /auth/login/password` 登录。Chat 服务端通过 `GET /api/v1/agent/me` 校验 Basic 身份，登录响应只携带会话描述和工作台所需的用户字段。凭据仅保存在服务端会话。
-
-本地联调 SSO 时删除 `DEV_BASIC`，在 `.env.local` 填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `TLS_CERT`、`TLS_KEY` 文件路径及 `PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
+在 `.env.local` 设置登录模式。Basic 模式通过 Chat 的 `POST /auth/login/password` 验证账号，Chat 调用后端 `GET /api/v1/agent/me`，凭据仅保存在服务端会话。JwtBearer 模式需要填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `OPENAGENT_CHAT_TLS_CERT`、`OPENAGENT_CHAT_TLS_KEY` 文件路径及 `OPENAGENT_CHAT_PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
 
 ## SSO 和运行时配置
+
+使用 OpenAgent 配套 Compose 时，只编辑 `deploy/openagent/.env`。Compose 从 `Authentication__Mode` 和 `Authentication__Authority` 注入认证模式和签发方。Basic 填写 Chat 公开来源，JwtBearer 另填客户端 ID。独立启动时使用下表的运行时变量。
 
 以 `https://chat.example.com` 为例，在 IdP 注册支持 Authorization Code + PKCE S256 的客户端，使用 query 回调模式。注册登录回调 `https://chat.example.com/auth/callback` 和退出返回地址 `https://chat.example.com/`。给客户端授予 Router 需要的 API scope 和 audience，保留现有租户、角色及用户声明映射。启用 Refresh Token，按提供方要求申请相应 scope。
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `PUBLIC_ORIGIN` | 浏览器访问的完整源，含非默认端口，不含路径。生产使用 HTTPS。开发默认 `http://localhost:5173` |
-| `ROUTER_URL` | Chat 服务端可达的固定 Router 基址，可含网关前缀。建议 HTTPS，HTTP 仅限可信内部网络。开发默认 `http://127.0.0.1:5001` |
-| `OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
-| `OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
-| `OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
-| `OIDC_SCOPES` | 空格分隔，默认 `openid profile email`，必须包含 `openid` |
-| `PORT` | 生产 HTTP 监听端口，默认 8080。开发使用 PUBLIC_ORIGIN 中的端口 |
+| `OPENAGENT_CHAT_AUTH_MODE` | 必填，与后端 `Authentication__Mode` 一致。`Basic` 显示密码表单，`JwtBearer` 显示企业登录入口。 |
+| `OPENAGENT_CHAT_PUBLIC_ORIGIN` | 浏览器访问的完整源，含非默认端口，不含路径。生产使用 HTTPS。开发默认 `http://localhost:5173` |
+| `OPENAGENT_CHAT_ROUTER_URL` | Chat 服务端可达的固定 Router 基址，可含网关前缀。建议 HTTPS，HTTP 仅限可信内部网络。开发默认 `http://127.0.0.1:5001` |
+| `OPENAGENT_CHAT_OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
+| `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
+| `OPENAGENT_CHAT_OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
+| `OPENAGENT_CHAT_OIDC_SCOPES` | 空格分隔，默认 `openid profile email`，必须包含 `openid` |
 
 ## 请求和会话
 
-- SPA 调用 `GET /auth/session` 获取登录模式、会话状态及已登录会话的 CSRF 随机值。浏览器只在内存中持有这个校验值。访问凭据、刷新凭据及 PKCE verifier 留在 Chat 服务端。首次加载会删除旧版标签页中遗留的认证数据。
+- SPA 调用 `GET /auth/session` 获取登录模式、会话状态及已登录会话的 CSRF 随机值。浏览器只在内存中持有这个校验值。访问凭据、刷新凭据及 PKCE verifier 留在 Chat 服务端。
 - `POST /auth/login` 创建有效期 5 分钟的一次性登录记录，返回 IdP 跳转地址。浏览器跳转到 IdP 后通过 `GET /auth/callback` 返回。Chat 服务端校验登录 Cookie、state、nonce 和 ID Token 签名等，成功后签发新的随机会话 ID。Cookie 使用 `__Host-` 前缀、HttpOnly、Secure、SameSite=Lax 和 Path=/。
-- 浏览器 API 需要 `X-OpenAgent-Request: 1`，写入还需 Origin 与 PUBLIC_ORIGIN 一致。已登录的代理请求和退出操作必须携带对应会话的 `X-CSRF-Token`。不开放跨域访问。回调与存活探针有独立入口。
+- 浏览器 API 需要 `X-OpenAgent-Request: 1`，写入还需 Origin 与 OPENAGENT_CHAT_PUBLIC_ORIGIN 一致。已登录的代理请求和退出操作必须携带对应会话的 `X-CSRF-Token`。不开放跨域访问。回调与存活探针有独立入口。
 - Chat 服务端仅转发 `/api/v1/agent/*`、`/api/v1/admin/*`、`/health`、`/ready` 和 `/health/report`。Router 用当前用户的 Access Token 判定身份、租户、角色及 ACL。前端继续通过 `/api/v1/agent/me` 读取身份。浏览器不能指定上游、覆盖认证头或指定租户。
 - 有刷新凭据时，下一个请求会在 Access Token 临近到期时触发续期。同一会话的并发请求共享刷新结果。已建立的 SSE 不受续期干扰。刷新失败或 Router 返回 401 时重新登录，403 保留会话。不重放聊天、上传等写请求。
 - `POST /auth/logout` 先删除会话并清理 Cookie，再按 IdP 支持情况尝试撤销 Refresh Token 和跳转到结束会话端点。跳转使用 client_id，部分 IdP 会显示退出确认页。下次登录请求带上 `prompt=login`。
 - **单实例部署**。会话在进程内存中存放，绝对有效期 8 小时。最多同时保存 10,000 个登录会话与 2,000 个待回调记录，定期清理。进程重启、滚动替换会要求重新登录。当前没有共享会话库，不能在多副本间随机分发请求。
 
 ## 构建与部署
-
-> 现有 OpenAgent 部署不能只替换镜像：前端和业务 API 必须一起经 Chat 服务端。启用前以同一个 HTTPS origin 验收，并准备好静态镜像回退。公开文件分享仍可直接访问；创建、查看和撤销分享仍要求登录。
 
 ```bash
 pnpm check       # .NET 集成测试、Vitest、vue-tsc 和 Vite 生产构建
@@ -62,19 +60,20 @@ docker build -t openagent-chat:local .
 生产环境示例 `.env.production` 如下。替换示例域名与客户端信息，密钥通过部署平台注入。容器内的 localhost 仅指向容器自身。
 
 ```dotenv
-PUBLIC_ORIGIN=https://chat.example.com
-ROUTER_URL=http://router:5001
-OIDC_ISSUER=https://sso.example.com/realms/openagent
-OIDC_CLIENT_ID=openagent-chat
-OIDC_SCOPES=openid profile email
+OPENAGENT_CHAT_AUTH_MODE=JwtBearer
+OPENAGENT_CHAT_PUBLIC_ORIGIN=https://chat.example.com
+OPENAGENT_CHAT_ROUTER_URL=http://router:5001
+OPENAGENT_CHAT_OIDC_ISSUER=https://sso.example.com/realms/openagent
+OPENAGENT_CHAT_OIDC_CLIENT_ID=openagent-chat
+OPENAGENT_CHAT_OIDC_SCOPES=openid profile email
 ```
 
 ```bash
-docker run --rm --env-file .env.production -e OIDC_CLIENT_SECRET \
+docker run --rm --env-file .env.production -e OPENAGENT_CHAT_OIDC_CLIENT_SECRET \
   --network openagent -p 127.0.0.1:8090:8080 openagent-chat:local
 ```
 
-示例假设 Router 已加入名为 `openagent` 的 Docker 网络。将入口的 HTTPS 流量全部转发到 `127.0.0.1:8090`，保留 Origin、Cookie、请求路径及查询参数。入口不要记录回调查询串、Cookie 或认证头。禁用 API 缓存、SSE 缓冲和上传缓冲，按附件上限配置请求体大小及超时。以已有 TLS 站点中的 Nginx 为例
+示例假设 Router 已加入名为 `openagent` 的 Docker 网络。将入口的 HTTPS 流量全部转发到 `127.0.0.1:8090`，保留 Origin、Cookie、请求路径及查询参数。容器固定监听 8080，通过宿主机端口映射或反向代理调整外部端口。入口不要记录回调查询串、Cookie 或认证头。禁用 API 缓存、SSE 缓冲和上传缓冲，按附件上限配置请求体大小及超时。以已有 TLS 站点中的 Nginx 为例
 
 ```nginx
 location / {
@@ -90,6 +89,8 @@ location / {
 
 `GET /health/live` 仅检查 Chat 进程。登录后从设置页验证 Router Live、Ready、健康报告、当前身份、Agent 目录和会话。CI 还会构建镜像并检查 SPA 深链接、静态资源、匿名请求和 CSRF 拒绝路径。自动化集成测试使用本地模拟 IdP 和 Router，无需外部账号或服务。
 
-通过验证的 main 提交发布为 `ghcr.io/philfanzhou/openagent.chat:sha-<完整提交号>`。版本标签发布对应镜像。也可以从 [Releases](https://github.com/philfanzhou/OpenAgent.Chat/releases) 下载镜像归档和校验文件，运行 `sha256sum -c openagent-chat.tar.gz.sha256` 后执行 `docker load -i openagent-chat.tar.gz`。
+通过验证的 main 提交发布为 `ghcr.io/philfanzhou/openagent.chat:sha-<完整提交号>`。版本标签发布对应镜像。只有正式版标签更新 `ghcr.io/philfanzhou/openagent.chat:latest`，RC 和普通 main 提交不移动该标签。也可以从 [Releases](https://github.com/philfanzhou/OpenAgent.Chat/releases) 下载镜像归档和校验文件，运行 `sha256sum -c openagent-chat.tar.gz.sha256` 后执行 `docker load -i openagent-chat.tar.gz`。
+
+版本归档保留提交号和版本号两个本地标签，不自动覆盖 `openagent-chat:latest`。在 OpenAgent 部署目录中，用 `docker tag openagent-chat:1.2.3-rc.1 openagent-chat:latest` 选择已加载的 RC，再执行 `scripts/deploy.sh app`。请替换为实际版本。若是旧归档，请使用 `docker load` 输出的标签。
 
 项目采用 [MIT 许可证](LICENSE)。
