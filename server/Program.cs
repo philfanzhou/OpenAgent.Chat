@@ -1,7 +1,7 @@
 if (args is ["--health-check"])
 {
     using var probe = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
-    string port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
+    string port = Environment.GetEnvironmentVariable("OPENAGENT_CHAT_LISTEN_PORT") ?? "8080";
     await probe.GetStringAsync($"http://127.0.0.1:{port}/health/live");
     return;
 }
@@ -37,13 +37,13 @@ public static class ChatHost
         // Request logs must not record authorization codes or the callback query.
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         builder.WebHost.UseUrls(builder.Environment.IsDevelopment()
-            ? config.Origin : $"http://0.0.0.0:{builder.Configuration["PORT"] ?? "8080"}");
+            ? config.Origin : $"http://0.0.0.0:{builder.Configuration["OPENAGENT_CHAT_LISTEN_PORT"] ?? "8080"}");
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.Limits.MaxRequestBodySize = 110 * 1024 * 1024;
-            if (builder.Environment.IsDevelopment() && builder.Configuration["TLS_CERT"] is string cert)
+            if (builder.Environment.IsDevelopment() && builder.Configuration["OPENAGENT_CHAT_TLS_CERT"] is string cert)
                 k.ConfigureHttpsDefaults(o => o.ServerCertificate =
-                    System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(cert, builder.Configuration["TLS_KEY"]));
+                    System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(cert, builder.Configuration["OPENAGENT_CHAT_TLS_KEY"]));
         });
         builder.Services.AddSingleton(clock);
         builder.Services.AddSingleton(config);
@@ -115,21 +115,25 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
         {
             if (!Uri.TryCreate(env[name] ?? fallback, UriKind.Absolute, out var url)
                 || url.UserInfo + url.Query + url.Fragment != ""
-                || !(url.Scheme == "https" || url.Scheme == "http" && (name == "ROUTER_URL" || url.IsLoopback)))
+                || !(url.Scheme == "https" || url.Scheme == "http" && (name == "OPENAGENT_CHAT_ROUTER_URL" || url.IsLoopback)))
                 throw new InvalidOperationException($"Invalid {name}");
             return url;
         }
-        var origin = Endpoint("PUBLIC_ORIGIN", dev ? "http://localhost:5173" : null);
-        var router = Endpoint("ROUTER_URL", dev ? "http://127.0.0.1:5001" : null);
-        bool basic = env["DEV_BASIC"] == "true";
-        if (origin.AbsolutePath != "/" || basic && !(dev && origin.IsLoopback))
-            throw new InvalidOperationException("Invalid PUBLIC_ORIGIN or DEV_BASIC");
-        string scope = env["OIDC_SCOPES"] ?? "openid profile email";
-        string client = env["OIDC_CLIENT_ID"] ?? "";
-        string issuer = basic ? "" : Endpoint("OIDC_ISSUER").OriginalString;
+        var origin = Endpoint("OPENAGENT_CHAT_PUBLIC_ORIGIN", dev ? "http://localhost:5173" : null);
+        var router = Endpoint("OPENAGENT_CHAT_ROUTER_URL", dev ? "http://127.0.0.1:5001" : null);
+        if (origin.AbsolutePath != "/") throw new InvalidOperationException("Invalid OPENAGENT_CHAT_PUBLIC_ORIGIN");
+        bool basic = env["OPENAGENT_CHAT_AUTH_MODE"]?.Trim().ToLowerInvariant() switch
+        {
+            "basic" => true,
+            "jwtbearer" => false,
+            _ => throw new InvalidOperationException("Invalid OPENAGENT_CHAT_AUTH_MODE: expected Basic or JwtBearer")
+        };
+        string scope = env["OPENAGENT_CHAT_OIDC_SCOPES"] ?? "openid profile email";
+        string client = env["OPENAGENT_CHAT_OIDC_CLIENT_ID"] ?? "";
+        string issuer = basic ? "" : Endpoint("OPENAGENT_CHAT_OIDC_ISSUER").OriginalString;
         if (!basic && (string.IsNullOrWhiteSpace(client) || !scope.Split(' ').Contains("openid")
             || issuer.Contains("/.well-known/"))) throw new InvalidOperationException("Invalid OIDC settings");
         return new(origin.GetLeftPart(UriPartial.Authority), router.AbsoluteUri.TrimEnd('/'), basic,
-            issuer, client, env["OIDC_CLIENT_SECRET"], scope);
+            issuer, client, env["OPENAGENT_CHAT_OIDC_CLIENT_SECRET"], scope);
     }
 }

@@ -52,15 +52,15 @@ async function startHost(env, dev = false) {
   return { base, advance }
 }
 
-async function setup(basic = false) {
+async function setup(prefix = '', mode = 'JwtBearer') {
   const provider = express()
   const router = express()
   const issuer = await listen(provider)
   const upstream = await listen(router)
   const { base, advance } = await startHost({
-    PUBLIC_ORIGIN: basic ? 'http://localhost:5173' : origin, ROUTER_URL: upstream,
-    DEV_BASIC: String(basic), OIDC_ISSUER: issuer, OIDC_CLIENT_ID: 'chat', OIDC_CLIENT_SECRET: 'server-secret',
-  }, basic)
+    OPENAGENT_CHAT_AUTH_MODE: mode, OPENAGENT_CHAT_PUBLIC_ORIGIN: origin, OPENAGENT_CHAT_ROUTER_URL: upstream + prefix,
+    ...(mode === 'JwtBearer' && { OPENAGENT_CHAT_OIDC_ISSUER: issuer, OPENAGENT_CHAT_OIDC_CLIENT_ID: 'chat', OPENAGENT_CHAT_OIDC_CLIENT_SECRET: 'server-secret' }),
+  })
   const call = (path, init = {}) => fetch(base + path, { headers, redirect: 'manual', ...init })
   const grants = []
   const revoked = []
@@ -126,11 +126,19 @@ async function setup(basic = false) {
 }
 
 describe('server', () => {
-  it('rejects insecure public origins, non-local HTTP issuers and production Basic', async () => {
-    const env = { PUBLIC_ORIGIN: origin, ROUTER_URL: 'http://router:5001', OIDC_ISSUER: 'https://sso.example', OIDC_CLIENT_ID: 'chat' }
-    await expect(startHost({ ...env, PUBLIC_ORIGIN: 'http://chat.example' })).rejects.toThrow(/Invalid/)
-    await expect(startHost({ ...env, OIDC_ISSUER: 'http://sso.example' })).rejects.toThrow(/Invalid/)
-    await expect(startHost({ ...env, DEV_BASIC: 'true' })).rejects.toThrow(/Invalid/)
+  it('rejects insecure public origins, non-local HTTP issuers and invalid Router URLs', async () => {
+    const env = { OPENAGENT_CHAT_AUTH_MODE: 'JwtBearer', OPENAGENT_CHAT_PUBLIC_ORIGIN: origin, OPENAGENT_CHAT_ROUTER_URL: 'http://router:5001', OPENAGENT_CHAT_OIDC_ISSUER: 'https://sso.example', OPENAGENT_CHAT_OIDC_CLIENT_ID: 'chat' }
+    await expect(startHost({ ...env, OPENAGENT_CHAT_AUTH_MODE: 'unknown' })).rejects.toThrow(/Invalid/)
+    await expect(startHost({ ...env, OPENAGENT_CHAT_PUBLIC_ORIGIN: 'http://chat.example' })).rejects.toThrow(/Invalid/)
+    await expect(startHost({ ...env, OPENAGENT_CHAT_OIDC_ISSUER: 'http://sso.example' })).rejects.toThrow(/Invalid/)
+    await expect(startHost({ ...env, OPENAGENT_CHAT_ROUTER_URL: 'https://router.example/api?token=x' })).rejects.toThrow(/Invalid/)
+  })
+
+  it('routes authenticated requests through the configured gateway prefix', async () => {
+    const { router, login, call } = await setup('/gateway/')
+    router.get('/gateway/ready', (req, res) => res.sendStatus(req.headers.authorization?.startsWith('Bearer ') ? 200 : 401))
+    const headers = await login()
+    expect((await call('/ready', { headers })).status).toBe(200)
   })
 
   it('binds a one-use callback to state, nonce, PKCE and the issuer signing key', async () => {
@@ -300,28 +308,27 @@ describe('server', () => {
     expect(revoked.status).toBe(404)
     expect(revoked.headers.get('cache-control')).toBe('no-store')
   })
-
-  it('keeps the local Basic credential in the server', async () => {
-    const { router, call } = await setup(true)
+  it('supports Basic without OIDC settings and keeps credentials on the server', async () => {
+    const { router, call } = await setup('', 'Basic')
     const expected = 'Basic ' + Buffer.from('dev:dev').toString('base64')
     router.get('/api/v1/agent/me', (req, res) => req.headers.authorization === expected
       ? res.json({ isAuthenticated: true, userId: 'dev', tenantId: 'local', roles: [], groups: [], audience: [], claims: { private: 'hidden' } }) : res.set('Retry-After', '30').sendStatus(401))
     router.get('/ready', (req, res) => res.sendStatus(req.headers.authorization === expected ? 200 : 401))
-    const local = { ...headers, origin: 'http://localhost:5173' }
+    expect((await (await call('/auth/session')).json()).mode).toBe('Basic')
     const denied = await call('/auth/login/password', {
-      method: 'POST', body: JSON.stringify({ username: 'dev', password: 'wrong' }), headers: { ...local, 'content-type': 'application/json' },
+      method: 'POST', body: JSON.stringify({ username: 'dev', password: 'wrong' }), headers: { ...headers, 'content-type': 'application/json' },
     })
     expect(denied.status).toBe(401)
     expect(denied.headers.get('retry-after')).toBe('30')
     expect(denied.headers.has('set-cookie')).toBe(false)
     const response = await call('/auth/login/password', {
-      method: 'POST', body: JSON.stringify({ username: 'dev', password: 'dev' }), headers: { ...local, 'content-type': 'application/json' },
+      method: 'POST', body: JSON.stringify({ username: 'dev', password: 'dev' }), headers: { ...headers, 'content-type': 'application/json' },
     })
     const result = await response.json()
     expect(result).toEqual({ mode: 'Basic', authenticated: true, csrf: expect.any(String),
       user: { userId: 'dev', tenantId: 'local', isAuthenticated: true, roles: [], groups: [], audience: [],
         canManageAgentRoles: false, username: null, email: null } })
     const cookie = response.headers.get('set-cookie').split(';')[0]
-    expect((await call('/ready', { headers: { ...local, cookie, 'x-csrf-token': result.csrf } })).status).toBe(200)
+    expect((await call('/ready', { headers: { ...headers, cookie, 'x-csrf-token': result.csrf } })).status).toBe(200)
   })
 })

@@ -19,9 +19,9 @@ cp .env.example .env.local
 pnpm dev
 ```
 
-开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。示例使用本机 Router 的开发密码入口，**请勿输入真实密码**。只有 `pnpm dev` 且入口为本机时才允许显式开启 `DEV_BASIC=true`。浏览器通过 `POST /auth/login/password` 登录。Chat 服务端通过 `GET /api/v1/agent/me` 校验 Basic 身份，登录响应只携带会话描述和工作台所需的用户字段。凭据仅保存在服务端会话。
+开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。将 http://localhost:5173/auth/callback 注册为 OIDC 回调地址。
 
-本地联调 SSO 时删除 `DEV_BASIC`，在 `.env.local` 填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `TLS_CERT`、`TLS_KEY` 文件路径及 `PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
+在 `.env.local` 设置登录模式。Basic 模式通过 Chat 的 `POST /auth/login/password` 验证账号，Chat 调用后端 `GET /api/v1/agent/me`，凭据仅保存在服务端会话。JwtBearer 模式需要填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `OPENAGENT_CHAT_TLS_CERT`、`OPENAGENT_CHAT_TLS_KEY` 文件路径及 `OPENAGENT_CHAT_PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
 
 ## SSO 和运行时配置
 
@@ -29,19 +29,20 @@ pnpm dev
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `PUBLIC_ORIGIN` | 浏览器访问的完整源，含非默认端口，不含路径。生产使用 HTTPS。开发默认 `http://localhost:5173` |
-| `ROUTER_URL` | Chat 服务端可达的固定 Router 基址，可含网关前缀。建议 HTTPS，HTTP 仅限可信内部网络。开发默认 `http://127.0.0.1:5001` |
-| `OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
-| `OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
-| `OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
-| `OIDC_SCOPES` | 空格分隔，默认 `openid profile email`，必须包含 `openid` |
-| `PORT` | 生产 HTTP 监听端口，默认 8080。开发使用 PUBLIC_ORIGIN 中的端口 |
+| `OPENAGENT_CHAT_AUTH_MODE` | 必填，与后端 `Authentication__Mode` 一致。`Basic` 显示密码表单，`JwtBearer` 显示企业登录入口。 |
+| `OPENAGENT_CHAT_PUBLIC_ORIGIN` | 浏览器访问的完整源，含非默认端口，不含路径。生产使用 HTTPS。开发默认 `http://localhost:5173` |
+| `OPENAGENT_CHAT_ROUTER_URL` | Chat 服务端可达的固定 Router 基址，可含网关前缀。建议 HTTPS，HTTP 仅限可信内部网络。开发默认 `http://127.0.0.1:5001` |
+| `OPENAGENT_CHAT_OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
+| `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
+| `OPENAGENT_CHAT_OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
+| `OPENAGENT_CHAT_OIDC_SCOPES` | 空格分隔，默认 `openid profile email`，必须包含 `openid` |
+| `OPENAGENT_CHAT_LISTEN_PORT` | 生产 HTTP 监听端口，默认 8080。开发使用 OPENAGENT_CHAT_PUBLIC_ORIGIN 中的端口 |
 
 ## 请求和会话
 
-- SPA 调用 `GET /auth/session` 获取登录模式、会话状态及已登录会话的 CSRF 随机值。浏览器只在内存中持有这个校验值。访问凭据、刷新凭据及 PKCE verifier 留在 Chat 服务端。首次加载会删除旧版标签页中遗留的认证数据。
+- SPA 调用 `GET /auth/session` 获取登录模式、会话状态及已登录会话的 CSRF 随机值。浏览器只在内存中持有这个校验值。访问凭据、刷新凭据及 PKCE verifier 留在 Chat 服务端。
 - `POST /auth/login` 创建有效期 5 分钟的一次性登录记录，返回 IdP 跳转地址。浏览器跳转到 IdP 后通过 `GET /auth/callback` 返回。Chat 服务端校验登录 Cookie、state、nonce 和 ID Token 签名等，成功后签发新的随机会话 ID。Cookie 使用 `__Host-` 前缀、HttpOnly、Secure、SameSite=Lax 和 Path=/。
-- 浏览器 API 需要 `X-OpenAgent-Request: 1`，写入还需 Origin 与 PUBLIC_ORIGIN 一致。已登录的代理请求和退出操作必须携带对应会话的 `X-CSRF-Token`。不开放跨域访问。回调与存活探针有独立入口。
+- 浏览器 API 需要 `X-OpenAgent-Request: 1`，写入还需 Origin 与 OPENAGENT_CHAT_PUBLIC_ORIGIN 一致。已登录的代理请求和退出操作必须携带对应会话的 `X-CSRF-Token`。不开放跨域访问。回调与存活探针有独立入口。
 - Chat 服务端仅转发 `/api/v1/agent/*`、`/api/v1/admin/*`、`/health`、`/ready` 和 `/health/report`。Router 用当前用户的 Access Token 判定身份、租户、角色及 ACL。前端继续通过 `/api/v1/agent/me` 读取身份。浏览器不能指定上游、覆盖认证头或指定租户。原来的 Engine 直连和依赖探测入口已移除。
 - 有刷新凭据时，下一个请求会在 Access Token 临近到期时触发续期。同一会话的并发请求共享刷新结果。已建立的 SSE 不受续期干扰。刷新失败或 Router 返回 401 时重新登录，403 保留会话。不重放聊天、上传等写请求。
 - `POST /auth/logout` 先删除会话并清理 Cookie，再按 IdP 支持情况尝试撤销 Refresh Token 和跳转到结束会话端点。跳转使用 client_id，部分 IdP 会显示退出确认页。下次登录请求带上 `prompt=login`。
@@ -59,19 +60,20 @@ docker build -t openagent-chat:local .
 生产环境示例 `.env.production` 如下。替换示例域名与客户端信息，密钥通过部署平台注入。容器内的 localhost 仅指向容器自身。
 
 ```dotenv
-PUBLIC_ORIGIN=https://chat.example.com
-ROUTER_URL=http://router:5001
-OIDC_ISSUER=https://sso.example.com/realms/openagent
-OIDC_CLIENT_ID=openagent-chat
-OIDC_SCOPES=openid profile email
+OPENAGENT_CHAT_AUTH_MODE=JwtBearer
+OPENAGENT_CHAT_PUBLIC_ORIGIN=https://chat.example.com
+OPENAGENT_CHAT_ROUTER_URL=http://router:5001
+OPENAGENT_CHAT_OIDC_ISSUER=https://sso.example.com/realms/openagent
+OPENAGENT_CHAT_OIDC_CLIENT_ID=openagent-chat
+OPENAGENT_CHAT_OIDC_SCOPES=openid profile email
 ```
 
 ```bash
-docker run --rm --env-file .env.production -e OIDC_CLIENT_SECRET \
+docker run --rm --env-file .env.production -e OPENAGENT_CHAT_OIDC_CLIENT_SECRET \
   --network openagent -p 127.0.0.1:8090:8080 openagent-chat:local
 ```
 
-示例假设 Router 已加入名为 `openagent` 的 Docker 网络。将入口的 HTTPS 流量全部转发到 `127.0.0.1:8090`，保留 Origin、Cookie、请求路径及查询参数。默认监听 8080，设置 PORT 可与现有容器网络对齐。入口不要记录回调查询串、Cookie 或认证头。禁用 API 缓存、SSE 缓冲和上传缓冲，按附件上限配置请求体大小及超时。以已有 TLS 站点中的 Nginx 为例
+示例假设 Router 已加入名为 `openagent` 的 Docker 网络。将入口的 HTTPS 流量全部转发到 `127.0.0.1:8090`，保留 Origin、Cookie、请求路径及查询参数。默认监听 8080，设置 OPENAGENT_CHAT_LISTEN_PORT 可与现有容器网络对齐。入口不要记录回调查询串、Cookie 或认证头。禁用 API 缓存、SSE 缓冲和上传缓冲，按附件上限配置请求体大小及超时。以已有 TLS 站点中的 Nginx 为例
 
 ```nginx
 location / {

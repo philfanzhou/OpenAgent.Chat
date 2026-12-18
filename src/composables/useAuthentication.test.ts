@@ -38,9 +38,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('server authentication', () => {
-  it('removes pre-migration credentials and starts SSO via the server', async () => {
-    sessionStorage.setItem('openagent.auth.access-token', 'legacy')
-    sessionStorage.setItem('openagent.auth.refresh-token', 'legacy')
+  it('starts SSO via the server', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(config))
       .mockResolvedValueOnce(Response.json({ url: 'https://sso.example/authorize' }))
     vi.stubGlobal('fetch', fetchMock)

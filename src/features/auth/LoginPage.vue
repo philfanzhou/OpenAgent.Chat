@@ -93,7 +93,7 @@ function submit(): void {
 
       <footer>
         <span>角色、Agent 访问权限和租户由服务端判定。</span>
-        <span v-if="isBasic">开发联调模式，请勿输入真实密码。</span>
+        <span v-if="isBasic">请使用后端配置的账号和密码。</span>
       </footer>
     </section>
   </main>
