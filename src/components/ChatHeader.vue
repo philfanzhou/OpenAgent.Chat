@@ -45,11 +45,6 @@ const agentDefaultModelLabel = computed(() => {
   const name = id ? props.llmProfiles.find(profile => profile.id === id)?.name || id : ''
   return name ? `Agent 默认模型 · ${name}` : 'Agent 默认模型'
 })
-function onCommand(command: string) {
-  if (command === 'refresh') emit('refresh-agents')
-  else if (command === 'theme') emit('toggle-theme')
-  else if (command.startsWith('runtime:')) emit('update:selectedRuntimeId', command.slice(8))
-}
 </script>
 
 <template>
@@ -66,8 +61,14 @@ function onCommand(command: string) {
         <el-option :label="agentDefaultModelLabel" value="" />
         <el-option v-for="profile in props.llmProfiles" :key="profile.id" :label="`${profile.name || profile.id} · ${profile.modelId}`" :value="profile.id" />
       </el-select>
-      <el-button circle class="secondary-action" :loading="props.refreshingAgents" aria-label="刷新 Agent 列表" title="刷新 Agent 列表" @click="emit('refresh-agents')">↻</el-button>
-      <el-button circle class="secondary-action" :aria-label="props.themeMode === 'dark' ? '切换浅色主题' : '切换深色主题'" title="切换主题" @click="emit('toggle-theme')">
+      <el-select class="agent-select runtime-select" aria-label="选择运行时" :model-value="props.selectedRuntimeId"
+        :empty-values="[null, undefined]" :title="props.runtimeProfiles.find(item => item.id === props.selectedRuntimeId)?.name || 'OpenCode'"
+        @update:model-value="emit('update:selectedRuntimeId', $event)">
+        <el-option label="OpenCode" value="" />
+        <el-option v-for="item in props.runtimeProfiles" :key="item.id" :label="item.name" :value="item.id" />
+      </el-select>
+      <el-button circle :loading="props.refreshingAgents" aria-label="刷新 Agent 和模型" title="刷新 Agent 和模型" @click="emit('refresh-agents')">↻</el-button>
+      <el-button circle :aria-label="props.themeMode === 'dark' ? '切换浅色主题' : '切换深色主题'" title="切换主题" @click="emit('toggle-theme')">
         <svg v-if="props.themeMode === 'dark'" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.4"/>
           <path d="M8 1.5v1.8M8 12.7v1.8M14.5 8h-1.8M3.3 8H1.5M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3M12.6 12.6l-1.3-1.3M4.7 4.7L3.4 3.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
@@ -76,17 +77,11 @@ function onCommand(command: string) {
           <path d="M13.5 9.2A5.6 5.6 0 0 1 6.8 2.5a5.6 5.6 0 1 0 6.7 6.7z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
         </svg>
       </el-button>
-      <el-dropdown trigger="click" @command="onCommand">
+      <el-dropdown v-if="$slots.shortcuts" trigger="click">
         <el-button class="more-trigger" circle aria-label="更多操作" title="更多操作">•••</el-button>
         <template #dropdown>
           <el-dropdown-menu>
             <slot name="shortcuts" />
-            <el-dropdown-item command="refresh" :disabled="props.refreshingAgents">刷新 Agent 和模型</el-dropdown-item>
-            <el-dropdown-item command="theme">切换{{ props.themeMode === 'dark' ? '浅色' : '深色' }}主题</el-dropdown-item>
-            <el-dropdown-item divided command="runtime:">{{ !props.selectedRuntimeId ? '✓ ' : '' }}运行时 · OpenCode</el-dropdown-item>
-            <el-dropdown-item v-for="item in props.runtimeProfiles" :key="item.id" :command="'runtime:' + item.id">
-              {{ props.selectedRuntimeId === item.id ? '✓ ' : '' }}运行时 · {{ item.name }}
-            </el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
