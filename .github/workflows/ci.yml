@@ -40,8 +40,8 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label org.opencontainers.image.licenses=MIT .
           docker run -d --name chat --health-interval=1s --health-retries=20 -p 127.0.0.1:8090:8080 \
-            -e PUBLIC_ORIGIN=https://chat.example -e ROUTER_URL=http://router:5001 \
-            -e OIDC_ISSUER=https://idp.example -e OIDC_CLIENT_ID=chat openagent-chat:ci
+            -e OPENAGENT_CHAT_AUTH_MODE=JwtBearer -e OPENAGENT_CHAT_PUBLIC_ORIGIN=https://chat.example -e OPENAGENT_CHAT_ROUTER_URL=http://router:5001 \
+            -e OPENAGENT_CHAT_OIDC_ISSUER=https://idp.example -e OPENAGENT_CHAT_OIDC_CLIENT_ID=chat openagent-chat:ci
           timeout 40 bash -c 'until [[ $(docker inspect -f "{{.State.Health.Status}}" chat) == healthy ]]; do sleep 1; done' || { docker logs chat; exit 1; }
           curl -fsS http://127.0.0.1:8090/ -o index.html.out
           grep -q 'id="app"' index.html.out
@@ -54,7 +54,14 @@ jobs:
       - if: github.event_name != 'pull_request'
         run: |
           docker tag openagent-chat:ci "openagent-chat:sha-$GITHUB_SHA"
-          docker save "openagent-chat:sha-$GITHUB_SHA" | gzip > openagent-chat.tar.gz
+          images=("openagent-chat:sha-$GITHUB_SHA")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+            docker tag openagent-chat:ci "openagent-chat:$version"
+            images+=("openagent-chat:$version")
+          fi
+          docker save "${images[@]}" | gzip > openagent-chat.tar.gz
           sha256sum openagent-chat.tar.gz > openagent-chat.tar.gz.sha256
       - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
@@ -92,6 +99,11 @@ jobs:
           fi
           docker tag "openagent-chat:sha-$GITHUB_SHA" "$image:$tag"
           docker push "$image:$tag"
+          # Match Engine and Router: only stable release tags advance latest.
+          if [[ "$GITHUB_REF_TYPE" == tag && "$tag" != *-* ]]; then
+            docker tag "$image:$tag" "$image:latest"
+            docker push "$image:latest"
+          fi
 
   release:
     name: Publish offline image archive

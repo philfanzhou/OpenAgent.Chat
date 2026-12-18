@@ -53,7 +53,7 @@ function modelName(id?: string | null) {
                 管理员
               </el-descriptions-item>
             </el-descriptions>
-            <el-alert v-if="authSession?.mode === 'Basic'" title="当前 Basic 模式使用内置开发账号，仅供 Development 联调。" type="warning" :closable="false" />
+            <el-alert v-if="authSession?.mode === 'Basic'" title="当前使用后端账号密码登录。" type="warning" :closable="false" />
             <el-alert v-else title="企业 SSO 提供登录身份。每个租户首位登录工作台的 SSO 用户自动获得角色管理权限。" type="info" :closable="false" />
             <div class="button-row"><el-button type="danger" plain @click="logout">退出登录并清理会话</el-button></div>
             <div class="button-row"><el-button @click="testHealth('/health')">测试 Live</el-button><el-button @click="testHealth('/ready')">测试 Ready</el-button></div>
