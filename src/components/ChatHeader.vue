@@ -76,7 +76,7 @@ const agentDefaultModelLabel = computed(() => {
       </el-select>
       <el-dropdown v-if="compact" trigger="click" @command="emit('update:selectedRuntimeId', $event)">
         <el-button circle :aria-label="'选择运行时，当前为 ' + runtimeName" :title="'运行时 · ' + runtimeName">
-          <WorkspaceIcon name="runtime" />
+          <WorkspaceIcon name="chip" />
         </el-button>
         <template #dropdown>
           <el-dropdown-menu>
