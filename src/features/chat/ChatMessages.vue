@@ -21,7 +21,7 @@ import { pendingResult } from './turns'
 import type { ConversationTurnDto, ToolApprovalDto } from '../../shared/contracts/wire'
 import PlanChecklist from './PlanChecklist.vue'
 
-const { InlineMarkdown, FilePreviewDialog, InlineHtmlReport, clearImagePreviewCache } = inject(chatFilePreview)!
+const { InlineMarkdown, FilePreviewDialog, InlineHtmlReport, InlineMedia, clearImagePreviewCache } = inject(chatFilePreview)!
 const props = defineProps<{
   canBranch?: boolean
   messages: ConversationMessage[]
@@ -239,6 +239,7 @@ onBeforeUnmount(() => {
 function isPreviewable(file: MessageFile): boolean {
   return Boolean(file.fileId) && (
     file.mediaType.startsWith('image/')
+    || file.mediaType.startsWith('audio/')
     || isTextPreview(file.mediaType)
     || isMarkdownFile(file.mediaType, file.fileName))
 }
@@ -484,6 +485,10 @@ defineExpose({ scrollToBottom, locateMessage })
 
         <div v-if="item.attachments?.inlineHtml.length" class="inline-html-list" data-inline-html>
           <InlineHtmlReport v-for="file in item.attachments.inlineHtml" :key="`inline-${file.fileId || file.fileName}`" :file="file" :conversation-id="conversationId" @download="emit('download', file)" />
+        </div>
+
+        <div v-if="item.attachments?.inlineMedia.length" class="inline-media-list" data-inline-media>
+          <InlineMedia v-for="file in item.attachments.inlineMedia" :key="`media-${file.fileId || file.fileName}`" :file="file" :conversation-id="conversationId" @download="emit('download', file)" />
         </div>
 
         <div v-if="item.attachments?.downloads.length" class="generated-files">

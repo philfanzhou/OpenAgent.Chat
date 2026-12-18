@@ -14,6 +14,7 @@ const loading = ref(true)
 const previewFailed = ref(false)
 const previewText = ref<string>()
 const previewImageUrl = ref<string>()
+const previewAudioUrl = ref<string>()
 const previewHtmlUrl = ref<string>()
 const previewIsMarkdown = computed(() => isMarkdownFile(props.file.mediaType, props.file.fileName))
 const previewIsHtml = computed(() => isHtmlFile(props.file.mediaType, props.file.fileName))
@@ -27,7 +28,11 @@ onMounted(async () => {
   const { signal } = controller
   try {
     const id = file.fileId!
-    if (file.mediaType.startsWith('image/') || previewIsHtml.value) {
+    if (file.mediaType.startsWith('audio/')) {
+      ownedUrl = await schedulePreview(() => api.loadFilePreview(id, conversationId, signal), signal)
+      if (signal.aborted) { URL.revokeObjectURL(ownedUrl); return }
+      previewAudioUrl.value = ownedUrl
+    } else if (file.mediaType.startsWith('image/') || previewIsHtml.value) {
       const existing = file.previewUrl ?? (previewIsHtml.value ? undefined : await cachedInlineImage(conversationId, id))
       if (!existing) {
         ownedUrl = await schedulePreview(() => api.loadFilePreview(id, conversationId, signal), signal)
@@ -60,6 +65,7 @@ onBeforeUnmount(() => {
     </template>
     <div v-loading="loading" class="file-preview-body">
       <img v-if="previewImageUrl" :src="previewImageUrl" :alt="file?.fileName" />
+      <audio v-else-if="previewAudioUrl" :src="previewAudioUrl" class="file-preview-audio" controls autoplay />
       <iframe
         v-else-if="previewHtmlUrl"
         :src="previewHtmlUrl"

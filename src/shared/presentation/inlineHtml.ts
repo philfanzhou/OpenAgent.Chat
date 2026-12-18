@@ -1,5 +1,6 @@
 import type { MessageFile } from './conversation'
 import { isHtmlFile } from './fileMedia'
+import { isInlineMediaFile } from './inlineMedia'
 
 type InlineHtmlCandidate = Pick<MessageFile, 'fileName' | 'mediaType'> & { fileId?: string }
 
@@ -31,13 +32,15 @@ export function clampInlineHtmlHeight(height: number): number {
   return Math.min(INLINE_HTML_MAX_HEIGHT, Math.max(INLINE_HTML_MIN_HEIGHT, Math.ceil(height)))
 }
 
-/** 把助手消息的文件分成「内联 HTML」与「可下载卡片」两组，HTML 不再重复出现在附件区。 */
+/** 把助手消息的文件分成「内联 HTML」「内联媒体（图片/音频）」与「可下载卡片」三组，内联的不再重复出现在附件区。 */
 export function partitionAssistantFiles<T extends InlineHtmlCandidate>(files?: readonly T[]) {
   const inlineHtml: T[] = []
+  const inlineMedia: T[] = []
   const downloads: T[] = []
   for (const file of files ?? []) {
     if (isInlineHtmlFile(file)) inlineHtml.push(file)
+    else if (isInlineMediaFile(file)) inlineMedia.push(file)
     else downloads.push(file)
   }
-  return { inlineHtml, downloads }
+  return { inlineHtml, inlineMedia, downloads }
 }
