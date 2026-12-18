@@ -1,7 +1,7 @@
 import { HEALTH_CHECK_CACHE_KEY } from '../../shared/sessionStorageKeys'
 
-export type CheckStatus = 'idle' | 'running' | 'ok' | 'warn' | 'error' | 'na'
-export type CheckGroup = 'services' | 'infrastructure' | 'data'
+export type CheckStatus = 'idle' | 'running' | 'ok' | 'warn' | 'error'
+export type CheckGroup = 'services' | 'data'
 
 export interface CheckItem {
   key: string
@@ -18,8 +18,6 @@ export interface HealthCheckCache {
   ranAt: string
   checks: CheckItem[]
 }
-
-export { HEALTH_CHECK_CACHE_KEY } from '../../shared/sessionStorageKeys'
 
 /** 读取上一次检测的缓存结果；缓存缺失或损坏时返回 null。 */
 export function loadHealthCheckCache(storage: Storage): HealthCheckCache | null {

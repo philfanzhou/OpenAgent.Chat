@@ -19,7 +19,7 @@ cp .env.example .env.local
 pnpm dev
 ```
 
-开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。示例使用本机 Router 的开发密码入口，**请勿输入真实密码**。只有 `pnpm dev` 且入口为本机时才允许显式开启 `DEV_BASIC=true`。浏览器通过 `POST /auth/login/password` 登录。Chat 服务端通过 `GET /api/v1/agent/me` 校验 Basic 身份，凭据仅保存在服务端会话。
+开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。示例使用本机 Router 的开发密码入口，**请勿输入真实密码**。只有 `pnpm dev` 且入口为本机时才允许显式开启 `DEV_BASIC=true`。浏览器通过 `POST /auth/login/password` 登录。Chat 服务端通过 `GET /api/v1/agent/me` 校验 Basic 身份，登录响应只携带会话描述和工作台所需的用户字段。凭据仅保存在服务端会话。
 
 本地联调 SSO 时删除 `DEV_BASIC`，在 `.env.local` 填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `TLS_CERT`、`TLS_KEY` 文件路径及 `PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
 

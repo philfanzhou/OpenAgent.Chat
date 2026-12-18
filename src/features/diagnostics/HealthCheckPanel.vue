@@ -21,7 +21,6 @@ const PENDING_CHECK_DETAIL = '待检测'
 
 const groupMeta: Record<CheckGroup, { label: string; eyebrow: string }> = {
   services: { label: '服务连接', eyebrow: 'SERVICES' },
-  infrastructure: { label: '基础设施', eyebrow: 'INFRASTRUCTURE' },
   data: { label: '数据与能力', eyebrow: 'DATA & CAPABILITIES' },
 }
 const groupOrder: CheckGroup[] = ['services', 'data']

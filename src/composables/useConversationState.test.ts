@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { api } from '../api'
-import type { ConversationRecord } from '../types'
-import { useConversationState } from './useConversationState'
-import { useConversationStreams } from './useConversationStreams'
+import { api } from '../features/conversations/api'
+import type { ConversationRecord } from '../shared/contracts/types'
+import { useConversationState } from '../features/conversations/useConversationState'
+import { useConversationStreams } from '../features/chat/useConversationStreams'
 
-vi.mock('../api', () => ({ api: { getConversation: vi.fn() } }))
+vi.mock('../features/conversations/api', () => ({ api: { getConversation: vi.fn() } }))
 
 const storageKey = 'openagent.chat.selected-conversation-id'
 

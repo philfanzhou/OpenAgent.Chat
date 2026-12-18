@@ -1,14 +1,13 @@
 import { useConversationDirectory } from './useConversationDirectory'
 import { computed, ref, shallowReactive, type Ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import type { api as conversationsApi } from './api'
+import { api } from './api'
 import { randomUuid } from '../../shared/browserCrypto'
 import { mergeConversationRecords, replaceConversationRecord, selectionMatchesConversation } from './conversationCollection'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { summarizeConversationUsage } from '../../shared/presentation/tokenUsage'
 import type { ConversationRecord } from '../../shared/contracts/types'
-
-const selectedConversationStorageKey = 'openagent.chat.selected-conversation-id'
+import { SELECTED_CONVERSATION_KEY } from '../../shared/sessionStorageKeys'
 
 export interface ConversationStateOptions {
   selectedAgentId: Ref<string>
@@ -28,7 +27,7 @@ export interface ConversationStateOptions {
  * Conversation list state: tracks the conversation collection, selection and
  * loading status, and exposes refresh, select and delete actions.
  */
-export function useConversationState(options: ConversationStateOptions, api: typeof conversationsApi) {
+export function useConversationState(options: ConversationStateOptions) {
   const conversations = ref<ConversationRecord[]>([])
   const selectedConversation = ref<ConversationRecord | null>(null)
   const conversationDetailRequests = shallowReactive(new Map<string, string>())
@@ -66,7 +65,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
     conversations.value = replaceConversationRecord(conversations.value, detail, previousConversationId)
     if (selectionMatches) {
       selectedConversation.value = detail
-      sessionStorage.setItem(selectedConversationStorageKey, detail.conversationId)
+      sessionStorage.setItem(SELECTED_CONVERSATION_KEY, detail.conversationId)
     }
   }
 
@@ -94,7 +93,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
 
   async function restoreSelectedConversation(): Promise<void> {
     if (selectedConversation.value) return
-    const storedConversationId = sessionStorage.getItem(selectedConversationStorageKey)
+    const storedConversationId = sessionStorage.getItem(SELECTED_CONVERSATION_KEY)
     if (!storedConversationId) return
     const stored = conversations.value.find(item => item.conversationId === storedConversationId)
     if (stored) {
@@ -103,7 +102,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
       try {
         const detail = await api.getConversation(storedConversationId)
         await hydrateApprovals(detail)
-        if (selectedConversation.value || sessionStorage.getItem(selectedConversationStorageKey) !== storedConversationId) return
+        if (selectedConversation.value || sessionStorage.getItem(SELECTED_CONVERSATION_KEY) !== storedConversationId) return
         selectedConversation.value = detail
         options.selectedAgentId.value = detail.agentId || options.selectedAgentId.value
         replaceConversation(detail)
@@ -116,7 +115,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
 
   async function selectConversation(item: ConversationRecord): Promise<void> {
     selectedConversation.value = item
-    sessionStorage.setItem(selectedConversationStorageKey, item.conversationId)
+    sessionStorage.setItem(SELECTED_CONVERSATION_KEY, item.conversationId)
     options.selectedAgentId.value = item.agentId || options.selectedAgentId.value
     if (options.streams.isStreaming(item.conversationId) || (item.messages?.length && item.status !== 'Running')) {
       if (!item.approvals) await hydrateApprovals(item)
@@ -144,7 +143,7 @@ export function useConversationState(options: ConversationStateOptions, api: typ
 
   function clearSelectedConversation(): void {
     selectedConversation.value = null
-    sessionStorage.removeItem(selectedConversationStorageKey)
+    sessionStorage.removeItem(SELECTED_CONVERSATION_KEY)
   }
 
   async function deleteConversation(item: ConversationRecord): Promise<void> {

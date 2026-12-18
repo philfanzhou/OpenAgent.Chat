@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { describe, expect, it } from 'vitest'
-import { useConversationStreams } from './useConversationStreams'
+import { useConversationStreams } from '../features/chat/useConversationStreams'
 
 function requestIds(...values: string[]): () => string {
   return () => values.shift() || 'unexpected-request'

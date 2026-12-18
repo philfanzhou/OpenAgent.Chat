@@ -1,11 +1,14 @@
-import { api, makeLocalConversation } from '../api'
+import { SELECTED_CONVERSATION_KEY } from '../shared/sessionStorageKeys'
+import { api as chatApi } from '../features/chat/api'
+import { api as conversations, makeLocalConversation } from '../features/conversations/api'
 import { useChatStreaming as createStream, type ChatStreamingOptions } from '../features/chat/useChatStreaming'
 import { mergeOptimisticUserMessages } from '../features/conversations/conversationCollection'
 import { toMessageFile } from '../features/files/useFileHandling'
 
 export function useChatStreaming(options: ChatStreamingOptions) {
   return createStream(options, {
-    api, makeLocalConversation, mergeOptimisticUserMessages, toMessageFile,
-    rememberSelection: id => sessionStorage.setItem('openagent.chat.selected-conversation-id', id),
+    api: { ...chatApi, getConversation: conversations.getConversation, listApprovals: conversations.listApprovals },
+    makeLocalConversation, mergeOptimisticUserMessages, toMessageFile,
+    rememberSelection: id => sessionStorage.setItem(SELECTED_CONVERSATION_KEY, id),
   })
 }

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { cachedInlineImage } from '../markdownAssets'
+import { cachedInlineImage } from '../features/files/markdownAssets'
 import { api } from '../features/files/api'
 import { schedulePreview } from '../features/files/previewQueue'
-import { isHtmlFile, isMarkdownFile } from '../composables/useFileHandling'
-import { formatFileSize } from '../messagePresentation'
-import type { MessageFile } from '../types'
+import { isHtmlFile, isMarkdownFile } from '../features/files/useFileHandling'
+import { formatFileSize } from '../features/chat/messagePresentation'
+import type { MessageFile } from '../shared/contracts/types'
 import InlineMarkdown from './InlineMarkdown.vue'
 
 const props = defineProps<{ file: MessageFile; conversationId: string; files: MessageFile[]; imageSignal: AbortSignal }>()

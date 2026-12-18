@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sanitizeReturnHash, WORKSPACE_HASH } from './auth'
+import { sanitizeReturnHash, WORKSPACE_HASH } from './features/auth/auth'
 
 describe('authentication flow', () => {
   it('rejects external and authentication return routes', () => {

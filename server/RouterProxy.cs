@@ -8,12 +8,12 @@ internal sealed class RouterProxy(Settings config, HttpClient client)
         "Content-Encoding", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified", "Retry-After",
         "X-Trace-Id", "X-OpenAgent-Selected-Agent-Id"];
 
-    public async Task<IResult> ForwardAsync(HttpContext ctx, Session? session, string? authorization)
+    public async Task<IResult> ForwardAsync(HttpContext ctx, string? authorization, Func<Task<bool>>? invalidateAsync)
     {
         var request = ctx.Request;
         string target = ctx.Features.Get<IHttpRequestFeature>()!.RawTarget;
         string path = target.Split('?')[0];
-        if (session == null)
+        if (authorization == null)
         {
             if (!path.StartsWith("/api/v1/share/", StringComparison.Ordinal) ||
                 !Guid.TryParseExact(path["/api/v1/share/".Length..], "D", out _)) return Results.NotFound();
@@ -40,17 +40,8 @@ internal sealed class RouterProxy(Settings config, HttpClient client)
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
         using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        if (session != null && (int)response.StatusCode == 401)
-        {
-            await session.Gate.WaitAsync(ctx.RequestAborted);
-            try
-            {
-                if (session.Authorization != authorization)
-                    return Results.Conflict(new { title = "登录凭据已更新，请重试本次操作。" });
-                session.Invalid = true;
-            }
-            finally { session.Gate.Release(); }
-        }
+        if ((int)response.StatusCode == 401 && invalidateAsync != null && !await invalidateAsync())
+            return Results.Conflict(new { title = "登录凭据已更新，请重试本次操作。" });
         ctx.Response.StatusCode = (int)response.StatusCode;
         ctx.Response.Headers["X-Accel-Buffering"] = "no";
         foreach (var name in ResponseHeaders)

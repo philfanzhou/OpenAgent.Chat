@@ -1,6 +1,7 @@
 import { ElMessage } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import { api } from '../features/agents/api'
+import { api as diagnostics } from '../features/diagnostics/api'
 import { createDefaultMcp, useMcpSettings } from '../features/mcp/useMcpSettings'
 import { createDefaultLlm, useModelSettings } from '../features/models/useModelSettings'
 import { createDefaultRag, useRagSettings } from '../features/rag/useRagSettings'
@@ -190,6 +191,15 @@ export function useSettings(options: SettingsOptions) {
     await Promise.all([loadLlmProfiles(), createAgent(), mcp.loadMcpProfiles(), skill.loadSkillCatalog(), rag.loadRagInstances()])
   }
 
+  async function testHealth(path: '/health' | '/ready'): Promise<void> {
+    try {
+      await diagnostics.health(path)
+      ElMessage.success(path === '/health' ? 'Live 健康检查通过' : 'Ready 健康检查通过')
+    } catch (error) {
+      options.notifyError(error)
+    }
+  }
+
   function resetSettings(): void {
     runtimeSettings.reset()
     handleAgentChange()
@@ -208,6 +218,7 @@ export function useSettings(options: SettingsOptions) {
 
   return {
     runtimeSettings,
+    testHealth,
     showSettings,
     activeSettings,
     refreshingAgents,

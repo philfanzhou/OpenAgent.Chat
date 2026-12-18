@@ -6,8 +6,8 @@ export const api = {
     return request<AuthSession>('/auth/session')
   },
 
-  passwordLogin(username: string, password: string): Promise<AuthSession> {
-    return request<AuthSession>('/auth/login/password', jsonInit('POST', { username, password }))
+  passwordLogin(username: string, password: string): Promise<AuthSession & { user: CurrentUserContext }> {
+    return request('/auth/login/password', jsonInit('POST', { username, password }))
   },
 
   beginLogin(): Promise<{ url: string }> {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { mergeConversationRecords, mergeOptimisticUserMessages, replaceConversationRecord, selectionMatchesConversation } from './conversationCollection'
-import type { ContextSummary, ConversationMessage, ConversationRecord } from './types'
+import { mergeConversationRecords, mergeOptimisticUserMessages, replaceConversationRecord, selectionMatchesConversation } from './features/conversations/conversationCollection'
+import type { ContextSummary, ConversationMessage, ConversationRecord } from './shared/contracts/types'
 
 function conversation(conversationId: string, status: ConversationRecord['status'], messages?: ConversationMessage[]): ConversationRecord {
   return {

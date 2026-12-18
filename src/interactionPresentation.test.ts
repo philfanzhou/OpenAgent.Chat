@@ -8,8 +8,8 @@ import {
   interactionStatusTagType,
   prettyInteractionPayload,
   toolCategory,
-} from './interactionPresentation'
-import type { LlmInteractionRecord } from './types'
+} from './features/diagnostics/interactionPresentation'
+import type { LlmInteractionRecord } from './shared/contracts/types'
 
 function record(interactionId: string): LlmInteractionRecord {
   return {

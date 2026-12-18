@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from './shared/presentation/markdown'
-import { appendStreamingReasoning, appendStreamingTool, buildConversationTimeline, buildDisplayMessages, fileLabel, formatFileSize, mergeAssistantSnapshot, parseToolArguments, toolPresentation } from './messagePresentation'
-import type { ContextSummary, ConversationMessage } from './types'
+import { appendStreamingReasoning, appendStreamingTool, buildConversationTimeline, buildDisplayMessages, fileLabel, formatFileSize, mergeAssistantSnapshot, parseToolArguments, toolPresentation } from './features/chat/messagePresentation'
+import type { ContextSummary, ConversationMessage } from './shared/contracts/types'
 
 describe('message presentation', () => {
   it('keeps live reasoning split around an interleaved tool call', () => {

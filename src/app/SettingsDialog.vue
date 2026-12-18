@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { api } from '../api'
+import { api as agentsApi } from '../features/agents/api'
+import { api as authApi } from '../features/auth/api'
+import { api as conversationsApi } from '../features/conversations/api'
 import WorkspaceIcon from '../shared/WorkspaceIcon.vue'
 import { computed, ref } from 'vue'
 import AgentEditor from '../features/agents/AgentEditor.vue'
@@ -14,7 +16,7 @@ import SkillSettingsEditors from '../features/skills/SkillSettingsEditors.vue'
 import SkillAgentPicker from '../features/skills/SkillAgentPicker.vue'
 import RagSettingsPanel from '../features/rag/RagSettingsPanel.vue'
 import RagSettingsEditors from '../features/rag/RagSettingsEditors.vue'
-import HealthCheckPanel from '../components/HealthCheckPanel.vue'
+import HealthCheckPanel from '../features/diagnostics/HealthCheckPanel.vue'
 import RoleAccessPanel from '../features/role-access/RoleAccessPanel.vue'
 import type { SettingsDialogContext } from './settings.types'
 const props = defineProps<{ context: SettingsDialogContext }>()
@@ -60,7 +62,7 @@ function modelName(id?: string | null) {
         <el-tab-pane label="健康检查" name="health" lazy>
           <template #label><WorkspaceIcon name="pulse" />健康检查</template>
           <section class="settings-section">
-            <HealthCheckPanel :get-current-user="api.getCurrentUser" :list-agents="api.listAgents" :list-conversations="api.listConversations" />
+            <HealthCheckPanel :get-current-user="authApi.getCurrentUser" :list-agents="agentsApi.listAgents" :list-conversations="conversationsApi.listConversations" />
           </section>
         </el-tab-pane>
         <el-tab-pane label="Runtime 配置" name="runtime">

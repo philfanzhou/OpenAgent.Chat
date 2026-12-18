@@ -1,5 +1,4 @@
 import { ref, type Ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { ApiError, AUTH_FAILURE_EVENT, setSessionContext } from '../../shared/api/http'
 import { HEALTH_CHECK_CACHE_KEY } from '../../shared/sessionStorageKeys'
 import { api } from './api'
@@ -7,7 +6,6 @@ import { clearLegacyAuth, LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from 
 import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
 
 export interface AuthenticationOptions {
-  health: (path: '/health' | '/ready') => Promise<void>
   currentUser: Ref<CurrentUserContext | null>
   loadWorkspace: () => Promise<void>
   resetWorkspace: () => void
@@ -25,6 +23,7 @@ export function useAuthentication(options: AuthenticationOptions) {
   const authView = ref<'restoring' | 'login' | 'workspace' | 'forbidden'>('restoring')
   const authError = ref('')
   const authReason = ref('')
+  let loggingOut = false
   let returnHash = sanitizeReturnHash(window.location.hash)
 
   function replaceHash(hash: string): void {
@@ -33,7 +32,7 @@ export function useAuthentication(options: AuthenticationOptions) {
 
   function showLogin(reason = ''): void {
     if (authView.value === 'workspace') returnHash = sanitizeReturnHash(window.location.hash)
-    void options.cancelStreams('logout')
+    if (!loggingOut) void options.cancelStreams('logout')
     setSessionContext()
     sessionStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
     if (authSession.value) authSession.value = { mode: authSession.value.mode, authenticated: false }
@@ -46,11 +45,11 @@ export function useAuthentication(options: AuthenticationOptions) {
     replaceHash(LOGIN_HASH)
   }
 
-  async function establishSession(config: AuthSession): Promise<void> {
+  async function establishSession(config: AuthSession, verifiedUser?: CurrentUserContext): Promise<void> {
     if (!config.authenticated || !config.csrf) throw new Error('登录会话无效')
     authSession.value = config
     setSessionContext(config.csrf)
-    const user = await api.getCurrentUser()
+    const user = verifiedUser ?? await api.getCurrentUser()
     if (!user.isAuthenticated) throw new Error('服务端未建立已认证身份')
     const previous = options.currentUser.value
     if (previous && (previous.tenantId !== user.tenantId || previous.userId !== user.userId)) {
@@ -73,9 +72,11 @@ export function useAuthentication(options: AuthenticationOptions) {
     authError.value = ''
     try {
       const config = await api.getSession()
-      authSession.value = config
       if (config.authenticated) await establishSession(config)
-      else showLogin()
+      else {
+        authSession.value = config
+        showLogin()
+      }
     } catch (error) {
       if (error instanceof ApiError && [401, 403].includes(error.status) && authSession.value) return
       authSession.value = null
@@ -91,7 +92,8 @@ export function useAuthentication(options: AuthenticationOptions) {
     authLoading.value = true
     authError.value = ''
     try {
-      await establishSession(await api.passwordLogin(credentials.username, credentials.password))
+      const { user, ...session } = await api.passwordLogin(credentials.username, credentials.password)
+      await establishSession(session, user)
     } catch {
       authError.value = '登录失败，请检查开发服务和账号后重试。'
     } finally {
@@ -132,8 +134,10 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
 
   async function logout(): Promise<void> {
-    await options.cancelStreams('logout')
+    if (loggingOut) return
+    loggingOut = true
     try {
+      await options.cancelStreams('logout')
       const { url } = await api.logout()
       showLogin('已退出工作台。')
       returnHash = WORKSPACE_HASH
@@ -142,15 +146,8 @@ export function useAuthentication(options: AuthenticationOptions) {
       if (!(error instanceof ApiError && error.status === 401)) {
         options.notifyError(new Error('退出未完成，请重试。'))
       }
-    }
-  }
-
-  async function testHealth(path: '/health' | '/ready'): Promise<void> {
-    try {
-      await options.health(path)
-      ElMessage.success(path === '/health' ? 'Live 健康检查通过' : 'Ready 健康检查通过')
-    } catch (error) {
-      options.notifyError(error)
+    } finally {
+      loggingOut = false
     }
   }
 
@@ -173,6 +170,6 @@ export function useAuthentication(options: AuthenticationOptions) {
   return {
     statusText, authSession, authLoading, authView, authError, authReason,
     loginWithPassword, loginWithOidc, returnToWorkspace, detectAuthentication,
-    logout, testHealth, initializeAuthentication, disposeAuthentication,
+    logout, initializeAuthentication, disposeAuthentication,
   }
 }

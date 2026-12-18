@@ -1,13 +1,20 @@
 <script setup lang="ts">
+import { useTemplateRef } from 'vue'
 import ResourceCatalog from '../../shared/ResourceCatalog.vue'
 import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import type { useSkillSettings } from './useSkillSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useSkillSettings> }>()
-const { skillCatalog, agents, uploadingSkill, skillPackageInput, loadSkillCatalog, chooseSkillPackage, openSkillTextEditor, editSkill, uploadSkillPackage, deleteSkillCatalog } = props.context
+const { skillCatalog, agents, uploadingSkill, loadSkillCatalog, setUploadGroup, openSkillTextEditor, editSkill, uploadSkillPackage, deleteSkillCatalog } = props.context
+const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
+
+function chooseSkillPackage(agentId?: string) {
+  setUploadGroup(agentId)
+  packageInput.value?.click()
+}
 </script>
 <template>
-  <input ref="skillPackageInput" type="file" hidden accept=".zip,.md" @change="uploadSkillPackage" />
+  <input ref="packageInput" type="file" hidden accept=".zip,.md" @change="uploadSkillPackage" />
   <ResourceCatalog kind="Skill" :items="skillCatalog" :agents="agents" :item-key="item => item.skillId"
     :detail="item => item.description || ''" :source-file="item => item.packageFileName || ''" @refresh="loadSkillCatalog">
     <template #content="{ item }">{{ item.resourceCount ?? 0 }} 个资源 · {{ item.enabled ? '已启用' : '已停用' }}</template>

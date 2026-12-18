@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildConversationTimeline, buildDisplayMessages, mergeAssistantSnapshot, parsePlanSnapshot } from './messagePresentation'
-import type { ContextSummary, ConversationMessage } from './types'
+import { buildConversationTimeline, buildDisplayMessages, mergeAssistantSnapshot, parsePlanSnapshot } from './features/chat/messagePresentation'
+import type { ContextSummary, ConversationMessage } from './shared/contracts/types'
 
 function message(partial: Partial<ConversationMessage> & { role: ConversationMessage['role'] }): ConversationMessage {
   return {

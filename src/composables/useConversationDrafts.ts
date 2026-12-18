@@ -1,6 +1,7 @@
+import type { PendingFile } from '../shared/presentation/pendingFile'
 import type { ReplySource } from '../shared/presentation/reply'
 import { watch, type Ref } from 'vue'
-import type { ConversationRecord, ModelChoice, PendingFile, RuntimeProfile } from '../types'
+import type { ConversationRecord, ModelChoice, RuntimeProfile } from '../shared/contracts/types'
 import { resolveConversationModelProfile } from '../features/models/conversationModelProfile'
 
 interface Draft {

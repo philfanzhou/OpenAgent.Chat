@@ -119,20 +119,19 @@ export function useMcpSettings(options: SettingsOptions) {
   async function openMcpPicker(): Promise<void> {
     loadingMcpPicker.value = true
     try {
-      mcpServers.value = await api.listMcpProfiles()
-      showMcpPicker.value = true
-    } catch (error) {
-      options.notifyError(error)
+      if (await loadMcpProfiles()) showMcpPicker.value = true
     } finally {
       loadingMcpPicker.value = false
     }
   }
 
-  async function loadMcpProfiles(): Promise<void> {
+  async function loadMcpProfiles(): Promise<boolean> {
     try {
       mcpServers.value = await api.listMcpProfiles()
+      return true
     } catch (error) {
       options.notifyError(error)
+      return false
     }
   }
 

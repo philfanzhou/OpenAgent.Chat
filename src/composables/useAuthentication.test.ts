@@ -1,23 +1,13 @@
+import { MemoryStorage } from '../test-utils/memoryStorage'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { getTenantId, AUTH_FAILURE_EVENT, setSessionContext } from '../shared/api/http'
-import { useAuthentication } from './useAuthentication'
+import { useAuthentication } from '../features/auth/useAuthentication'
 import type { AuthSession, CurrentUserContext } from '../shared/contracts/types'
-
-vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn() } }))
 
 const config: AuthSession = { mode: 'JwtBearer', authenticated: false }
 const session = { ...config, authenticated: true, csrf: 'csrf-value' }
 const user = { isAuthenticated: true, userId: 'admin', tenantId: 'tenant-1' }
-
-function storage(): Storage {
-  const values = new Map<string, string>()
-  return {
-    get length() { return values.size }, clear: () => values.clear(),
-    getItem: key => values.get(key) ?? null, key: index => [...values.keys()][index] ?? null,
-    setItem: (key, value) => { values.set(key, value) }, removeItem: key => { values.delete(key) },
-  }
-}
 
 function authentication() {
   const options = {
@@ -30,8 +20,8 @@ function authentication() {
 
 beforeEach(() => {
   setSessionContext()
-  vi.stubGlobal('localStorage', storage())
-  vi.stubGlobal('sessionStorage', storage())
+  vi.stubGlobal('localStorage', new MemoryStorage())
+  vi.stubGlobal('sessionStorage', new MemoryStorage())
   vi.stubGlobal('document', { title: 'OpenAgent' })
   const location = { pathname: '/', hash: '', search: '', assign: vi.fn() }
   const events = new EventTarget()
@@ -80,9 +70,11 @@ describe('server authentication', () => {
     expect(state.authView.value).toBe('forbidden')
     expect(options.currentUser.value).toEqual(user)
     state.returnToWorkspace()
-    await state.logout()
+    await Promise.all([state.logout(), state.logout()])
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/auth/logout')).toHaveLength(1)
     expect(fetchMock).toHaveBeenLastCalledWith('/auth/logout', expect.objectContaining({ method: 'POST' }))
     expect(options.cancelStreams).toHaveBeenCalledWith('logout')
+    expect(options.cancelStreams).toHaveBeenCalledTimes(1)
     expect(options.currentUser.value).toBeNull()
     expect(getTenantId()).toBe('')
     expect(state.authView.value).toBe('login')
@@ -102,11 +94,13 @@ describe('server authentication', () => {
 
   it('only uses the Basic login endpoint when enabled and receives a session description', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ ...config, mode: 'Basic' }))
-      .mockResolvedValueOnce(Response.json({ ...session, mode: 'Basic' })).mockResolvedValueOnce(Response.json(user))
+      .mockResolvedValueOnce(Response.json({ ...session, mode: 'Basic', user }))
     vi.stubGlobal('fetch', fetchMock)
     const { state } = authentication()
     await state.initializeAuthentication()
-    await state.loginWithPassword({ username: 'user', password: 'dev' })
+    await state.loginWithPassword({ username: user.userId, password: 'dev' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(getTenantId()).toBe(user.tenantId)
     expect(state.authView.value).toBe('workspace')
     expect(sessionStorage.length).toBe(0)
     expect(localStorage.length).toBe(0)

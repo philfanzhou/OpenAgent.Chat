@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { api } from './api'
+import { api as agentsApi } from './features/agents/api'
+import { api as conversationsApi } from './features/conversations/api'
+import { api as modelsApi } from './features/models/api'
 import { chatFilePreview } from './features/chat/filePreview'
 import ChatHeader from './components/ChatHeader.vue'
 import ContextOverview from './features/chat/ContextOverview.vue'
@@ -10,28 +12,28 @@ import TurnDetail from './features/chat/TurnDetail.vue'
 import type { ConversationRecordDto } from './shared/contracts/wire'
 import { useMessageBranches } from './composables/useMessageBranches'
 import { actionNames } from './features/conversations/branch'
-import ChatMessages from './components/ChatMessages.vue'
-import ChatSidebar from './components/ChatSidebar.vue'
-import MessageComposer from './components/MessageComposer.vue'
+import ChatMessages from './features/chat/ChatMessages.vue'
+import ChatSidebar from './features/conversations/ChatSidebar.vue'
+import MessageComposer from './features/chat/MessageComposer.vue'
 import { useWorkspacePage } from './app/useWorkspacePage'
 import { appendReference } from './features/files/drafts'
 import type { CatalogItem } from './features/files/types'
 import { useTaskBadge } from './app/useTaskBadge'
 import { taskOrigin, type ChatTask } from './features/chat/tasks'
-import { useAuthentication } from './composables/useAuthentication'
+import { useAuthentication } from './features/auth/useAuthentication'
 import { useChatStreaming } from './composables/useChatStreaming'
-import { useConversationState } from './composables/useConversationState'
+import { useConversationState } from './features/conversations/useConversationState'
 import { useConversationDrafts } from './composables/useConversationDrafts'
-import { useConversationStreams } from './composables/useConversationStreams'
-import { useFileHandling } from './composables/useFileHandling'
+import { useConversationStreams } from './features/chat/useConversationStreams'
+import { useFileHandling } from './features/files/useFileHandling'
 import { usePanelLayout } from './app/usePanelLayout'
-import { useSettings } from './composables/useSettings'
-import { buildDisplayMessages } from './messagePresentation'
+import { useSettings } from './app/useSettings'
+import { buildDisplayMessages } from './features/chat/messagePresentation'
 import { shouldFallbackAgentSelection } from './shared/agentSelection'
 import { resolveAgentDefaultModel } from './shared/agentDefaultModel'
 import { errorMessage } from './shared/errorMessage'
-import { formatCacheHitRate, formatTokenCount } from './tokenUsage'
-import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './types'
+import { formatCacheHitRate, formatTokenCount } from './shared/presentation/tokenUsage'
+import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './shared/contracts/types'
 
 import InlineMarkdown from './components/InlineMarkdown.vue'
 import InlineHtmlReport from './components/InlineHtmlReport.vue'
@@ -49,13 +51,13 @@ let controls: Promise<void> | undefined
 function prepareControls() {
   return controls ??= import('./app/dialogControls').then(module => module.installDialogControls(app))
 }
-const LoginPage = defineAsyncComponent(() => import('./components/LoginPage.vue'))
+const LoginPage = defineAsyncComponent(() => import('./features/auth/LoginPage.vue'))
 const SettingsDialog = defineAsyncComponent(async () => {
   const [dialog] = await Promise.all([import('./app/SettingsDialog.vue'), prepareControls()])
   return dialog
 })
 const InteractionDebugDialog = defineAsyncComponent(async () => {
-  const [dialog] = await Promise.all([import('./components/InteractionDebugDialog.vue'), prepareControls()])
+  const [dialog] = await Promise.all([import('./features/diagnostics/InteractionDebugDialog.vue'), prepareControls()])
   return dialog
 })
 
@@ -99,7 +101,6 @@ const {
   returnToWorkspace,
   detectAuthentication,
   logout,
-  testHealth,
   initializeAuthentication,
   disposeAuthentication,
 } = authentication
@@ -137,9 +138,7 @@ const settingsDialogContext = {
   authSession,
   currentUser,
   agents,
-  selectedAgentId,
   logout,
-  testHealth,
 }
 
 const files = useFileHandling({
@@ -267,7 +266,7 @@ async function locateFile(item: CatalogItem) {
   const request = ++locating
   try {
     const record = conversations.value.find(c => c.conversationId === item.conversationId)
-      ?? await api.getConversation(item.conversationId)
+      ?? await conversationsApi.getConversation(item.conversationId)
     if (request !== locating || page.value !== 'files') return
     returnToChat()
     if (selectedConversation.value?.conversationId !== item.conversationId) await selectConversation(record)
@@ -295,7 +294,7 @@ async function locateTask(task: ChatTask) {
   try {
     const active = conversations.value.find(record => record.conversationId === task.conversationId)
     const record = active && conversationStreams.isStreaming(task.conversationId)
-      ? active : await api.getConversation(task.conversationId)
+      ? active : await conversationsApi.getConversation(task.conversationId)
     if (page.value !== 'tasks' || locating !== request) return
     const input = taskOrigin(task, record)
     if (!input) return ElMessage.info('该轮次还没有可定位的原消息')
@@ -341,8 +340,8 @@ async function decideApproval(approval: ToolApprovalDto, decision: 'approve' | '
   deciding.add(approval.approvalId)
   try {
     const updated = decision === 'approve'
-      ? await api.approveApproval(conversation.conversationId, approval.approvalId)
-      : await api.denyApproval(conversation.conversationId, approval.approvalId)
+      ? await conversationsApi.approveApproval(conversation.conversationId, approval.approvalId)
+      : await conversationsApi.denyApproval(conversation.conversationId, approval.approvalId)
     const index = conversation.approvals?.findIndex(item => item.approvalId === updated.approvalId) ?? -1
     if (index >= 0 && conversation.approvals) conversation.approvals[index] = updated
   } catch (error) {
@@ -418,7 +417,7 @@ function resetWorkspace(): void {
 
 async function loadChoices(): Promise<void> {
   const version = workspaceVersion
-  const catalog = await api.availableModels()
+  const catalog = await modelsApi.availableModels()
   if (version !== workspaceVersion) return
   if (!modelChoices.value.length && !selectedConversation.value && !selectedLlmProfileId.value) {
     selectedLlmProfileId.value = resolveAgentDefaultModel(selectedAgent.value, catalog.models) ?? catalog.models[0]?.id ?? ''
@@ -441,7 +440,7 @@ async function loadWorkspace(): Promise<void> {
   workspaceLoading.value = true
   try {
     const [agentResult, llmResult] = await Promise.allSettled([
-      api.listAgents(),
+      agentsApi.listAgents(),
       loadChoices(),
       refreshConversations(),
     ])

@@ -1,11 +1,8 @@
 import { schedulePreview } from './previewQueue'
-export { extractImageRefs, rewriteMarkdownImages } from '../../shared/presentation/markdownImages'
 import { api } from './api'
 import type { MessageFile } from '../../shared/presentation/conversation'
 
 import { isSelfContainedImageRef } from '../../shared/presentation/markdownImages'
-export { isSelfContainedImageRef } from '../../shared/presentation/markdownImages'
-
 
 /**
  * 以 baseKey 的父目录为基准解析相对引用，得到对象键。

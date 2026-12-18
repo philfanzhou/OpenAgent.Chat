@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -13,7 +12,6 @@ internal sealed class Session
     public string? Subject;
     public DateTimeOffset Expires = DateTimeOffset.MaxValue;
     public DateTimeOffset RenewAt;
-    public volatile bool Invalid;
 }
 
 internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, TimeProvider clock) where T : class
@@ -27,8 +25,9 @@ internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, 
         lock (entries)
         {
             if (!entries.TryGetValue(id, out var item)) return null;
-            if (remove || item.Until <= clock.GetUtcNow()) entries.Remove(id);
-            return item.Until > clock.GetUtcNow() ? item.Value : null;
+            bool expired = item.Until <= clock.GetUtcNow();
+            if (remove || expired) entries.Remove(id);
+            return expired ? null : item.Value;
         }
     }
 
@@ -51,10 +50,10 @@ internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, 
         ctx.Response.Cookies.Append(name, id, Sessions.Cookie(now + lifetime));
     }
 
-    public void Clear(HttpContext ctx)
+    public T? Clear(HttpContext ctx)
     {
-        Read(ctx, remove: true);
         ctx.Response.Cookies.Delete(name, Sessions.Cookie());
+        return Read(ctx, remove: true);
     }
 }
 
@@ -87,7 +86,6 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             return Results.StatusCode(403);
 
         var session = sessions.Read(ctx);
-        if (session?.Invalid == true) session = null;
         if (path == "/auth/session" && req.Method == "GET") return Describe(session);
         if (config.Basic && path == "/auth/login/password" && req.Method == "POST")
             return await PasswordAsync(ctx, timeout.Token);
@@ -104,10 +102,9 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
         await session.Gate.WaitAsync(ctx.RequestAborted);
         try
         {
-            if (session.Invalid || sessions.Read(ctx) != session) return Results.Unauthorized();
+            if (sessions.Read(ctx) != session) return Results.Unauthorized();
             if (path == "/auth/logout" && req.Method == "POST")
             {
-                session.Invalid = true;
                 sessions.Clear(ctx);
                 flows.Clear(ctx);
                 string? url = null;
@@ -122,9 +119,13 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             if (session.Refresh != null && clock.GetUtcNow() >= session.RenewAt)
             {
                 try { await oidc.ExchangeAsync(session, null, null, timeout.Token); }
-                catch { session.Invalid = true; }
+                catch
+                {
+                    sessions.Clear(ctx);
+                    return Results.Unauthorized();
+                }
             }
-            if (session.Invalid || session.Expires <= clock.GetUtcNow() || sessions.Read(ctx) != session)
+            if (session.Expires <= clock.GetUtcNow() || sessions.Read(ctx) != session)
             {
                 sessions.Clear(ctx);
                 return Results.Unauthorized();
@@ -132,13 +133,24 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             authorization = session.Authorization;
         }
         finally { session.Gate.Release(); }
-        return await router.ForwardAsync(ctx, session, authorization);
+        // A late 401 for an older access token must not remove a renewed session.
+        async Task<bool> InvalidateAsync()
+        {
+            await session.Gate.WaitAsync(CancellationToken.None);
+            try
+            {
+                if (session.Authorization != authorization) return false;
+                sessions.Read(ctx, remove: true);
+                return true;
+            }
+            finally { session.Gate.Release(); }
+        }
+        return await router.ForwardAsync(ctx, authorization, InvalidateAsync);
     }
 
     private async Task<IResult> CallbackAsync(HttpContext ctx, CancellationToken ct)
     {
-        var flow = flows.Read(ctx, remove: true);
-        flows.Clear(ctx);
+        var flow = flows.Clear(ctx);
         var query = ctx.Request.Query;
         ctx.Response.StatusCode = 303;
         ctx.Response.Headers.Location = "/?loginError=1#/login";
@@ -155,6 +167,9 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
     }
 
     private sealed record Credentials(string Username, string Password);
+    // Return only the workspace identity, never the upstream claims or credentials.
+    private sealed record BasicIdentity(bool IsAuthenticated, string UserId, string? Username,
+        string? Email, string? TenantId, string[] Roles, string[] Groups, string[] Audience, bool CanManageAgentRoles);
 
     private async Task<IResult> PasswordAsync(HttpContext ctx, CancellationToken ct)
     {
@@ -173,11 +188,11 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             if (response.Headers.RetryAfter != null) ctx.Response.Headers.RetryAfter = response.Headers.RetryAfter.ToString();
             return Results.StatusCode((int)response.StatusCode >= 400 ? (int)response.StatusCode : 502);
         }
-        var identity = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
-        if (!identity.GetProperty("isAuthenticated").GetBoolean() || identity.GetProperty("userId").GetString() != input.Username)
+        var identity = await response.Content.ReadFromJsonAsync<BasicIdentity>(ct);
+        if (identity is not { IsAuthenticated: true } || identity.UserId != input.Username)
             return Results.Unauthorized();
         var session = new Session { Authorization = "Basic " + pair };
         sessions.Issue(ctx, session);
-        return Describe(session);
+        return Results.Json(new { mode = "Basic", authenticated = true, csrf = session.Csrf, user = identity });
     }
 }

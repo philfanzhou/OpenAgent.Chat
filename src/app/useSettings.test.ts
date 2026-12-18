@@ -5,7 +5,6 @@ import { api as mcpApi } from '../features/mcp/api'
 import { api as modelsApi } from '../features/models/api'
 import { api as ragApi } from '../features/rag/api'
 import { api as skillsApi } from '../features/skills/api'
-import { getTenantId } from '../shared/api/http'
 import type { AgentConfigEntity, AgentSummary, RagInstanceConfig } from '../shared/contracts/types'
 import { useSettings } from './useSettings'
 

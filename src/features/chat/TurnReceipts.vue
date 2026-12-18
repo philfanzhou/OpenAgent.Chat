@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import type { ConversationTurnDto } from '../../shared/contracts/wire'
 
-import { stateLabel } from './turns'
-
 defineProps<{ turns: ConversationTurnDto[] }>()
 </script>
 

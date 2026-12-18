@@ -8,7 +8,5 @@ export type SettingsDialogContext = ReturnType<typeof useSettings> & {
   authSession: Ref<AuthSession | null>
   currentUser: Ref<CurrentUserContext | null>
   agents: Ref<AgentSummary[]>
-  selectedAgentId: Ref<string>
   logout: () => Promise<void>
-  testHealth: (path: '/health' | '/ready') => Promise<void>
 }

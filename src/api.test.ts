@@ -1,17 +1,15 @@
-import { fileCatalog } from './features/files/api'
+import { MemoryStorage } from './test-utils/memoryStorage'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, AUTH_FAILURE_EVENT, fetchHealthReport, setSessionContext } from './api'
-
-class MemoryStorage implements Storage {
-  private readonly values = new Map<string, string>()
-
-  get length(): number { return this.values.size }
-  clear(): void { this.values.clear() }
-  getItem(key: string): string | null { return this.values.get(key) ?? null }
-  key(index: number): string | null { return Array.from(this.values.keys())[index] ?? null }
-  removeItem(key: string): void { this.values.delete(key) }
-  setItem(key: string, value: string): void { this.values.set(key, value) }
-}
+import { api as agentsApi } from './features/agents/api'
+import { api as authApi } from './features/auth/api'
+import { api as conversationsApi } from './features/conversations/api'
+import { api as chatApi } from './features/chat/api'
+import { api as diagnosticsApi, fetchHealthReport } from './features/diagnostics/api'
+import { api as ragApi } from './features/rag/api'
+import { api as skillsApi } from './features/skills/api'
+import { api as mcpApi } from './features/mcp/api'
+import { api as filesApi, fileCatalog } from './features/files/api'
+import { ApiError, AUTH_FAILURE_EVENT, setSessionContext } from './shared/api/http'
 
 beforeEach(() => {
   vi.unstubAllGlobals()
@@ -30,7 +28,7 @@ describe('workspace API', () => {
     setSessionContext('csrf-value', 'tenant-1')
     const fetchMock = vi.fn().mockResolvedValue(new Response('[]'))
     vi.stubGlobal('fetch', fetchMock)
-    await api.listAgents()
+    await agentsApi.listAgents()
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/agent/agents')
     expect(init.credentials).toBe('same-origin')
@@ -53,7 +51,7 @@ describe('workspace API', () => {
       detail: 'authorization=Bearer secret-value',
     }), { status, statusText: status === 401 ? 'Unauthorized' : 'Forbidden' })))
 
-    const error = await api.getCurrentUser().catch(value => value) as ApiError
+    const error = await authApi.getCurrentUser().catch(value => value) as ApiError
 
     expect(error.status).toBe(status)
     expect(error.message).not.toContain('secret-value')
@@ -79,7 +77,7 @@ describe('workspace API', () => {
     })))
 
     const events = []
-    for await (const event of api.streamChat('hello', 'support', 'openai-gpt4o')) events.push(event)
+    for await (const event of chatApi.streamChat('hello', 'support', 'openai-gpt4o')) events.push(event)
 
     expect(events).toEqual([
       { type: 'reasoning', content: 'inspect first' },
@@ -113,7 +111,7 @@ describe('workspace API', () => {
     })))
 
     const events = []
-    for await (const event of api.streamChat('hello', undefined, 'openai-gpt4o')) events.push(event)
+    for await (const event of chatApi.streamChat('hello', undefined, 'openai-gpt4o')) events.push(event)
 
     expect(events[0]).toEqual({ type: 'agent_selected', agentId: 'support' })
     expect(events[1]).toEqual({ type: 'content', content: 'hello' })
@@ -137,7 +135,7 @@ describe('workspace API', () => {
     })))
 
     const events = []
-    for await (const event of api.streamChat('create a report', 'support', 'openai-gpt4o')) events.push(event)
+    for await (const event of chatApi.streamChat('create a report', 'support', 'openai-gpt4o')) events.push(event)
 
     expect(events).toEqual([
       { type: 'tool_call', toolName: 'write_file', toolCallId: 'call-1', toolArguments: { path: 'report.md' } },
@@ -153,7 +151,7 @@ describe('workspace API', () => {
     }))
     vi.stubGlobal('fetch', fetchMock)
 
-    const nextEvent = api.streamChat('hello', 'support', 'openai-gpt4o', 'conversation-a', [], 'conversation-a', controller.signal).next()
+    const nextEvent = chatApi.streamChat('hello', 'support', 'openai-gpt4o', 'conversation-a', [], 'conversation-a', controller.signal).next()
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
     controller.abort()
 
@@ -172,7 +170,7 @@ describe('workspace API', () => {
     }))
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await api.uploadFile(new File(['# Notes'], 'notes.md', { type: 'text/markdown' }))
+    const result = await filesApi.uploadFile(new File(['# Notes'], 'notes.md', { type: 'text/markdown' }))
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/agent/files')
@@ -190,7 +188,7 @@ describe('workspace API', () => {
       headers: { 'Content-Type': 'application/problem+json' },
     })))
 
-    await expect(api.getCurrentUser()).rejects.toThrow('No Engine is available (TraceId: trace-1)')
+    await expect(authApi.getCurrentUser()).rejects.toThrow('No Engine is available (TraceId: trace-1)')
   })
 
   it('exposes the error code and the retry interval when the server is overloaded', async () => {
@@ -206,7 +204,7 @@ describe('workspace API', () => {
       headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '5' },
     })))
 
-    const error = await api.getCurrentUser().catch(value => value) as ApiError
+    const error = await authApi.getCurrentUser().catch(value => value) as ApiError
 
     expect(error.status).toBe(429)
     expect(error.code).toBe('RuntimeQueueFull')
@@ -221,7 +219,7 @@ describe('workspace API', () => {
       headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '7' },
     })))
 
-    const error = await api.getCurrentUser().catch(value => value) as ApiError
+    const error = await authApi.getCurrentUser().catch(value => value) as ApiError
 
     expect(error.code).toBeUndefined()
     expect(error.retryAfterSeconds).toBe(7)
@@ -240,7 +238,7 @@ describe('workspace API', () => {
     vi.stubGlobal('fetch', fetchMock)
     const file = new File(['official skill package'], 'skill.zip', { type: 'application/zip' })
 
-    const result = await api.uploadSkillPackage('support', file)
+    const result = await skillsApi.uploadSkillPackage('support', file)
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/admin/skills/support/packages')
@@ -258,8 +256,8 @@ describe('workspace API', () => {
     vi.stubGlobal('fetch', fetchMock)
     const file = new File(['official skill package'], 'skill.zip', { type: 'application/zip' })
 
-    await api.uploadSkillCatalog(file, 'support')
-    await api.uploadSkillCatalog(file)
+    await skillsApi.uploadSkillCatalog(file, 'support')
+    await skillsApi.uploadSkillCatalog(file)
 
     const first = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(first[0]).toBe('/api/v1/admin/skills/packages')
@@ -275,8 +273,8 @@ describe('workspace API', () => {
     })))
     vi.stubGlobal('fetch', fetchMock)
 
-    await api.setMcpAgents('tools', [])
-    await api.setSkillAgents('weather', null)
+    await mcpApi.setMcpAgents('tools', [])
+    await skillsApi.setSkillAgents('weather', null)
 
     const [mcpUrl, mcpInit] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(mcpUrl).toBe('/api/v1/admin/mcp/tools/agents')
@@ -296,7 +294,7 @@ describe('workspace API', () => {
     }))
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await api.listRagInstances()
+    const result = await ragApi.listRagInstances()
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/admin/rag/instances')
     expect(result[0]?.agentId).toBe('support')
@@ -316,7 +314,7 @@ describe('workspace API', () => {
     }))
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await api.updateSkillSource('weather', markdown)
+    const result = await skillsApi.updateSkillSource('weather', markdown)
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/admin/skills/weather/source')
@@ -339,7 +337,7 @@ describe('workspace API', () => {
     }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await api.saveAgentConfig('support', {
+    await agentsApi.saveAgentConfig('support', {
       agentId: 'support',
       name: 'Support',
       description: '',
@@ -365,7 +363,7 @@ describe('workspace API', () => {
   it('scopes file reads to the conversation id', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('content', { status: 200 })))
 
-    await expect(api.readFileText('file/1', 'conversation/1')).resolves.toBe('content')
+    await expect(filesApi.readFileText('file/1', 'conversation/1')).resolves.toBe('content')
 
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
       '/api/v1/agent/files/file%2F1/content?conversationId=conversation%2F1',
@@ -379,7 +377,7 @@ describe('workspace API', () => {
     }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(api.listLlmInteractions('conversation/1', 40, 100)).resolves.toEqual([])
+    await expect(diagnosticsApi.listLlmInteractions('conversation/1', 40, 100)).resolves.toEqual([])
 
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
@@ -443,7 +441,7 @@ describe('workspace API', () => {
       headers: { 'Content-Type': 'application/json' },
     })))
 
-    const conversation = await api.getConversation('c1')
+    const conversation = await conversationsApi.getConversation('c1')
 
     const assistant = conversation.messages?.[0]
     expect(assistant?.files).toEqual([
@@ -484,7 +482,7 @@ describe('workspace API', () => {
       headers: { 'Content-Type': 'application/json' },
     })))
 
-    const conversation = await api.getConversation('c1')
+    const conversation = await conversationsApi.getConversation('c1')
 
     const assistant = conversation.messages?.[0]
     expect(assistant?.reasoning).toBe('only reasoning')
@@ -496,7 +494,7 @@ describe('workspace API', () => {
       { headers: { 'Content-Type': 'text/event-stream' } },
     )))
     const events = []
-    for await (const event of api.resumeChat('conversation/1')) events.push(event)
+    for await (const event of chatApi.resumeChat('conversation/1')) events.push(event)
 
     expect(events.map(event => event.type)).toEqual(['content', 'done'])
     expect(events[0]?.content).toBe('已生成')
@@ -509,7 +507,7 @@ describe('workspace API', () => {
   it('does not invent a completion event when reconnect requires a persisted snapshot', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
     const events = []
-    for await (const event of api.resumeChat('conversation-1')) events.push(event)
+    for await (const event of chatApi.resumeChat('conversation-1')) events.push(event)
     expect(events).toEqual([])
   })
 
@@ -518,8 +516,8 @@ describe('workspace API', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ conversationId: 'c1', status })))
       .mockResolvedValueOnce(new Response(JSON.stringify([{ conversationId: 'c1', status }]))))
 
-    expect((await api.getConversation('c1')).status).toBe(expected)
-    expect((await api.listConversations())[0]?.status).toBe(expected)
+    expect((await conversationsApi.getConversation('c1')).status).toBe(expected)
+    expect((await conversationsApi.listConversations())[0]?.status).toBe(expected)
   })
 
 })

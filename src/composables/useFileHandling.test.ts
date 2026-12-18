@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isHtmlFile, isTextPreview, toMessageFile } from './useFileHandling'
-import type { PendingFile } from '../types'
+import { isHtmlFile, isTextPreview, toMessageFile } from '../features/files/useFileHandling'
+import type { PendingFile } from '../shared/presentation/pendingFile'
 
 function readyFile(mediaType: string, content = 'hello', fileName = 'sample.txt'): PendingFile {
   const file = new File([content], fileName, { type: mediaType })

@@ -3,28 +3,23 @@ import { ElMessage } from 'element-plus'
 import { computed, ref } from 'vue'
 import { ApiError } from '../shared/api/http'
 import { useChatStreaming } from './useChatStreaming'
-import { useConversationStreams } from './useConversationStreams'
-import { api } from '../api'
-import type { ConversationMessage, ConversationRecord } from '../types'
+import { useConversationStreams } from '../features/chat/useConversationStreams'
+import { api } from '../features/chat/api'
+import { api as conversations } from '../features/conversations/api'
+import type { ConversationMessage, ConversationRecord } from '../shared/contracts/types'
 
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
 vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
 
 vi.mock('element-plus', () => ({ ElMessage: { warning: vi.fn(), info: vi.fn(), error: vi.fn() } }))
 
-vi.mock('../api', async () => {
-  const actual = await vi.importActual<typeof import('../api')>('../api')
-  return {
-    api: {
-      streamChat: vi.fn(),
-      resumeChat: vi.fn(),
-      cancelChat: vi.fn(),
-      getConversation: vi.fn(),
-      listApprovals: vi.fn().mockResolvedValue([]),
-    },
-    makeLocalConversation: actual.makeLocalConversation,
-  }
-})
+vi.mock('../features/chat/api', () => ({
+  api: { streamChat: vi.fn(), resumeChat: vi.fn(), cancelChat: vi.fn() },
+}))
+vi.mock('../features/conversations/api', async importOriginal => ({
+  ...await importOriginal<typeof import('../features/conversations/api')>(),
+  api: { getConversation: vi.fn(), listApprovals: vi.fn().mockResolvedValue([]) },
+}))
 
 function row(partial: Partial<ConversationMessage> & { sequence: number; role: string; content: string }): ConversationMessage {
   return {
@@ -108,7 +103,7 @@ describe('useChatStreaming', () => {
       if (status === 'Completed') yield { type: 'done', status, usage: null }
       else throw new Error('stream interrupted')
     })() as never)
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
       row({ sequence: 1, role: 'user', content: '第一轮问题' }),
       row({ sequence: 4, role: 'assistant', content: '第一轮回答' }),
       row({ sequence: 5, role: 'user', content: '生成文件' }),
@@ -127,7 +122,7 @@ describe('useChatStreaming', () => {
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
       yield { type: 'done', conversationId: 'conv-1', traceId: 'turn-1', contextWindow }
     })() as never)
-    vi.mocked(api.getConversation).mockRejectedValue(new Error('offline'))
+    vi.mocked(conversations.getConversation).mockRejectedValue(new Error('offline'))
     streaming.message.value = '运行'
     await streaming.send()
     expect(selectedConversation.value?.messages?.at(-1)).toMatchObject({
@@ -145,8 +140,8 @@ describe('useChatStreaming', () => {
       expect(selectedConversation.value?.messages?.at(-1)?.executionStatus).toBe('started')
       yield { type: 'done', conversationId: 'conv-1' }
     })() as never)
-    if (reload) vi.mocked(api.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
-    else vi.mocked(api.getConversation).mockRejectedValue(new Error('offline'))
+    if (reload) vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
+    else vi.mocked(conversations.getConversation).mockRejectedValue(new Error('offline'))
     streaming.message.value = '运行'
     await streaming.send()
     expect(selectedConversation.value?.messages?.at(-1)?.executionStatus).toBeUndefined()
@@ -158,7 +153,7 @@ describe('useChatStreaming', () => {
     const rejected = new ApiError('Runtime capacity is busy. Retry after the indicated delay. (TraceId: trace-1)', 429, 'RuntimeQueueFull', 1)
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () { throw rejected })() as never)
     // 被拒绝的这一轮在服务端什么都没有写入：首次请求的会话还不存在。
-    vi.mocked(api.getConversation).mockRejectedValue(new ApiError('404', 404))
+    vi.mocked(conversations.getConversation).mockRejectedValue(new ApiError('404', 404))
     streaming.message.value = '帮我查一下'
     await streaming.send()
 
@@ -180,7 +175,7 @@ describe('useChatStreaming', () => {
     selectedConversation.value = null
     const code = status === 429 ? 'RuntimeQueueFull' : 'RuntimeQueueTimeout'
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () { throw new ApiError('busy', status, code) })())
-    vi.mocked(api.getConversation).mockRejectedValue(new ApiError('404', 404))
+    vi.mocked(conversations.getConversation).mockRejectedValue(new ApiError('404', 404))
     streaming.message.value = '排队测试'
     await streaming.send()
     const original = selectedConversation.value!.messages![0]!
@@ -214,7 +209,7 @@ describe('useChatStreaming', () => {
         },
       }
     })() as never)
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
     streaming.message.value = '运行'
     await streaming.send()
 
@@ -233,7 +228,7 @@ describe('useChatStreaming', () => {
     const { streaming, selectedConversation, notifyError } = await setup()
     const failure = new ApiError('Agent failed', 500)
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () { throw failure })() as never)
-    vi.mocked(api.getConversation).mockRejectedValue(new ApiError('404', 404))
+    vi.mocked(conversations.getConversation).mockRejectedValue(new ApiError('404', 404))
     streaming.message.value = '运行'
     await streaming.send()
 
@@ -245,7 +240,7 @@ describe('useChatStreaming', () => {
   it('allows the Agent default without an admin model connection', async () => {
     const { streaming } = await setup('')
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () { yield { type: 'done' } })())
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([], 'Completed'))
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([], 'Completed'))
     streaming.message.value = '运行'
     await streaming.send()
     expect(api.streamChat).toHaveBeenCalledOnce()
@@ -293,7 +288,7 @@ describe('useChatStreaming', () => {
       yield { type: 'content', content: 'x' }
       yield { type: 'done', status: 'error' }
     })() as never)
-    vi.mocked(api.getConversation).mockResolvedValue(
+    vi.mocked(conversations.getConversation).mockResolvedValue(
       makeRecord([row({ sequence: 1, role: 'user', content: 'test' })], 'Failed') as never)
     streaming.message.value = 'test'
     await streaming.send()
@@ -306,7 +301,7 @@ describe('useChatStreaming', () => {
       yield { type: 'content', content: '完成' }
       yield { type: 'done', conversationId: 'conv-1' }
     })() as never)
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
       row({ sequence: 5, role: 'user', content: '运行' }),
       row({ sequence: 6, role: 'assistant', content: '完成', metadata: { extensions: {
         runtimeProvider: 'OpenCode', runtimeProfileId: 'actual-runtime', runtimeAgentVersion: '1.2.3',
@@ -333,7 +328,7 @@ describe('useChatStreaming', () => {
       expect(selectedConversation.value?.contextSummaries).toEqual([audit])
       yield { type: 'done', conversationId: 'conv-1' }
     })() as never)
-    vi.mocked(api.getConversation).mockResolvedValue({ ...makeRecord([], 'Completed'), contextSummaries: [audit] } as never)
+    vi.mocked(conversations.getConversation).mockResolvedValue({ ...makeRecord([], 'Completed'), contextSummaries: [audit] } as never)
     streaming.message.value = '继续'
     await streaming.send()
     expect(selectedConversation.value?.contextSummaries).toEqual([audit])
@@ -346,7 +341,7 @@ describe('useChatStreaming', () => {
       yield { type: 'approval_requested', approvalId: 'a', step: { kind: 'approval', id: 'a', sequence: 1, state: 'waiting' } }
       yield { type: 'error', error: { code: 'RuntimeExecutionTimeout', detail: 'timeout' } }
     })() as never)
-    vi.mocked(api.getConversation).mockRejectedValue(new Error('offline'))
+    vi.mocked(conversations.getConversation).mockRejectedValue(new Error('offline'))
     streaming.message.value = '执行'
     await streaming.send()
     expect(selectedConversation.value?.turns?.[0]).toMatchObject({
@@ -376,12 +371,12 @@ describe('useChatStreaming', () => {
       yield { type: 'done', conversationId: 'conv-1' }
     })() as never)
     // done 后回填会话详情并合并持久化审批：远端为空，保留本地已解析的记录。
-    vi.mocked(api.listApprovals).mockResolvedValue([])
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
+    vi.mocked(conversations.listApprovals).mockResolvedValue([])
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
     streaming.message.value = '发邮件通知值班同学'
     await streaming.send()
     expect(selectedConversation.value?.approvals?.[0]).toMatchObject({ approvalId: 'ap-1', state: 2 })
-    expect(api.listApprovals).toHaveBeenCalledWith('conv-1')
+    expect(conversations.listApprovals).toHaveBeenCalledWith('conv-1')
   })
 
   it('passes the saved runtime independently from Agent and model selection', async () => {
@@ -389,7 +384,7 @@ describe('useChatStreaming', () => {
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
       yield { type: 'done', conversationId: 'conv-1' }
     })() as never)
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([], 'Completed') as never)
     streaming.message.value = '运行'
     await streaming.send()
     expect(vi.mocked(api.streamChat).mock.calls[0]?.[1]).toBe('agent-1')
@@ -417,7 +412,7 @@ describe('useChatStreaming', () => {
         throw new DOMException('aborted', 'AbortError')
       })() as never
     })
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
       row({ sequence: 1, role: 'user', content: '第一轮问题' }),
       row({ sequence: 2, role: 'assistant', content: '', toolCallId: 'c1', toolName: 'search' }),
       row({ sequence: 3, role: 'tool', content: '结果', toolCallId: 'c1', toolName: 'search' }),
@@ -461,7 +456,7 @@ describe('useChatStreaming', () => {
       })() as never
     })
     // 停止后立即拉取：服务端尚未持久化本轮，只返回上一轮的行。
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
       row({ sequence: 1, role: 'user', content: '第一轮问题' }),
       row({ sequence: 2, role: 'assistant', content: '', toolCallId: 'c1', toolName: 'search' }),
       row({ sequence: 3, role: 'tool', content: '结果', toolCallId: 'c1', toolName: 'search' }),
@@ -494,7 +489,7 @@ describe('useChatStreaming', () => {
       yield { type: 'content', content: '回答正文' }
       yield { type: 'done', status: 'Completed', usage: null, modelId: 'glm-5.3' }
     })() as never)
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
       row({ sequence: 1, role: 'user', content: '第一轮问题' }),
       row({ sequence: 2, role: 'assistant', content: '', toolCallId: 'c1', toolName: 'search' }),
       row({ sequence: 3, role: 'tool', content: '结果', toolCallId: 'c1', toolName: 'search' }),
@@ -524,7 +519,7 @@ describe('useChatStreaming', () => {
       yield { type: 'content', content: '回答正文' }
       yield { type: 'done', status: 'Completed', usage: null, modelId: 'glm-5.3' }
     })() as never)
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
       row({ sequence: 1, role: 'user', content: '第一轮问题' }),
       row({ sequence: 2, role: 'assistant', content: '', toolCallId: 'c1', toolName: 'search' }),
       row({ sequence: 3, role: 'tool', content: '结果', toolCallId: 'c1', toolName: 'search' }),
@@ -546,7 +541,7 @@ describe('useChatStreaming', () => {
       row({ sequence: 6, role: 'assistant', content: '', error: { detail: '模型不可用' } }),
     ], 'Failed')
     selectedConversation.value = failed
-    vi.mocked(api.getConversation).mockResolvedValue(failed)
+    vi.mocked(conversations.getConversation).mockResolvedValue(failed)
     vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
       yield { type: 'content', content: '附件分析完成' }
       yield { type: 'done' }
@@ -569,7 +564,7 @@ describe('useChatStreaming', () => {
     const completed = makeRecord([
       ...running.messages!, row({ sequence: 6, role: 'assistant', content: '完整结果' }),
     ], 'Completed')
-    vi.mocked(api.getConversation).mockResolvedValueOnce(running).mockResolvedValue(completed)
+    vi.mocked(conversations.getConversation).mockResolvedValueOnce(running).mockResolvedValue(completed)
     vi.mocked(api.resumeChat).mockImplementation(() => (async function* () {
       yield { type: 'content', content: '完整结果' }
       yield { type: 'done' }
@@ -596,7 +591,7 @@ describe('useChatStreaming', () => {
       yield { type: 'content', content: '完整回答' }
       yield { type: 'done' }
     })())
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
       ...running.messages!.slice(0, 3), row({ sequence: 6, role: 'assistant', content: '部分完整回答' }),
     ], 'Completed'))
 
@@ -611,7 +606,7 @@ describe('useChatStreaming', () => {
     const { streaming, selectedConversation } = await setup()
     selectedConversation.value!.status = 'Running'
     vi.mocked(api.resumeChat).mockImplementation(() => (async function* () {})())
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
       row({ sequence: 1, role: 'user', content: '第一轮问题' }),
       row({ sequence: 4, role: 'assistant', content: '后端已完成的结果' }),
     ], 'Completed'))
@@ -629,7 +624,7 @@ describe('useChatStreaming', () => {
     vi.mocked(api.resumeChat).mockImplementation(() => (async function* () {
       yield { type: 'content', content: '中断的部分回答' }
     })())
-    vi.mocked(api.getConversation).mockRejectedValue(new Error('网络不可用'))
+    vi.mocked(conversations.getConversation).mockRejectedValue(new Error('网络不可用'))
 
     await streaming.reconnect(selectedConversation.value!)
 
@@ -657,7 +652,7 @@ describe('useChatStreaming', () => {
     await pending
 
     expect(selectedConversation.value?.status).toBe('Running')
-    expect(api.getConversation).not.toHaveBeenCalled()
+    expect(conversations.getConversation).not.toHaveBeenCalled()
     expect(api.cancelChat).not.toHaveBeenCalled()
   })
 
@@ -681,7 +676,7 @@ describe('useChatStreaming', () => {
       yield { type: 'content', content: '部分结果' }
       await new Promise<void>((_, reject) => { cancelProducer = () => reject(new DOMException('cancelled', 'AbortError')) })
     })())
-    vi.mocked(api.getConversation).mockResolvedValue(makeRecord([
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
       row({ sequence: 5, role: 'user', content: '停止这个问题' }),
       row({ sequence: 6, role: 'assistant', content: '部分结果', metadata: { executionStatus: 'Cancelled' } }),
     ], 'Cancelled'))

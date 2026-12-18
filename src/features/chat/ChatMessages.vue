@@ -6,7 +6,7 @@ import { around, extend, locateRow } from './messageWindow'
 import { chatFilePreview } from './filePreview'
 import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../../shared/presentation/compactionPresentation'
 import { isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
-import { isInlineHtmlFile } from '../../shared/presentation/inlineHtml'
+import { partitionAssistantFiles } from '../../shared/presentation/inlineHtml'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
 import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from './messagePresentation'
 import { prettyJsonText } from '../../shared/prettyJson'
@@ -65,11 +65,20 @@ const timelineItems = computed(() => buildConversationTimeline(
   props.messages,
   [...new Map(props.contextSummaries?.map(item => [item.compressionId, item])).values()],
 ))
+type MessageRow = ConversationMessage & {
+  timelineKind: 'message'
+  attachments?: ReturnType<typeof partitionAssistantFiles<MessageFile>>
+}
 type TimelineRow =
-  | (ConversationMessage & { timelineKind: 'message' })
+  | MessageRow
   | { timelineKind: 'summary'; messageId: string; role: 'summary'; timestamp: string; contextSummary: ContextSummary }
 const timelineRows = computed<TimelineRow[]>(() => timelineItems.value.map(item => item.kind === 'message'
-  ? { ...item.message, timelineKind: 'message' }
+  ? {
+      ...item.message,
+      timelineKind: 'message',
+      attachments: item.message.role === 'assistant' && item.message.files?.length
+        ? partitionAssistantFiles(item.message.files) : undefined,
+    }
   : {
       timelineKind: 'summary',
       messageId: `context-summary-${item.summary.compressionId}`,
@@ -88,7 +97,7 @@ function usageLabel(item: ConversationMessage) {
   return formatTokenCount(usage.totalTokens || usage.promptTokens + usage.completionTokens) + ' tokens'
 }
 const displayMessages = computed(() => timelineRows.value
-  .filter((item): item is ConversationMessage & { timelineKind: 'message' } => item.timelineKind === 'message'))
+  .filter((item): item is MessageRow => item.timelineKind === 'message'))
 
 const replies = computed(() => resolveReplies(displayMessages.value))
 function bodyOf(item: ConversationMessage) {
@@ -238,15 +247,6 @@ function openFilePreview(messageId: string, file: MessageFile): void {
   if (!file.fileId) return
   previewMessageId.value = messageId
   preview.value = file
-}
-
-// —— 内联 HTML：助手消息里的 text/html 文件直接在消息下方渲染（InlineHtmlReport 组件），不再进附件卡片。——
-function inlineHtmlFiles(message: ConversationMessage): MessageFile[] {
-  return message.role === 'assistant' ? (message.files ?? []).filter(isInlineHtmlFile) : []
-}
-
-function downloadableFiles(message: ConversationMessage): MessageFile[] {
-  return (message.files ?? []).filter(file => !isInlineHtmlFile(file))
 }
 
 async function copyTraceId(traceId: string): Promise<void> {
@@ -482,15 +482,15 @@ defineExpose({ scrollToBottom, locateMessage })
           <MarkdownContent v-else :content="bodyOf(item)" :streaming="isStreamingItem(item) && Boolean(bodyOf(item))" />
         </div>
 
-        <div v-if="inlineHtmlFiles(item).length" class="inline-html-list" data-inline-html>
-          <InlineHtmlReport v-for="file in inlineHtmlFiles(item)" :key="`inline-${file.fileId || file.fileName}`" :file="file" :conversation-id="conversationId" @download="emit('download', file)" />
+        <div v-if="item.attachments?.inlineHtml.length" class="inline-html-list" data-inline-html>
+          <InlineHtmlReport v-for="file in item.attachments.inlineHtml" :key="`inline-${file.fileId || file.fileName}`" :file="file" :conversation-id="conversationId" @download="emit('download', file)" />
         </div>
 
-        <div v-if="item.role === 'assistant' && downloadableFiles(item).length" class="generated-files">
-          <div class="generated-files-heading"><span>生成的文件</span><small>{{ downloadableFiles(item).length }} 个可下载文件</small></div>
+        <div v-if="item.attachments?.downloads.length" class="generated-files">
+          <div class="generated-files-heading"><span>生成的文件</span><small>{{ item.attachments.downloads.length }} 个可下载文件</small></div>
           <div class="message-files assistant-files">
             <!-- div 而非 button：卡片内嵌预览图标按钮，原生 button 不允许交互后代。 -->
-            <div v-for="file in downloadableFiles(item)" :key="file.fileId || file.fileName" class="message-file output-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.prevent="emit('download', file)">
+            <div v-for="file in item.attachments.downloads" :key="file.fileId || file.fileName" class="message-file output-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.prevent="emit('download', file)">
               <img v-if="file.previewUrl" :src="file.previewUrl" :alt="file.fileName" />
               <span v-else class="message-file-type">{{ fileLabel(file) }}</span>
               <span class="message-file-meta"><strong>{{ file.fileName }}</strong><small>{{ formatFileSize(file.length) }} · 点击下载</small></span>
