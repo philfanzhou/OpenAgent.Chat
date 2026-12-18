@@ -10,8 +10,8 @@ const origin = 'https://chat.example'
 const headers = { origin, 'x-openagent-request': '1' }
 const post = { method: 'POST', headers }
 const cleanup = []
-afterEach(() => {
-  while (cleanup.length) cleanup.pop()()
+afterEach(async () => {
+  while (cleanup.length) await cleanup.pop()()
 })
 
 async function listen(app) {
@@ -33,14 +33,24 @@ async function startHost(env, dev = false) {
     env: { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
       ASPNETCORE_ENVIRONMENT: dev ? 'Development' : 'Production', ...env },
   })
-  cleanup.push(() => child.stdin.end())
+  // Wait for stderr to drain before checking startup errors or starting the next host.
+  const closed = new Promise(resolve => child.once('close', resolve))
+  cleanup.push(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.stdin.end()
+    const timer = setTimeout(() => child.kill('SIGKILL'), 3000)
+    await closed
+    clearTimeout(timer)
+  })
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   let error = ''
   child.stderr.on('data', chunk => { error += chunk })
   async function read(prefix) {
     for (;;) {
       const { value, done } = await lines.next()
-      if (done) throw new Error(error || 'Host exited')
+      if (done) {
+        await closed
+        throw new Error(error || 'Host exited')
+      }
       if (value.startsWith(prefix)) return value.slice(prefix.length)
     }
   }
@@ -125,13 +135,22 @@ async function setup(prefix = '', mode = 'JwtBearer') {
   return { router, call, begin, login, grants, revoked, advance }
 }
 
-describe('server', () => {
-  it('rejects insecure public origins, non-local HTTP issuers and invalid Router URLs', async () => {
-    const env = { OPENAGENT_CHAT_AUTH_MODE: 'JwtBearer', OPENAGENT_CHAT_PUBLIC_ORIGIN: origin, OPENAGENT_CHAT_ROUTER_URL: 'http://router:5001', OPENAGENT_CHAT_OIDC_ISSUER: 'https://sso.example', OPENAGENT_CHAT_OIDC_CLIENT_ID: 'chat' }
-    await expect(startHost({ ...env, OPENAGENT_CHAT_AUTH_MODE: 'unknown' })).rejects.toThrow(/Invalid/)
-    await expect(startHost({ ...env, OPENAGENT_CHAT_PUBLIC_ORIGIN: 'http://chat.example' })).rejects.toThrow(/Invalid/)
-    await expect(startHost({ ...env, OPENAGENT_CHAT_OIDC_ISSUER: 'http://sso.example' })).rejects.toThrow(/Invalid/)
-    await expect(startHost({ ...env, OPENAGENT_CHAT_ROUTER_URL: 'https://router.example/api?token=x' })).rejects.toThrow(/Invalid/)
+// Each integration test starts a real .NET process, including on cold CI runners.
+describe('server', { timeout: 15_000 }, () => {
+  it.each([
+    ['OPENAGENT_CHAT_AUTH_MODE', 'unknown'],
+    ['OPENAGENT_CHAT_PUBLIC_ORIGIN', 'http://chat.example'],
+    ['OPENAGENT_CHAT_OIDC_ISSUER', 'http://sso.example'],
+    ['OPENAGENT_CHAT_ROUTER_URL', 'https://router.example/api?token=x'],
+  ])('rejects invalid %s', async (name, value) => {
+    await expect(startHost({
+      OPENAGENT_CHAT_AUTH_MODE: 'JwtBearer',
+      OPENAGENT_CHAT_PUBLIC_ORIGIN: origin,
+      OPENAGENT_CHAT_ROUTER_URL: 'http://router:5001',
+      OPENAGENT_CHAT_OIDC_ISSUER: 'https://sso.example',
+      OPENAGENT_CHAT_OIDC_CLIENT_ID: 'chat',
+      [name]: value,
+    })).rejects.toThrow(`Invalid ${name}`)
   })
 
   it('routes authenticated requests through the configured gateway prefix', async () => {
