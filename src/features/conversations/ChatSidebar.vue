@@ -4,6 +4,7 @@ import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 import { computed, ref, watch } from 'vue'
 import type { ConversationChange } from './api'
 import { groupConversationsByDay } from './conversationGroups'
+import type { ConversationGroupLabel } from './conversationGroups'
 import type { ConversationRecord, CurrentUserContext } from '../../shared/contracts/types'
 
 const props = defineProps<{
@@ -54,6 +55,33 @@ function selectRow(item: ConversationRecord) {
   else if (checked.value.length < 100) checked.value.push(id)
 }
 const conversationGroups = computed(() => groupConversationsByDay(props.conversations))
+
+// —— 分组折叠：收起后只保留标题行；状态按分组标签记在 localStorage，刷新后保持。——
+const GROUP_COLLAPSE_KEY = 'openagent.sidebar.collapsedGroups'
+function readCollapsedGroups(): Set<string> {
+  try {
+    const raw = globalThis.localStorage?.getItem(GROUP_COLLAPSE_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+const collapsedGroups = ref<Set<string>>(readCollapsedGroups())
+function isGroupCollapsed(label: ConversationGroupLabel): boolean {
+  return collapsedGroups.value.has(label)
+}
+function toggleGroup(label: ConversationGroupLabel): void {
+  const next = new Set(collapsedGroups.value)
+  if (next.has(label)) next.delete(label)
+  else next.add(label)
+  collapsedGroups.value = next
+  try {
+    globalThis.localStorage?.setItem(GROUP_COLLAPSE_KEY, JSON.stringify([...next]))
+  } catch {
+    // 隐私模式等场景下写入失败不影响使用，仅本次会话内生效。
+  }
+}
 watch(() => [props.search, props.filter], () => { checked.value = [] })
 watch(() => props.streamingConversationIds, ids => { checked.value = checked.value.filter(id => !ids.includes(id)) })
 watch(() => props.failures, () => { checked.value = [] })
@@ -150,8 +178,12 @@ function formatTime(value: string): string {
     <div v-if="!selecting" class="conversation-heading"><div><span class="section-label">对话</span><strong>{{ props.conversations.length }}</strong></div><el-button text class="sidebar-refresh" :loading="props.loading" @click="emit('refresh')">同步</el-button></div>
     <el-scrollbar class="conversation-list" wrap-class="conversation-list-wrap">
       <div v-for="group in conversationGroups" :key="group.label" class="conversation-group">
-        <div class="conversation-group-label">{{ group.label }}</div>
-        <div v-for="item in group.items" :key="item.conversationId" class="conversation-item" :class="{ active: !selecting && props.selectedConversationId === item.conversationId, chosen: selecting && checked.includes(item.conversationId), streaming: props.streamingConversationIds.includes(item.conversationId) }" @click="selectRow(item)">
+        <button type="button" class="conversation-group-label" :class="{ collapsed: isGroupCollapsed(group.label) }" :aria-expanded="!isGroupCollapsed(group.label)" :title="isGroupCollapsed(group.label) ? '展开' : '收起'" :data-group-label="group.label" @click="toggleGroup(group.label)">
+          <span class="conversation-group-caret" aria-hidden="true">▾</span>
+          <span class="conversation-group-title">{{ group.label }}</span>
+          <small>{{ group.items.length }}</small>
+        </button>
+        <div v-for="item in group.items" v-show="!isGroupCollapsed(group.label)" :key="item.conversationId" class="conversation-item" :class="{ active: !selecting && props.selectedConversationId === item.conversationId, chosen: selecting && checked.includes(item.conversationId), streaming: props.streamingConversationIds.includes(item.conversationId) }" @click="selectRow(item)">
           <input v-if="selecting" v-model="checked" type="checkbox" :aria-label="'选择 ' + item.title" :value="item.conversationId"
             :disabled="busy || streamingConversationIds.includes(item.conversationId) || (checked.length >= 100 && !checked.includes(item.conversationId))" @click.stop>
           <div v-else class="conversation-icon">{{ (item.title || '新').slice(0, 1) }}</div>
