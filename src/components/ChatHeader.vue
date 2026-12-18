@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElPopover } from 'element-plus'
+import WorkspaceIcon from '../shared/WorkspaceIcon.vue'
 import { resolveAgentDefaultModel } from '../shared/agentDefaultModel'
 import { AUTO_AGENT_ID, type AgentSummary, type RuntimeProfile, type ModelChoice } from '../shared/contracts/types'
 
@@ -40,6 +40,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => observer?.disconnect())
 
+const runtimeName = computed(() => props.runtimeProfiles.find(item => item.id === props.selectedRuntimeId)?.name || 'OpenCode')
 const selectedAgent = computed({
   get: () => props.selectedAgentId,
   set: value => emit('update:selectedAgentId', value),
@@ -65,31 +66,33 @@ const agentDefaultModelLabel = computed(() => {
     <div class="topbar-copy"><span class="topbar-kicker">WORKSPACE / CHAT</span><strong :title="props.title">{{ props.title }}</strong></div>
     <div class="topbar-actions">
       <span class="connection-pill" :title="props.statusText" :aria-label="props.statusText"><i :class="{ connected: props.statusText === '已连接' }" />{{ props.statusText }}</span>
-      <component :is="compact ? ElPopover : 'div'"
-        v-bind="compact ? { trigger: 'click', placement: 'bottom', width: 286 } : { class: 'header-inline' }">
-        <template #reference>
-          <el-button class="header-picker" aria-label="选择 Agent、模型和运行时">对话配置 ▾</el-button>
+      <el-select aria-label="选择 Agent" :title="activeAgent?.name || selectedAgent" v-model="selectedAgent" class="agent-select" placeholder="选择 Agent" @change="emit('agent-change')">
+        <el-option v-if="props.allowAuto" label="Auto · 意图路由" :value="AUTO_AGENT_ID" />
+        <el-option v-for="agent in props.agents" :key="agent.agentId" :label="agent.name || agent.agentId" :value="agent.agentId" />
+      </el-select>
+      <el-select v-model="selectedLlm" :disabled="props.noAvailableModel" :empty-values="[null, undefined]" aria-label="选择模型连接" :title="props.llmProfiles.find(p => p.id === selectedLlm)?.name || agentDefaultModelLabel" class="agent-select" placeholder="选择模型连接">
+        <el-option :label="agentDefaultModelLabel" value="" />
+        <el-option v-for="profile in props.llmProfiles" :key="profile.id" :label="`${profile.name || profile.id} · ${profile.modelId}`" :value="profile.id" />
+      </el-select>
+      <el-dropdown v-if="compact" trigger="click" @command="emit('update:selectedRuntimeId', $event)">
+        <el-button circle :aria-label="'选择运行时，当前为 ' + runtimeName" :title="'运行时 · ' + runtimeName">
+          <WorkspaceIcon name="runtime" />
+        </el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="">{{ !props.selectedRuntimeId ? '✓ ' : '' }}OpenCode</el-dropdown-item>
+            <el-dropdown-item v-for="item in props.runtimeProfiles" :key="item.id" :command="item.id">
+              {{ props.selectedRuntimeId === item.id ? '✓ ' : '' }}{{ item.name }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
         </template>
-        <div :class="compact ? 'header-options' : 'header-inline'">
-          <span v-if="compact">Agent</span>
-          <el-select :teleported="!compact" aria-label="选择 Agent" :title="activeAgent?.name || selectedAgent" v-model="selectedAgent" class="agent-select" placeholder="选择 Agent" @change="emit('agent-change')">
-            <el-option v-if="props.allowAuto" label="Auto · 意图路由" :value="AUTO_AGENT_ID" />
-            <el-option v-for="agent in props.agents" :key="agent.agentId" :label="agent.name || agent.agentId" :value="agent.agentId" />
-          </el-select>
-          <span v-if="compact">模型</span>
-          <el-select :teleported="!compact" v-model="selectedLlm" :disabled="props.noAvailableModel" :empty-values="[null, undefined]" aria-label="选择模型连接" :title="props.llmProfiles.find(p => p.id === selectedLlm)?.name || agentDefaultModelLabel" class="agent-select" placeholder="选择模型连接">
-            <el-option :label="agentDefaultModelLabel" value="" />
-            <el-option v-for="profile in props.llmProfiles" :key="profile.id" :label="`${profile.name || profile.id} · ${profile.modelId}`" :value="profile.id" />
-          </el-select>
-          <span v-if="compact">运行时</span>
-          <el-select :teleported="!compact" class="agent-select runtime-select" aria-label="选择运行时" :model-value="props.selectedRuntimeId"
-            :empty-values="[null, undefined]" :title="props.runtimeProfiles.find(item => item.id === props.selectedRuntimeId)?.name || 'OpenCode'"
-            @update:model-value="emit('update:selectedRuntimeId', $event)">
-            <el-option label="OpenCode" value="" />
-            <el-option v-for="item in props.runtimeProfiles" :key="item.id" :label="item.name" :value="item.id" />
-          </el-select>
-        </div>
-      </component>
+      </el-dropdown>
+      <el-select v-else class="agent-select runtime-select" aria-label="选择运行时" :model-value="props.selectedRuntimeId"
+        :empty-values="[null, undefined]" :title="runtimeName"
+        @update:model-value="emit('update:selectedRuntimeId', $event)">
+        <el-option label="OpenCode" value="" />
+        <el-option v-for="item in props.runtimeProfiles" :key="item.id" :label="item.name" :value="item.id" />
+      </el-select>
       <el-button circle :loading="props.refreshingAgents" aria-label="刷新 Agent 和模型" title="刷新 Agent 和模型" @click="emit('refresh-agents')">↻</el-button>
       <el-button circle :aria-label="props.themeMode === 'dark' ? '切换浅色主题' : '切换深色主题'" title="切换主题" @click="emit('toggle-theme')">
         <svg v-if="props.themeMode === 'dark'" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">

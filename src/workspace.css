@@ -339,8 +339,6 @@ html[data-theme='dark'] .identity-button:hover { background: #2f2f2f; }
   text-transform: uppercase;
 }
 .topbar-copy { flex: 1 1 0; overflow: hidden; }
-.header-inline { display: contents; }
-.header-options { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; }
 .topbar-actions { display: flex; gap: 8px; align-items: center; flex: none; }
 .topbar-actions .agent-select { width: clamp(150px, 18cqi, 248px); min-width: 0; }
 .topbar-actions .el-button { margin-left: 0; flex-shrink: 0; }
@@ -353,7 +351,7 @@ html[data-theme='dark'] .identity-button:hover { background: #2f2f2f; }
 @container header (max-width: 620px) {
   .topbar-copy { display: none; }
   .topbar-actions { min-width: 0; flex: 1; gap: 6px; }
-  .topbar-actions .header-picker { margin-right: auto; }
+  .topbar-actions .agent-select { flex: 1 1 0; }
 }
 @container header (max-width: 430px) {
   .topbar-actions .connection-pill { display: none; }
