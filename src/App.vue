@@ -530,10 +530,6 @@ onBeforeUnmount(() => {
         <template v-if="sidebarCollapsed" #leading>
           <button class="panel-toggle open-sidebar" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar"><WorkspaceIcon name="leftPanel" /></button>
         </template>
-        <template v-if="sidebarCollapsed" #shortcuts>
-          <el-dropdown-item @click="showTasks">任务中心{{ pendingTasks ? ' · ' + pendingTasks : '' }}</el-dropdown-item>
-          <el-dropdown-item @click="openFiles()">文件中心</el-dropdown-item>
-        </template>
         <template #trailing>
           <button class="panel-toggle open-details" :class="{ collapsed: contextCollapsed }" type="button"
             aria-label="展开会话详情" title="展开会话详情" @click="openDetails"><WorkspaceIcon name="rightPanel" /></button>

@@ -339,6 +339,8 @@ html[data-theme='dark'] .identity-button:hover { background: #2f2f2f; }
   text-transform: uppercase;
 }
 .topbar-copy { flex: 1 1 0; overflow: hidden; }
+.header-inline { display: contents; }
+.header-options { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; }
 .topbar-actions { display: flex; gap: 8px; align-items: center; flex: none; }
 .topbar-actions .agent-select { width: clamp(150px, 18cqi, 248px); min-width: 0; }
 .topbar-actions .el-button { margin-left: 0; flex-shrink: 0; }
@@ -351,7 +353,7 @@ html[data-theme='dark'] .identity-button:hover { background: #2f2f2f; }
 @container header (max-width: 620px) {
   .topbar-copy { display: none; }
   .topbar-actions { min-width: 0; flex: 1; gap: 6px; }
-  .topbar-actions .agent-select { flex: 1 1 0; }
+  .topbar-actions .header-picker { margin-right: auto; }
 }
 @container header (max-width: 430px) {
   .topbar-actions .connection-pill { display: none; }
@@ -1458,12 +1460,11 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
 }
 
 @media (max-width: 640px) {
-  :root { --workspace-sidebar: 0px !important; }
-  .sidebar { display: none; }
+  .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 10; }
   .main-panel { width: 100%; }
   .topbar-copy { display: none; }
   .topbar-actions { flex: 1; min-width: 0; }
-  .topbar-actions .agent-select { min-width: 0; flex: 1; }
+
   .route-strip { padding: 0 10px; }
   .el-dialog.settings-dialog {
     width: calc(100vw - 12px) !important;
