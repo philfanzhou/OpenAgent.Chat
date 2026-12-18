@@ -2,11 +2,10 @@
 
 Vue 3 工作台与 ASP.NET Core 10 服务同源部署。生产镜像只运行 .NET 10，由 Kestrel 提供静态页面、登录会话和流式 API 转发。Node.js 用于构建前端和运行测试。
 
-```text
-浏览器 ── HTTPS / Cookie ──► OpenAgent.Chat 服务端 ── 用户的 Bearer Token ──► Router
-                                  │
-                                  └── OIDC Discovery、授权码交换、刷新、撤销
-```
+## 代码入口
+
+- [src/features](src/features) 按业务域组织 API、状态和界面。各域只依赖本域和 [shared](src/shared)，跨域协作由 [app](src/app) 组合或通过回调传入。依赖规则见 [边界测试](src/moduleBoundaries.test.ts)。
+- [浏览器请求](src/shared/api/http.ts) 访问同源服务。[服务入口](server/Program.cs) 处理登录路由，[OIDC 客户端](server/OidcClient.cs) 对接身份提供方，[会话管理](server/Sessions.cs) 保存凭据，[代理](server/RouterProxy.cs) 转发到 Router。
 
 ## 本地开发
 
@@ -44,7 +43,7 @@ pnpm dev
 - SPA 调用 `GET /auth/session` 获取登录模式、会话状态及已登录会话的 CSRF 随机值。浏览器只在内存中持有这个校验值。访问凭据、刷新凭据及 PKCE verifier 留在 Chat 服务端。
 - `POST /auth/login` 创建有效期 5 分钟的一次性登录记录，返回 IdP 跳转地址。浏览器跳转到 IdP 后通过 `GET /auth/callback` 返回。Chat 服务端校验登录 Cookie、state、nonce 和 ID Token 签名等，成功后签发新的随机会话 ID。Cookie 使用 `__Host-` 前缀、HttpOnly、Secure、SameSite=Lax 和 Path=/。
 - 浏览器 API 需要 `X-OpenAgent-Request: 1`，写入还需 Origin 与 OPENAGENT_CHAT_PUBLIC_ORIGIN 一致。已登录的代理请求和退出操作必须携带对应会话的 `X-CSRF-Token`。不开放跨域访问。回调与存活探针有独立入口。
-- Chat 服务端仅转发 `/api/v1/agent/*`、`/api/v1/admin/*`、`/health`、`/ready` 和 `/health/report`。Router 用当前用户的 Access Token 判定身份、租户、角色及 ACL。前端继续通过 `/api/v1/agent/me` 读取身份。浏览器不能指定上游、覆盖认证头或指定租户。原来的 Engine 直连和依赖探测入口已移除。
+- Chat 服务端仅转发 `/api/v1/agent/*`、`/api/v1/admin/*`、`/health`、`/ready` 和 `/health/report`。Router 用当前用户的 Access Token 判定身份、租户、角色及 ACL。前端继续通过 `/api/v1/agent/me` 读取身份。浏览器不能指定上游、覆盖认证头或指定租户。
 - 有刷新凭据时，下一个请求会在 Access Token 临近到期时触发续期。同一会话的并发请求共享刷新结果。已建立的 SSE 不受续期干扰。刷新失败或 Router 返回 401 时重新登录，403 保留会话。不重放聊天、上传等写请求。
 - `POST /auth/logout` 先删除会话并清理 Cookie，再按 IdP 支持情况尝试撤销 Refresh Token 和跳转到结束会话端点。跳转使用 client_id，部分 IdP 会显示退出确认页。下次登录请求带上 `prompt=login`。
 - **单实例部署**。会话在进程内存中存放，绝对有效期 8 小时。最多同时保存 10,000 个登录会话与 2,000 个待回调记录，定期清理。进程重启、滚动替换会要求重新登录。当前没有共享会话库，不能在多副本间随机分发请求。
