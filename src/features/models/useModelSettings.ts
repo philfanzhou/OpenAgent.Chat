@@ -1,3 +1,4 @@
+import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, type Ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
@@ -18,9 +19,9 @@ export function createDefaultLlm(): LlmProviderProfile {
     id: '',
     name: '',
     format: 'OpenAIChatCompletions',
-    modelId: 'gpt-4o',
+    modelId: '',
     contextTokens: DEFAULT_LLM_CONTEXT_TOKENS,
-    endpoint: 'https://api.openai.com/v1',
+    endpoint: '',
     apiKey: '',
     temperature: DEFAULT_LLM_TEMPERATURE,
     modality: 'Text',
@@ -90,7 +91,7 @@ export function useModelSettings(options: SettingsOptions) {
     const profile = llmProfiles.value[selectedLlmIndex.value]
     if (!profile) return
     try {
-      await ElMessageBox.confirm(`确认删除大模型配置「${profile.name}」吗？删除后执行请求将无法再选择该配置。`, '删除大模型配置', { type: 'warning' })
+      await ElMessageBox.confirm(`确认删除模型配置「${profile.name}」吗？删除后执行请求将无法再选择该配置。`, '删除模型配置', { type: 'warning' })
       await api.deleteLlmProfile(profile.id)
       llmProfiles.value.splice(selectedLlmIndex.value, 1)
       if (options.selectedLlmProfileId.value === profile.id) {
@@ -98,7 +99,7 @@ export function useModelSettings(options: SettingsOptions) {
       }
       selectedLlmIndex.value = llmProfiles.value.length ? 0 : -1
       if (selectedLlmIndex.value >= 0) selectLlm(selectedLlmIndex.value)
-      ElMessage.success('大模型配置已删除')
+      ElMessage.success('模型配置已删除')
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
     }
@@ -107,9 +108,10 @@ export function useModelSettings(options: SettingsOptions) {
   async function saveLlm(): Promise<void> {
     const profile = llmDraft.value
     const id = profile.id.trim()
-    if (!id || !isSafeConfigId(id)) return options.notifyError(new Error('LLM ID 只能使用字母、数字、点、下划线或短横线'))
-    if (!profile.name.trim() || !profile.endpoint.trim() || !profile.modelId.trim() || profile.contextTokens <= 0) return options.notifyError(new Error('请填写名称、Endpoint、模型 ID 和有效的上下文大小'))
+    if (!id || !isSafeConfigId(id)) return options.notifyError(new Error('模型配置 ID 只能使用字母、数字、点、下划线或短横线'))
+    if (!profile.name.trim() || !profile.endpoint.trim() || !profile.modelId.trim() || !Number.isInteger(profile.contextTokens) || profile.contextTokens <= 0) return options.notifyError(new Error('请填写名称、Endpoint、模型 ID 和有效的上下文大小'))
     profile.id = id
+    if (!isHttpEndpoint(profile.endpoint)) return options.notifyError(new Error('Endpoint 请输入完整的 HTTP 或 HTTPS 地址'))
     savingLlm.value = true
     try {
       const saved = await api.saveLlmProfile(id, profile)
@@ -119,7 +121,7 @@ export function useModelSettings(options: SettingsOptions) {
       if (!options.selectedLlmProfileId.value) options.selectedLlmProfileId.value = saved.id
       selectLlm(existingIndex >= 0 ? existingIndex : llmProfiles.value.length - 1)
       showLlmEditor.value = false
-      ElMessage.success('大模型配置已保存')
+      ElMessage.success('模型配置已保存')
     } catch (error) {
       options.notifyError(error)
     } finally {
@@ -128,6 +130,10 @@ export function useModelSettings(options: SettingsOptions) {
   }
 
   async function testLlm(): Promise<void> {
+    if (!isHttpEndpoint(llmDraft.value.endpoint) || !llmDraft.value.modelId.trim()) {
+      options.notifyError(new Error('请填写模型 ID 和有效的 HTTP 或 HTTPS Endpoint 后再测试'))
+      return
+    }
     testingLlm.value = true
     try {
       llmResult.value = await api.testLlmProfile(llmDraft.value)

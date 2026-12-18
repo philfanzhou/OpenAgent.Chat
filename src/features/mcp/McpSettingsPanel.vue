@@ -10,7 +10,7 @@ const toolsServer = ref('')
 </script>
 <template>
   <ResourceCatalog kind="MCP" :items="mcpServers" :agents="agents" :item-key="item => item.name"
-    :detail="item => [item.type, item.url].filter(Boolean).join(' · ')" @refresh="loadMcpProfiles">
+    :detail="item => item.url" :metadata="item => [item.type, item.protocolVersion || '默认']" @refresh="loadMcpProfiles">
     <template #create="{ agentId }">
       <el-button type="primary" @click="newMcp(agentId ? [agentId] : [])">＋ 添加 MCP</el-button>
     </template>

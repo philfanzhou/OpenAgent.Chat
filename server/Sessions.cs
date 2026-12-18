@@ -169,7 +169,8 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
     private sealed record Credentials(string Username, string Password);
     // Return only the workspace identity, never the upstream claims or credentials.
     private sealed record BasicIdentity(bool IsAuthenticated, string UserId, string? Username,
-        string? Email, string? TenantId, string[] Roles, string[] Groups, string[] Audience, bool CanManageAgentRoles);
+        string? Email, string? TenantId, string[] Roles, string[] Groups, string[] Audience, bool CanManageAgentRoles,
+        bool CanManageSettings, string? InitialAdministrator);
 
     private async Task<IResult> PasswordAsync(HttpContext ctx, CancellationToken ct)
     {

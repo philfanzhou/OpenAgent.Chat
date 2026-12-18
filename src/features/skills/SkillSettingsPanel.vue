@@ -16,6 +16,7 @@ function chooseSkillPackage(agentId?: string) {
 <template>
   <input ref="packageInput" type="file" hidden accept=".zip,.md" @change="uploadSkillPackage" />
   <ResourceCatalog kind="Skill" :items="skillCatalog" :agents="agents" :item-key="item => item.skillId"
+    :metadata="item => [item.packageFormat || '—', item.source || '—']"
     :detail="item => item.description || ''" :source-file="item => item.packageFileName || ''" @refresh="loadSkillCatalog">
     <template #content="{ item }">{{ item.resourceCount ?? 0 }} 个资源 · {{ item.enabled ? '已启用' : '已停用' }}</template>
     <template #create="{ agentId }">

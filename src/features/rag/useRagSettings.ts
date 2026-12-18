@@ -1,3 +1,4 @@
+import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
@@ -82,6 +83,10 @@ export function useRagSettings(options: SettingsOptions) {
     }
     if (!id) {
       options.notifyError(new Error('请输入 RAG 实例 ID'))
+      return
+    }
+    if (ragDraft.value.apiEndpoint?.trim() && !isHttpEndpoint(ragDraft.value.apiEndpoint)) {
+      options.notifyError(new Error('Endpoint 请输入完整的 HTTP 或 HTTPS 地址，或留空'))
       return
     }
     if (!isSafeConfigId(id)) {

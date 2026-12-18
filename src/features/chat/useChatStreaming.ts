@@ -26,6 +26,8 @@ interface ChatServices {
 
 export interface ChatStreamingOptions {
   selectedAgentId: Ref<string>
+  onMissingModel?: () => void
+  noAvailableModel?: Ref<boolean>
   selectedLlmProfileId: Ref<string>
   selectedRuntimeId?: Ref<string>
   agents: Ref<AgentSummary[]>
@@ -129,6 +131,11 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     }
     const content = retryMessage?.content ?? message.value.trim()
     const hasFiles = (retryMessage?.files?.length ?? options.pendingFiles.value.length) > 0
+    if (!resume && options.noAvailableModel?.value && (content || hasFiles)) {
+      if (options.onMissingModel) options.onMissingModel()
+      else options.notifyError(new Error('无可用模型，请先添加模型配置或联系管理员开放模型权限。'))
+      return
+    }
     if (!resume && ((!content && !hasFiles) || !options.selectedAgentId.value || options.selectedConversationStreaming.value)) return
     if (options.streams.isStreaming((resume ?? options.selectedConversation.value)?.conversationId)) return
     if (!resume && !retryMessage && options.pendingFiles.value.some(item => item.state !== 'ready' || !item.asset)) {

@@ -10,6 +10,7 @@ const props = defineProps<{
   items: T[]
   itemKey: (item: T) => string
   detail: (item: T) => string
+  metadata: (item: T) => string[]
   sourceFile?: (item: T) => string
 }>()
 defineEmits<{ refresh: [] }>()
@@ -19,7 +20,7 @@ const target = computed(() => scope.value.startsWith('agent:') ? scope.value.sli
 const rows = computed(() => {
   const q = query.value.trim().toLowerCase()
   return props.items.filter(item => matchesScope(item, scope.value)
-    && [item.name, props.itemKey(item), props.detail(item), props.sourceFile?.(item) ?? '', describeResourceOwners(item, props.agents)]
+    && [item.name, ...props.metadata(item), props.itemKey(item), props.detail(item), props.sourceFile?.(item) ?? '', describeResourceOwners(item, props.agents)]
       .some(text => text.toLowerCase().includes(q)))
 })
 </script>
@@ -32,7 +33,7 @@ const rows = computed(() => {
       <div class="catalog-actions"><slot name="create" :agent-id="target" /></div>
     </header>
     <div class="catalog-filters">
-      <el-input v-model="query" clearable :placeholder="kind === 'Skill' ? '搜索名称、ID、说明、来源文件或 Agent' : '搜索 MCP 或 Agent'" aria-label="搜索资源" />
+      <el-input v-model="query" clearable :placeholder="kind === 'Skill' ? '搜索名称、ID、说明、来源文件或 Agent' : '搜索 MCP 名称、URL 或 Agent'" aria-label="搜索资源" />
       <el-select v-model="scope" filterable aria-label="筛选绑定范围">
         <el-option label="全部范围" value="all" />
         <el-option label="通用" value="generic" />
@@ -41,17 +42,18 @@ const rows = computed(() => {
       </el-select>
       <button type="button" class="catalog-icon" title="刷新列表" aria-label="刷新列表" @click="$emit('refresh')"><WorkspaceIcon name="retry" /></button>
     </div>
-    <div class="catalog-grid">
-      <div class="catalog-row catalog-head"><span>名称与{{ kind === 'MCP' ? '地址' : '说明' }}</span><span v-if="sourceFile">来源与内容</span><span>绑定 Agent</span><span>操作</span></div>
+    <div class="catalog-grid resource-overview">
+      <div class="catalog-row catalog-head"><span>{{ kind === 'MCP' ? '名称' : '名称 / 标识' }}</span><span>{{ kind === 'MCP' ? 'URL' : '用途说明' }}</span><span>{{ kind === 'Skill' ? '格式' : '传输类型' }}</span><span>{{ kind === 'Skill' ? '来源' : '协议版本' }}</span><span v-if="sourceFile">文件与内容</span><span>绑定 Agent</span><span>操作</span></div>
       <div v-for="item in rows" :key="itemKey(item)" class="catalog-row">
         <div class="catalog-name">
           <i :class="{ violet: kind === 'Skill' }"><WorkspaceIcon :name="kind === 'Skill' ? 'skill' : 'plug'" /></i>
           <div>
             <strong :title="item.name">{{ item.name || itemKey(item) }}</strong>
             <span v-if="kind === 'Skill'" :title="itemKey(item)">ID · {{ itemKey(item) }}</span>
-            <span v-if="detail(item)" :title="detail(item)">{{ detail(item) }}</span>
           </div>
         </div>
+        <span class="overview-description" :title="detail(item)">{{ detail(item) || '暂无说明' }}</span>
+        <span v-for="(value, index) in metadata(item)" :key="index" class="catalog-model" :title="value">{{ value }}</span>
         <div v-if="sourceFile" class="catalog-source">
           <span class="catalog-model" :title="sourceFile(item)">{{ sourceFile(item) || '未记录文件名' }}</span>
           <small><slot name="content" :item="item" /></small>

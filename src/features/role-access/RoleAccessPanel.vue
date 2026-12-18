@@ -8,7 +8,7 @@ const emit = defineEmits<{ accessChanged: [] }>()
 const state = useRoleAccess({ onChanged: () => emit('accessChanged') })
 
 const {
-  pageSize, roles, agents, chips, activeChip, configuration, loadingConfiguration, configurationError,
+  selectedUsers, pageSize, roles, agents, chips, activeChip, configuration, loadingConfiguration, configurationError,
   summary, filter, pageIndex, users, hasMore, loadingUsers, usersError, selectedIds, savingUserId,
   bulkRoleId, applyingBulk, invitationLogin, invitationRoleId, addingInvitation, newRoleName, creatingRole,
   savingPolicyFor,
@@ -58,7 +58,7 @@ onMounted(() => void load())
     <div class="section-heading">
       <div>
         <h3>角色配置</h3>
-        <p>创建业务角色，分配给企业 SSO 用户，再为 Agent 设置允许访问的角色。</p>
+        <p>内置 Admin 可管理系统配置和角色。请先为已登录用户分配 Admin，再撤销原管理员权限。每个租户至少保留一名管理员。</p>
       </div>
       <div class="section-actions">
         <el-button :loading="loadingConfiguration || loadingUsers" @click="load()">刷新</el-button>
@@ -82,7 +82,7 @@ onMounted(() => void load())
           </div>
           <form class="role-create" aria-label="新建角色" @submit.prevent="createRole">
             <el-input v-model="newRoleName" :maxlength="80" :disabled="creatingRole" aria-label="新角色名称"
-              placeholder="新角色名称，例如 财务" />
+              aria-required="true" placeholder="新角色名称（必填），例如 财务" />
             <el-button type="primary" native-type="submit" :loading="creatingRole" :disabled="!newRoleName.trim()">新建角色</el-button>
           </form>
         </div>
@@ -97,7 +97,7 @@ onMounted(() => void load())
             <span>已选 {{ selectedIds.length }} 人</span>
             <el-select v-model="bulkRoleId" :disabled="applyingBulk" aria-label="批量设置的角色" placeholder="设为角色">
               <el-option label="清除角色" value="" />
-              <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
+              <el-option v-for="role in roles" :key="role.id" :disabled="role.isAdministrator && selectedUsers.some(user => user.pending)" :label="role.isAdministrator ? role.name + '（系统管理）' : role.name" :value="role.id" />
             </el-select>
             <el-button type="primary" :loading="applyingBulk" @click="applyBulkRole">应用</el-button>
           </div>
@@ -123,7 +123,7 @@ onMounted(() => void load())
                 :disabled="!!savingUserId || applyingBulk" :aria-label="`${row.username} 的角色`"
                 @change="changeRole(row, $event)">
                 <el-option v-if="!row.pending" label="未分配" value="" />
-                <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
+                <el-option v-for="role in roles" :key="role.id" :disabled="role.isAdministrator && row.pending" :label="role.isAdministrator ? role.name + '（系统管理）' : role.name" :value="role.id" />
               </el-select>
             </template>
           </el-table-column>
@@ -146,10 +146,10 @@ onMounted(() => void load())
           <p>填写对方的企业登录名或已验证的邮箱。对方首次登录工作台时自动获得所选角色，之后可以像其他用户一样在上方列表里修改。</p>
           <form class="role-create" aria-label="添加预分配" @submit.prevent="addInvitation">
             <el-input v-model="invitationLogin" :maxlength="256" :disabled="addingInvitation" aria-label="登录名或邮箱"
-              placeholder="登录名或邮箱，例如 wangwu 或 wangwu@corp.com" />
+              aria-required="true" placeholder="登录名或邮箱（必填），例如 wangwu 或 wangwu@corp.com" />
             <el-select v-model="invitationRoleId" class="role-create-role" :disabled="addingInvitation || !roles.length"
-              aria-label="预分配的角色" :placeholder="roles.length ? '选择角色' : '请先新建角色'">
-              <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
+              aria-required="true" aria-label="预分配的角色" :placeholder="roles.length ? '选择角色（必填）' : '请先新建角色'">
+              <el-option v-for="role in roles" :key="role.id" :disabled="role.isAdministrator" :label="role.isAdministrator ? role.name + '（系统管理）' : role.name" :value="role.id" />
             </el-select>
             <el-button type="primary" native-type="submit" :loading="addingInvitation"
               :disabled="!invitationLogin.trim() || !invitationRoleId">添加预分配</el-button>

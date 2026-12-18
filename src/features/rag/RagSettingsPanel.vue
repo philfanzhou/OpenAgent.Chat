@@ -25,14 +25,17 @@ const rows = computed(() => allRagInstances.value.filter(({ instance }) =>
       </el-select>
       <button class="catalog-icon" aria-label="刷新列表" @click="loadRagInstances"><WorkspaceIcon name="retry" /></button>
     </div>
-    <div class="catalog-grid">
-      <div class="catalog-row catalog-head"><span>名称与状态</span><span>绑定 Agent</span><span>操作</span></div>
+    <div class="catalog-grid rag-overview">
+      <div class="catalog-row catalog-head"><span>名称与地址</span><span>实例 ID</span><span>类型与状态</span><span>数据集</span><span>绑定 Agent</span><span>操作</span></div>
       <div v-for="{ agentId, instance } in rows" :key="JSON.stringify([agentId, instance.id])" class="catalog-row">
         <div class="catalog-name"><i><WorkspaceIcon name="data" /></i>
           <div><strong>{{ instance.name || instance.id }}</strong>
-            <span>{{ instance.enabled ? '已启用' : '已停用' }} · {{ instance.type }} · {{ instance.apiEndpoint }}</span>
+            <span :title="instance.apiEndpoint">{{ instance.apiEndpoint }}</span>
           </div>
         </div>
+        <span class="catalog-model" :title="instance.id">{{ instance.id }}</span>
+        <span>{{ instance.type }} · {{ instance.enabled ? '已启用' : '已停用' }}</span>
+        <span class="catalog-model" :title="instance.collectionName">{{ instance.collectionName || '默认' }}</span>
         <span class="catalog-model" :title="describeResourceOwners(instance, agents)">{{ describeResourceOwners(instance, agents) }}</span>
         <span v-if="!agentId" class="catalog-model">只读</span>
         <div v-else class="catalog-actions">

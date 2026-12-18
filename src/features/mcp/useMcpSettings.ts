@@ -1,3 +1,4 @@
+import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, McpConnectionTestResult, McpServerConfig } from '../../shared/contracts/types'
@@ -11,7 +12,7 @@ import { mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
  * New servers are generic until an Agent claims them.
  */
 export function createDefaultMcp(): McpServerConfig {
-  return { name: '', url: '', type: 'Http', protocolVersion: null, agentIds: [] }
+  return { name: '', url: '', type: 'Http', protocolVersion: null, tokenHeader: 'None', agentIds: [] }
 }
 
 /** MCP server names are compared case-insensitively: bindings and profiles can differ in case. */
@@ -160,13 +161,24 @@ export function useMcpSettings(options: SettingsOptions) {
     mcpTestTarget.value = null
   }
 
+  function tokenIssue(server: McpServerConfig): string | undefined {
+    if (!server.tokenHeader || server.tokenHeader === 'None') return
+    const token = server.token?.trim()
+    if (token) return /^[!-~]{1,8192}$/.test(token) ? undefined : 'Token 不能包含空格或控制字符'
+    const existing = mcpServers.value.find(item => item.name === server.name)
+    if (!existing || existing.tokenHeader !== server.tokenHeader) return '请填写 MCP Token'
+    if (existing.url !== server.url.trim()) return '更换 URL 后请重新输入 Token'
+  }
+
   async function testMcp(server: McpServerConfig): Promise<void> {
     const target = { ...server, name: server.name.trim(), url: server.url.trim() }
     if (!target.url) return
+    const issue = tokenIssue(target)
+    if (issue) return options.notifyError(new Error(issue))
     const sequence = ++mcpTestSequence
     testingMcp.value = true
     mcpTestResult.value = null
-    mcpTestTarget.value = target
+    mcpTestTarget.value = { ...target, token: undefined }
     try {
       const result = await api.testConnection(target)
       if (sequence === mcpTestSequence) mcpTestResult.value = result
@@ -205,10 +217,12 @@ export function useMcpSettings(options: SettingsOptions) {
       options.notifyError(new Error(nameIssue))
       return
     }
-    if (!mcpDraft.value.url.trim()) {
-      options.notifyError(new Error('请输入 MCP URL'))
+    if (!isHttpEndpoint(mcpDraft.value.url)) {
+      options.notifyError(new Error('请输入有效的 MCP URL（HTTP 或 HTTPS）'))
       return
     }
+    const issue = tokenIssue(mcpDraft.value)
+    if (issue) return options.notifyError(new Error(issue))
     const duplicate = mcpServers.value.findIndex((item, index) =>
       index !== selectedMcpIndex.value && item.name.trim().toLowerCase() === name.toLowerCase())
     if (duplicate >= 0) {

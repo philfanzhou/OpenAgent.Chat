@@ -55,7 +55,7 @@ async function setup(modelProfileId = 'profile-1', runtimeId = 'saved-runtime',
       toolActivities: [{ name: 'search', callId: 'c1', result: '结果', arguments: {} }],
     }),
   ], 'Completed'),
-  agentId = 'agent-1') {
+  agentId = 'agent-1', noAvailableModel = false) {
   const streams = useConversationStreams()
   const conversations = ref<ConversationRecord[]>([])
   // 上一轮完成后的内存形态：合并展示消息（assistant 组携带末行序号 4，
@@ -67,6 +67,7 @@ async function setup(modelProfileId = 'profile-1', runtimeId = 'saved-runtime',
   const notifyError = vi.fn()
   const streaming = useChatStreaming({
     selectedAgentId,
+    noAvailableModel: ref(noAvailableModel),
     selectedLlmProfileId: ref(modelProfileId),
     selectedRuntimeId: ref(runtimeId),
     agents: ref([]),
@@ -235,6 +236,15 @@ describe('useChatStreaming', () => {
     expect(selectedConversation.value?.messages?.at(-1)?.error).toMatchObject({ title: 'Agent 执行失败', detail: 'Agent failed' })
     expect(notifyError).toHaveBeenCalledWith(failure)
     expect(ElMessage.warning).not.toHaveBeenCalled()
+  })
+
+  it('keeps the draft and warns before sending when no model is available', async () => {
+    const { streaming, notifyError } = await setup('', '', null, 'default', true)
+    streaming.message.value = '你好'
+    await streaming.send()
+    expect(notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('无可用模型') }))
+    expect(streaming.message.value).toBe('你好')
+    expect(api.streamChat).not.toHaveBeenCalled()
   })
 
   it('allows the Agent default without an admin model connection', async () => {

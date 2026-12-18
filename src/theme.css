@@ -412,3 +412,27 @@ html[data-theme='dark'] .el-loading-mask { background: rgba(33, 33, 33, .6); }
 .skill-avatar { color: var(--warn); background: var(--warn-soft); }
 .rag-avatar { color: #5c83c8; background: #eaf2ff; }
 html[data-theme='dark'] .rag-avatar { color: #8fb3e0; background: #1f2a3d; }
+
+.el-message.el-message--error {
+  left: auto; right: 20px; transform: none; max-width: min(380px, calc(100vw - 40px));
+  padding: 12px 16px; background: var(--bg); border: 1px solid var(--border);
+  box-shadow: 0 4px 18px rgba(0,0,0,.11); border-radius: 10px;
+}
+.el-message.el-message--error .el-message__icon { color: var(--danger); font-size: 18px; margin-right: 10px; }
+.el-message.el-message--error .el-message__content { color: var(--text); line-height: 1.55; overflow-wrap: anywhere; }
+.el-message.workspace-error { align-items: flex-start; padding-right: 38px; }
+.workspace-error .error-copy { color: var(--text-muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; max-height: 32vh; overflow: auto; }
+.workspace-error .error-copy strong { display: block; color: var(--text); font-size: 14px; line-height: 18px; margin-bottom: 4px; }
+.workspace-error .error-copy small { display: block; user-select: text; margin-top: 5px; }
+.el-message.workspace-error .el-message__closeBtn { top: 21px; right: 12px; color: var(--text-muted); }
+html[data-theme='dark'] .model-warning { color-scheme: dark; }
+.model-warning {
+  max-width: 820px; margin: 0 auto 10px; display: flex; align-items: center; gap: 9px;
+  padding: 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.5;
+  color: var(--text); background: light-dark(#fff7e8, #33291b); border: 1px solid light-dark(#f3dfba, #59442b);
+}
+.model-warning svg { color: light-dark(#b46a08, #ebb45d); flex: none; }
+.model-warning strong { white-space: nowrap; font-weight: 600; }
+.model-warning span { flex: 1; color: var(--text-muted); }
+.model-warning button { color: var(--accent-hover); background: none; padding: 0 4px; border: 0; cursor: pointer; font: inherit; font-weight: 600; white-space: nowrap; }
+.model-warning .dismiss-warning { color: var(--text-muted); font-size: 18px; line-height: 1; }
