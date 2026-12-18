@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { groupConversationsByDay } from '../conversationGroups'
+import type { ConversationGroupLabel } from '../conversationGroups'
 import type { ConversationRecord, CurrentUserContext } from '../types'
 
 const props = defineProps<{
@@ -32,6 +33,32 @@ const filteredConversations = computed(() => {
 })
 
 const conversationGroups = computed(() => groupConversationsByDay(filteredConversations.value))
+// —— 分组折叠：收起后只保留标题行；状态按分组标签记在 localStorage，刷新后保持。——
+const GROUP_COLLAPSE_KEY = 'openagent.sidebar.collapsedGroups'
+function readCollapsedGroups(): Set<string> {
+  try {
+    const raw = globalThis.localStorage?.getItem(GROUP_COLLAPSE_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+const collapsedGroups = ref<Set<string>>(readCollapsedGroups())
+function isGroupCollapsed(label: ConversationGroupLabel): boolean {
+  return collapsedGroups.value.has(label)
+}
+function toggleGroup(label: ConversationGroupLabel): void {
+  const next = new Set(collapsedGroups.value)
+  if (next.has(label)) next.delete(label)
+  else next.add(label)
+  collapsedGroups.value = next
+  try {
+    globalThis.localStorage?.setItem(GROUP_COLLAPSE_KEY, JSON.stringify([...next]))
+  } catch {
+    // 隐私模式等场景下写入失败不影响使用，仅本次会话内生效。
+  }
+}
 
 const displayUserName = computed(() => {
   const username = props.currentUser?.username?.trim()
@@ -76,8 +103,12 @@ function formatTime(value: string): string {
     <div class="conversation-heading"><div><span class="section-label">对话</span><strong>{{ filteredConversations.length }}</strong></div><el-button text class="sidebar-refresh" :loading="props.loading" @click="emit('refresh')">同步</el-button></div>
     <el-scrollbar class="conversation-list" wrap-class="conversation-list-wrap">
       <div v-for="group in conversationGroups" :key="group.label" class="conversation-group">
-        <div class="conversation-group-label">{{ group.label }}</div>
-        <div v-for="item in group.items" :key="item.conversationId" class="conversation-item" :class="{ active: props.selectedConversationId === item.conversationId, streaming: props.streamingConversationIds.includes(item.conversationId) }" @click="emit('select', item)">
+        <button type="button" class="conversation-group-label" :class="{ collapsed: isGroupCollapsed(group.label) }" :aria-expanded="!isGroupCollapsed(group.label)" :title="isGroupCollapsed(group.label) ? '展开' : '收起'" :data-group-label="group.label" @click="toggleGroup(group.label)">
+  <span class="conversation-group-caret" aria-hidden="true">▾</span>
+  <span class="conversation-group-title">{{ group.label }}</span>
+  <small>{{ group.items.length }}</small>
+</button>
+        <div v-for="item in group.items" v-show="!isGroupCollapsed(group.label)" :key="item.conversationId" class="conversation-item" :class="{ active: props.selectedConversationId === item.conversationId, streaming: props.streamingConversationIds.includes(item.conversationId) }" @click="emit('select', item)">
           <div class="conversation-icon">{{ (item.title || '新').slice(0, 1) }}</div>
           <div class="conversation-content"><div class="conversation-title">{{ item.title || '未命名会话' }}</div><div class="conversation-meta"><span v-if="props.streamingConversationIds.includes(item.conversationId)" class="conversation-streaming"><i />生成中</span><span v-else>{{ item.agentId || '自动路由' }}</span><time>{{ formatTime(item.updatedAt || item.lastMessageAt) }}</time></div></div>
           <el-button text class="conversation-more" aria-label="删除会话" title="删除会话" @click.stop="emit('delete', item)">×</el-button>

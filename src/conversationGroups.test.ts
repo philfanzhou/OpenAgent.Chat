@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupConversationsByDay } from './conversationGroups'
+import { beijingDay, compareGroupLabels, groupConversationsByDay } from './conversationGroups'
 import type { ConversationRecord } from './types'
 
 function record(id: string, updatedAt: string): ConversationRecord {
@@ -20,50 +20,62 @@ function record(id: string, updatedAt: string): ConversationRecord {
   } as ConversationRecord
 }
 
-// 固定"现在"，避免测试依赖真实时钟。
-const NOW = new Date('2026-11-20T09:30:00')
+// 固定"现在"：北京时间 2026-11-20 09:30（UTC 01:30）。
+const NOW = new Date('2026-11-20T09:30:00+08:00')
 
 describe('groupConversationsByDay', () => {
   it('keeps last-night conversations (under 24h old) out of 今天', () => {
-    // 昨晚 23:59 → 距今不足 24 小时，但日历日属于昨天（旧实现按时间差floor归入今天）。
     const lateNight = record('late', '2026-11-19T23:59:00+08:00')
     const thisMorning = record('morning', '2026-11-20T08:00:00+08:00')
-
-    const groups = groupConversationsByDay([thisMorning, lateNight], NOW)
-
-    expect(groups).toEqual([
+    expect(groupConversationsByDay([thisMorning, lateNight], NOW)).toEqual([
       { label: '今天', items: [thisMorning] },
       { label: '昨天', items: [lateNight] },
     ])
   })
 
-  it('labels two calendar days ago as 更早', () => {
+  it('labels two calendar days ago as 30天内 (30 calendar days back, boundary included)', () => {
     const older = record('older', '2026-11-18T10:00:00+08:00')
-    expect(groupConversationsByDay([older], NOW)).toEqual([
-      { label: '更早', items: [older] },
+    const boundary = record('edge-in', '2026-10-21T00:30:00+08:00') // 恰好 30 天前 → 仍算 30 天内
+    expect(groupConversationsByDay([older, boundary], NOW)).toEqual([{ label: '30天内', items: [older, boundary] }])
+  })
+
+  it('splits conversations older than 30 days into YYYY-MM groups, newest month first', () => {
+    const oct = record('oct', '2026-10-15T10:00:00+08:00')
+    const sep = record('sep', '2026-09-01T10:00:00+08:00')
+    const boundary = record('edge', '2026-10-20T23:30:00+08:00') // 北京时间 30 天边界之外（10-21 起算 30 天内）
+    expect(groupConversationsByDay([sep, oct, boundary], NOW)).toEqual([
+      { label: '2026-10', items: [oct, boundary] },
+      { label: '2026-09', items: [sep] },
     ])
   })
 
-  it('labels yesterday midday as 昨天', () => {
-    const yesterday = record('y', '2026-11-19T12:00:00+08:00')
-    expect(groupConversationsByDay([yesterday], NOW)).toEqual([
-      { label: '昨天', items: [yesterday] },
-    ])
+  it('orders groups 置顶 → 今天 → 昨天 → 30天内 → months regardless of input order', () => {
+    const pinned = { ...record('pin', '2026-05-01T10:00:00+08:00'), pinned: true } as ConversationRecord
+    const list = [
+      record('sep', '2026-09-02T10:00:00+08:00'),
+      record('within', '2026-11-10T10:00:00+08:00'),
+      record('y', '2026-11-19T12:00:00+08:00'),
+      record('oct', '2026-10-02T10:00:00+08:00'),
+      record('today', '2026-11-20T08:00:00+08:00'),
+      pinned,
+    ]
+    expect(groupConversationsByDay(list, NOW).map(group => group.label)).toEqual(['置顶', '今天', '昨天', '30天内', '2026-10', '2026-09'])
+    expect(compareGroupLabels('2026-10', '2026-09')).toBeLessThan(0)
   })
 
-  it('groups invalid dates into 更早', () => {
+  it('groups invalid dates into 未知时间 (last)', () => {
     const broken = record('broken', 'not-a-date')
-    expect(groupConversationsByDay([broken], NOW)).toEqual([
-      { label: '更早', items: [broken] },
-    ])
+    expect(groupConversationsByDay([broken], NOW)).toEqual([{ label: '未知时间', items: [broken] }])
+    expect(compareGroupLabels('未知时间', '2026-01')).toBeGreaterThan(0)
   })
 
-  it('groups by local calendar day regardless of timezone offset in the timestamp', () => {
-    // 用本地时区构造同一时刻的时间戳（序列化为 UTC 后仍指同一本地日历日）。
-    const localMorning = new Date(2026, 10, 20, 8, 0)
-    const item = record('utc', localMorning.toISOString())
-    expect(groupConversationsByDay([item], NOW)).toEqual([
-      { label: '今天', items: [item] },
-    ])
+  it('divides days by Beijing time, independent of the browser time zone', () => {
+    // 2026-11-19T16:30Z = 北京时间 11-20 00:30 → 今天；在 UTC/美洲浏览器上本地日期仍是 11-19。
+    expect(beijingDay('2026-11-19T16:30:00Z')).toBe('2026-11-20')
+    expect(beijingDay('2026-11-19T15:59:59Z')).toBe('2026-11-19')
+    const justAfterMidnight = record('bj', '2026-11-19T16:30:00Z')
+    expect(groupConversationsByDay([justAfterMidnight], NOW)).toEqual([{ label: '今天', items: [justAfterMidnight] }])
+    // 月分组也按北京时间：2026-10-31T16:30Z 已是北京时间 11-01 → 不属于 2026-10。
+    expect(beijingDay('2026-10-31T16:30:00Z')).toBe('2026-11-01')
   })
 })
