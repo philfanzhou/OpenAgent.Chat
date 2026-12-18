@@ -38,7 +38,6 @@ interface SettingsOptions {
 export function useSkillSettings(options: SettingsOptions) {
   const uploadingSkill = ref(false)
 
-  const skillPackageInput = ref<HTMLInputElement | null>(null)
 
   const showSkillTextEditor = ref(false)
 
@@ -124,30 +123,22 @@ export function useSkillSettings(options: SettingsOptions) {
   }
 
   async function openSkillPicker(): Promise<void> {
-    try {
-      skillCatalog.value = await api.listSkills()
-      showSkillPicker.value = true
-    } catch (error) {
-      options.notifyError(error)
-    }
+    if (await loadSkillCatalog()) showSkillPicker.value = true
   }
 
-  async function loadSkillCatalog(): Promise<void> {
+  async function loadSkillCatalog(): Promise<boolean> {
     try {
       skillCatalog.value = await api.listSkills()
+      return true
     } catch (error) {
       options.notifyError(error)
+      return false
     }
   }
 
   // 分组键是 Agent 时上传归属该 Agent；未指定时新建通用 Skill。
   function setUploadGroup(groupKey?: string): void {
     uploadAgentId = groupKey || undefined
-  }
-
-  function chooseSkillPackage(groupKey?: string): void {
-    setUploadGroup(groupKey)
-    skillPackageInput.value?.click()
   }
 
   function currentSkillMarkdown(): string {
@@ -268,5 +259,5 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  return { skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, skillPackageInput, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, chooseSkillPackage, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
+  return { skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, setUploadGroup, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
 }

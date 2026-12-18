@@ -1,16 +1,26 @@
-FROM node:22-alpine AS build
-WORKDIR /app
-
+FROM node:22-alpine AS frontend
+WORKDIR /src
+RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN corepack enable && pnpm install --frozen-lockfile
-
-COPY . ./
+RUN pnpm install --frozen-lockfile
+COPY index.html tsconfig.json vite.config.ts ./
+COPY public public
+COPY src src
 RUN pnpm build
 
-FROM nginx:1.27-alpine AS runtime
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /app/dist/ /usr/share/nginx/html/
-EXPOSE 80
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY server/Chat.csproj ./
+RUN dotnet restore Chat.csproj
+COPY server/ ./
+RUN dotnet publish Chat.csproj -c Release --no-restore -o /out
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /app
+COPY --from=build /out/ ./
+COPY --from=frontend /src/dist/ ./wwwroot/
+USER $APP_UID
+EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-  # alpine 里 localhost 先解析到 IPv6 的 ::1，而 nginx 只监听 IPv4；用 127.0.0.1 才能连上。
-  CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1
+  CMD ["dotnet", "Chat.dll", "--health-check"]
+ENTRYPOINT ["dotnet", "Chat.dll"]

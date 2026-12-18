@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { createImageResolver, extractImageRefs, isSelfContainedImageRef } from '../markdownAssets'
-import type { MessageFile } from '../types'
+import { extractImageRefs, isSelfContainedImageRef } from '../shared/presentation/markdownImages'
+import { createImageResolver } from '../features/files/markdownAssets'
+import type { MessageFile } from '../shared/contracts/types'
 import MarkdownContent from '../shared/presentation/MarkdownContent.vue'
 
 const props = defineProps<{

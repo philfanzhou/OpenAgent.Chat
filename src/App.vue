@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { api } from './api'
+import { api as agentsApi } from './features/agents/api'
+import { api as conversationsApi } from './features/conversations/api'
+import { api as modelsApi } from './features/models/api'
 import { chatFilePreview } from './features/chat/filePreview'
 import ChatHeader from './components/ChatHeader.vue'
 import ContextOverview from './features/chat/ContextOverview.vue'
@@ -10,28 +12,28 @@ import TurnDetail from './features/chat/TurnDetail.vue'
 import type { ConversationRecordDto } from './shared/contracts/wire'
 import { useMessageBranches } from './composables/useMessageBranches'
 import { actionNames } from './features/conversations/branch'
-import ChatMessages from './components/ChatMessages.vue'
-import ChatSidebar from './components/ChatSidebar.vue'
-import MessageComposer from './components/MessageComposer.vue'
+import ChatMessages from './features/chat/ChatMessages.vue'
+import ChatSidebar from './features/conversations/ChatSidebar.vue'
+import MessageComposer from './features/chat/MessageComposer.vue'
 import { useWorkspacePage } from './app/useWorkspacePage'
 import { appendReference } from './features/files/drafts'
 import type { CatalogItem } from './features/files/types'
 import { useTaskBadge } from './app/useTaskBadge'
 import { taskOrigin, type ChatTask } from './features/chat/tasks'
-import { useAuthentication } from './composables/useAuthentication'
+import { useAuthentication } from './features/auth/useAuthentication'
 import { useChatStreaming } from './composables/useChatStreaming'
-import { useConversationState } from './composables/useConversationState'
+import { useConversationState } from './features/conversations/useConversationState'
 import { useConversationDrafts } from './composables/useConversationDrafts'
-import { useConversationStreams } from './composables/useConversationStreams'
-import { useFileHandling } from './composables/useFileHandling'
+import { useConversationStreams } from './features/chat/useConversationStreams'
+import { useFileHandling } from './features/files/useFileHandling'
 import { usePanelLayout } from './app/usePanelLayout'
-import { useSettings } from './composables/useSettings'
-import { buildDisplayMessages } from './messagePresentation'
+import { useSettings } from './app/useSettings'
+import { buildDisplayMessages } from './features/chat/messagePresentation'
 import { shouldFallbackAgentSelection } from './shared/agentSelection'
 import { resolveAgentDefaultModel } from './shared/agentDefaultModel'
 import { errorMessage } from './shared/errorMessage'
-import { formatCacheHitRate, formatTokenCount } from './tokenUsage'
-import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './types'
+import { formatCacheHitRate, formatTokenCount } from './shared/presentation/tokenUsage'
+import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './shared/contracts/types'
 
 import InlineMarkdown from './components/InlineMarkdown.vue'
 import InlineHtmlReport from './components/InlineHtmlReport.vue'
@@ -49,13 +51,13 @@ let controls: Promise<void> | undefined
 function prepareControls() {
   return controls ??= import('./app/dialogControls').then(module => module.installDialogControls(app))
 }
-const LoginPage = defineAsyncComponent(() => import('./components/LoginPage.vue'))
+const LoginPage = defineAsyncComponent(() => import('./features/auth/LoginPage.vue'))
 const SettingsDialog = defineAsyncComponent(async () => {
   const [dialog] = await Promise.all([import('./app/SettingsDialog.vue'), prepareControls()])
   return dialog
 })
 const InteractionDebugDialog = defineAsyncComponent(async () => {
-  const [dialog] = await Promise.all([import('./components/InteractionDebugDialog.vue'), prepareControls()])
+  const [dialog] = await Promise.all([import('./features/diagnostics/InteractionDebugDialog.vue'), prepareControls()])
   return dialog
 })
 
@@ -88,34 +90,26 @@ const authentication = useAuthentication({
   notifyError,
 })
 const {
-  connectionMode,
-  routerUrl,
-  engineUrl,
-  tenantId,
   statusText,
-  authConfig,
+  authSession,
   authLoading,
   authView,
   authError,
   authReason,
-  activeEndpointUrl,
-  activeEndpointLabel,
-  activeEndpointHost,
-  connect,
-  updateLoginConnection,
   loginWithPassword,
   loginWithOidc,
   returnToWorkspace,
   detectAuthentication,
   logout,
-  testHealth,
   initializeAuthentication,
   disposeAuthentication,
 } = authentication
 
+const endpoint = window.location.origin
+
 const pendingTasks = useTaskBadge(
   () => authView.value === 'workspace' && currentUser.value
-    ? JSON.stringify([activeEndpointUrl.value, currentUser.value.tenantId, currentUser.value.userId]) : undefined,
+    ? JSON.stringify([endpoint, currentUser.value.tenantId, currentUser.value.userId]) : undefined,
   () => page.value === 'tasks',
 )
 
@@ -124,9 +118,6 @@ const settings = useSettings({
   selectedAgentId,
   selectedLlmProfileId,
   selectedRuntimeId,
-  connectionMode,
-  routerUrl,
-  engineUrl,
   notifyError,
 })
 const {
@@ -141,21 +132,13 @@ const {
 } = settings
 
 const settingsDialogContext = {
+  endpoint,
   ...settings,
-  connectionMode,
-  routerUrl,
-  engineUrl,
-  tenantId,
   statusText,
-  authConfig,
+  authSession,
   currentUser,
   agents,
-  selectedAgentId,
-  activeEndpointLabel,
-  activeEndpointHost,
-  connect,
   logout,
-  testHealth,
 }
 
 const files = useFileHandling({
@@ -283,7 +266,7 @@ async function locateFile(item: CatalogItem) {
   const request = ++locating
   try {
     const record = conversations.value.find(c => c.conversationId === item.conversationId)
-      ?? await api.getConversation(item.conversationId)
+      ?? await conversationsApi.getConversation(item.conversationId)
     if (request !== locating || page.value !== 'files') return
     returnToChat()
     if (selectedConversation.value?.conversationId !== item.conversationId) await selectConversation(record)
@@ -311,7 +294,7 @@ async function locateTask(task: ChatTask) {
   try {
     const active = conversations.value.find(record => record.conversationId === task.conversationId)
     const record = active && conversationStreams.isStreaming(task.conversationId)
-      ? active : await api.getConversation(task.conversationId)
+      ? active : await conversationsApi.getConversation(task.conversationId)
     if (page.value !== 'tasks' || locating !== request) return
     const input = taskOrigin(task, record)
     if (!input) return ElMessage.info('该轮次还没有可定位的原消息')
@@ -357,8 +340,8 @@ async function decideApproval(approval: ToolApprovalDto, decision: 'approve' | '
   deciding.add(approval.approvalId)
   try {
     const updated = decision === 'approve'
-      ? await api.approveApproval(conversation.conversationId, approval.approvalId)
-      : await api.denyApproval(conversation.conversationId, approval.approvalId)
+      ? await conversationsApi.approveApproval(conversation.conversationId, approval.approvalId)
+      : await conversationsApi.denyApproval(conversation.conversationId, approval.approvalId)
     const index = conversation.approvals?.findIndex(item => item.approvalId === updated.approvalId) ?? -1
     if (index >= 0 && conversation.approvals) conversation.approvals[index] = updated
   } catch (error) {
@@ -377,11 +360,7 @@ function handleDeny(approval: ToolApprovalDto): void {
 }
 
 const selectedAgent = computed(() => agents.value.find(agent => agent.agentId === selectedAgentId.value) || null)
-const routeMode = computed(() => connectionMode.value === 'engine'
-  ? 'Engine 直连'
-  : selectedAgentId.value === AUTO_AGENT_ID
-    ? '自动意图路由'
-    : '显式 Agent')
+const routeMode = computed(() => selectedAgentId.value === AUTO_AGENT_ID ? '自动意图路由' : '显式 Agent')
 
 // 切换 Agent：清掉上一个 Agent 的能力草稿，并切到新 Agent 的默认模型。
 // 默认模型不在当前用户可选的模型列表里（已删除或无权限）时保持当前选择不切换。
@@ -395,12 +374,6 @@ const visibleMessageCount = computed(() => buildDisplayMessages(currentMessages.
   .filter(m => m.role === 'user' || m.role === 'assistant').length)
 const usage = computed(() => currentUsageSummary.value.usage)
 
-watch(connectionMode, mode => {
-  statusText.value = '未连接'
-  if (mode === 'engine' && selectedAgentId.value === AUTO_AGENT_ID) {
-    selectedAgentId.value = agents.value[0]?.agentId || ''
-  }
-})
 
 function notifyError(error: unknown): void {
   ElMessage.error(errorMessage(error, '请求失败'))
@@ -422,7 +395,7 @@ function newConversation(): void {
   showChat()
   clearSelectedConversation()
   // 新会话强制回到 Auto 意图路由，避免继承上一个会话选中的 Agent。
-  if (connectionMode.value === 'router') selectedAgentId.value = AUTO_AGENT_ID
+  selectedAgentId.value = AUTO_AGENT_ID
 }
 
 function resetWorkspace(): void {
@@ -444,7 +417,7 @@ function resetWorkspace(): void {
 
 async function loadChoices(): Promise<void> {
   const version = workspaceVersion
-  const catalog = await api.availableModels()
+  const catalog = await modelsApi.availableModels()
   if (version !== workspaceVersion) return
   if (!modelChoices.value.length && !selectedConversation.value && !selectedLlmProfileId.value) {
     selectedLlmProfileId.value = resolveAgentDefaultModel(selectedAgent.value, catalog.models) ?? catalog.models[0]?.id ?? ''
@@ -467,7 +440,7 @@ async function loadWorkspace(): Promise<void> {
   workspaceLoading.value = true
   try {
     const [agentResult, llmResult] = await Promise.allSettled([
-      api.listAgents(),
+      agentsApi.listAgents(),
       loadChoices(),
       refreshConversations(),
     ])
@@ -475,7 +448,7 @@ async function loadWorkspace(): Promise<void> {
     if (agentResult.status === 'fulfilled') agents.value = agentResult.value
     else notifyError(agentResult.reason)
     if (llmResult.status === 'rejected') notifyError(llmResult.reason)
-    if (shouldFallbackAgentSelection(connectionMode.value, selectedAgentId.value, agents.value)) {
+    if (shouldFallbackAgentSelection(selectedAgentId.value, agents.value)) {
       selectedAgentId.value = agents.value[0]?.agentId || ''
       config.value = null
       // 兜底切换等同于用户切换 Agent：清掉旧 Agent 的能力草稿并套用新 Agent 的默认模型。
@@ -517,7 +490,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <LoginPage v-if="authView === 'login'" :auth-config="authConfig" :loading="authLoading" :error="authError" :reason="authReason" :connection-mode="connectionMode" :router-url="routerUrl" :engine-url="engineUrl" :tenant-id="tenantId" @basic-login="loginWithPassword" @oidc-login="loginWithOidc" @retry="detectAuthentication(false)" @update-connection="updateLoginConnection" />
+  <LoginPage v-if="authView === 'login'" :auth-session="authSession" :loading="authLoading" :error="authError" :reason="authReason" @basic-login="loginWithPassword" @oidc-login="loginWithOidc" @retry="detectAuthentication" />
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
@@ -532,7 +505,7 @@ onBeforeUnmount(() => {
       <TaskCenter :conversations="conversations" @back="showChat" @locate="locateTask" @pending="pendingTasks = $event" />
     </el-main>
     <el-main v-show="page === 'chat'" class="main-panel">
-      <ChatHeader :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" :allow-auto="connectionMode === 'router'" :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
+      <ChatHeader :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" allow-auto :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
         <template v-if="sidebarCollapsed" #leading>
           <button class="panel-toggle open-sidebar" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar"><WorkspaceIcon name="leftPanel" /></button>
         </template>
@@ -554,7 +527,7 @@ onBeforeUnmount(() => {
           <ChatMessages :can-branch="available" @branch="begin" @quote="reply = $event" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
           <MessageComposer :reply="reply" @cancel-reply="reply = undefined"
             @locate-reply="selectedConversation && chatMessagesRef?.locateMessage($event, selectedConversation.conversationId)"
-            @choose-history="openFiles(true)" :model-value="message" :endpoint-url="activeEndpointUrl" :endpoint-label="activeEndpointLabel" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
+            @choose-history="openFiles(true)" :model-value="message" :endpoint-url="endpoint" endpoint-label="Chat 服务端" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
         </section>
         <aside class="context-panel" :class="{ inspecting: panelOpen }">
           <div class="context-panel-head">
@@ -609,8 +582,8 @@ onBeforeUnmount(() => {
             </section>
           </template>
           <template v-else>
-            <section><span class="context-label">路由</span><strong>{{ routeMode }}</strong><p>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '由意图识别 Agent 分析请求并选择目标。' : (selectedAgent?.description || selectedAgentId) }}</p><dl><div><dt>Agent</dt><dd>{{ connectionMode === 'router' && selectedAgentId === AUTO_AGENT_ID ? '自动选择' : (selectedAgent?.name || selectedAgentId) }}</dd></div><div><dt>模型</dt><dd>{{ modelChoices.find(item => item.id === selectedLlmProfileId)?.modelId || 'Agent 配置的模型' }}</dd></div></dl></section>
-            <section><span class="context-label">当前账号</span><dl><div><dt>用户名</dt><dd>{{ currentUser?.username || '未设置' }}</dd></div><div><dt>邮箱</dt><dd :title="currentUser?.email">{{ currentUser?.email || '未设置' }}</dd></div><div><dt>ID</dt><dd :title="currentUser?.userId">{{ currentUser?.userId || 'Guest' }}</dd></div><div><dt>租户</dt><dd>{{ currentUser?.tenantId || tenantId || '—' }}</dd></div><div><dt>{{ activeEndpointLabel }}</dt><dd :title="activeEndpointUrl">{{ activeEndpointHost }}</dd></div></dl></section>
+            <section><span class="context-label">路由</span><strong>{{ routeMode }}</strong><p>{{ selectedAgentId === AUTO_AGENT_ID ? '由意图识别 Agent 分析请求并选择目标。' : (selectedAgent?.description || selectedAgentId) }}</p><dl><div><dt>Agent</dt><dd>{{ selectedAgentId === AUTO_AGENT_ID ? '自动选择' : (selectedAgent?.name || selectedAgentId) }}</dd></div><div><dt>模型</dt><dd>{{ modelChoices.find(item => item.id === selectedLlmProfileId)?.modelId || 'Agent 配置的模型' }}</dd></div></dl></section>
+            <section><span class="context-label">当前账号</span><dl><div><dt>用户名</dt><dd>{{ currentUser?.username || '未设置' }}</dd></div><div><dt>邮箱</dt><dd :title="currentUser?.email">{{ currentUser?.email || '未设置' }}</dd></div><div><dt>ID</dt><dd :title="currentUser?.userId">{{ currentUser?.userId || 'Guest' }}</dd></div><div><dt>租户</dt><dd>{{ currentUser?.tenantId || '—' }}</dd></div><div><dt>Chat 服务端</dt><dd :title="endpoint">{{ endpoint }}</dd></div></dl></section>
             <section><span class="context-label">当前会话</span><dl><div><dt>消息</dt><dd>{{ visibleMessageCount }}</dd></div><div><dt>状态</dt><dd>{{ conversationStatusText }}</dd></div><div><dt>ID</dt><dd class="conversation-id" :title="selectedConversation?.conversationId">{{ selectedConversation?.conversationId || '尚未创建' }}</dd></div></dl>
             </section>
             <section class="inspector-actions"><span class="context-label">操作</span><div class="inspector-action-grid"><el-button class="inspector-action" size="small" @click="openSettings('health')"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 4 10 2-5h6" /></svg></span><span>健康检查</span></el-button><el-button class="inspector-action" size="small" :disabled="!selectedConversation" :title="selectedConversation ? '查看本次会话的全部 LLM 交互记录' : '发送首条消息创建会话后可用'" @click="showInteractionDebug = true"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7" /></svg></span><span>会话记录</span></el-button></div></section>

@@ -1,6 +1,7 @@
 import { ElMessage } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import { api } from '../features/agents/api'
+import { api as diagnostics } from '../features/diagnostics/api'
 import { createDefaultMcp, useMcpSettings } from '../features/mcp/useMcpSettings'
 import { createDefaultLlm, useModelSettings } from '../features/models/useModelSettings'
 import { createDefaultRag, useRagSettings } from '../features/rag/useRagSettings'
@@ -9,7 +10,7 @@ import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { useAgentSettings } from '../features/agents/useAgentSettings'
 import { shouldFallbackAgentSelection } from '../shared/agentSelection'
-import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type ConnectionMode } from '../shared/contracts/types'
+import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary } from '../shared/contracts/types'
 
 export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'role-access' | 'rag'
 
@@ -18,9 +19,6 @@ interface SettingsOptions {
   selectedAgentId: Ref<string>
   selectedRuntimeId?: Ref<string>
   selectedLlmProfileId: Ref<string>
-  connectionMode: Ref<ConnectionMode>
-  routerUrl: Ref<string>
-  engineUrl: Ref<string>
   notifyError: (error: unknown) => void
 }
 
@@ -33,7 +31,7 @@ interface SettingsOptions {
  */
 export function useSettings(options: SettingsOptions) {
   const runtimeSettings = useRuntimeSettings(options.selectedRuntimeId ?? ref(''), options.notifyError)
-  const showSettings = ref(!(options.connectionMode.value === 'router' ? options.routerUrl.value : options.engineUrl.value))
+  const showSettings = ref(false)
 
   const activeSettings = ref<SettingsPanel>('gateway')
 
@@ -78,7 +76,7 @@ export function useSettings(options: SettingsOptions) {
     try {
       const refreshed = await api.listAgents()
       options.agents.value = refreshed
-      if (shouldFallbackAgentSelection(options.connectionMode.value, options.selectedAgentId.value, refreshed)) {
+      if (shouldFallbackAgentSelection(options.selectedAgentId.value, refreshed)) {
         switchSelectedAgent(refreshed[0]?.agentId || '')
       }
       if (options.selectedAgentId.value && options.selectedAgentId.value !== AUTO_AGENT_ID && activeSettings.value === 'agent') {
@@ -193,6 +191,15 @@ export function useSettings(options: SettingsOptions) {
     await Promise.all([loadLlmProfiles(), createAgent(), mcp.loadMcpProfiles(), skill.loadSkillCatalog(), rag.loadRagInstances()])
   }
 
+  async function testHealth(path: '/health' | '/ready'): Promise<void> {
+    try {
+      await diagnostics.health(path)
+      ElMessage.success(path === '/health' ? 'Live 健康检查通过' : 'Ready 健康检查通过')
+    } catch (error) {
+      options.notifyError(error)
+    }
+  }
+
   function resetSettings(): void {
     runtimeSettings.reset()
     handleAgentChange()
@@ -211,6 +218,7 @@ export function useSettings(options: SettingsOptions) {
 
   return {
     runtimeSettings,
+    testHealth,
     showSettings,
     activeSettings,
     refreshingAgents,

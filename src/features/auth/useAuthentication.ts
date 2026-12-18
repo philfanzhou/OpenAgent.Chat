@@ -1,42 +1,11 @@
-import { computed, ref, type Ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import {
-  ApiError,
-  AUTH_FAILURE_EVENT,
-  getConnectionMode,
-  getEngineBaseUrl,
-  getRouterBaseUrl,
-  getTenantId,
-  setConnectionMode,
-  setEngineBaseUrl,
-  setRouterBaseUrl,
-  setTenantId,
-} from '../../shared/api/http'
+import { ref, type Ref } from 'vue'
+import { ApiError, AUTH_FAILURE_EVENT, setSessionContext } from '../../shared/api/http'
+import { HEALTH_CHECK_CACHE_KEY } from '../../shared/sessionStorageKeys'
 import { api } from './api'
-import { clearAuthentication, getAccessToken, getAccessTokenExpiresAt, getRefreshToken, setAccessToken } from './session'
-import {
-  beginOidcLogin,
-  buildOidcLogoutUrl,
-  cleanAuthorizationCallbackUrl,
-  clearAuthState,
-  completeOidcLogin,
-  LOGIN_HASH,
-  markReauthenticationRequired,
-  refreshOidcSession,
-  sanitizeReturnHash,
-  WORKSPACE_HASH,
-} from './auth'
-import type { AuthConfig, ConnectionMode, CurrentUserContext } from '../../shared/contracts/types'
-import { normalizeServiceUrl } from '../../shared/api/http'
-
-// Silent renew scheduling: refresh 60s before expiry with a 5s floor, or retry
-// after 5 minutes when the expiry timestamp is unavailable.
-const RENEW_MIN_DELAY_MS = 5_000
-const RENEW_LEAD_TIME_MS = 60_000
-const RENEW_FALLBACK_DELAY_MS = 5 * 60_000
+import { clearLegacyAuth, LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from './auth'
+import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
 
 export interface AuthenticationOptions {
-  health: (path: '/health' | '/ready') => Promise<void>
   currentUser: Ref<CurrentUserContext | null>
   loadWorkspace: () => Promise<void>
   resetWorkspace: () => void
@@ -45,123 +14,42 @@ export interface AuthenticationOptions {
   notifyError: (error: unknown) => void
 }
 
-/**
- * Authentication state: manages the active connection endpoint, password and
- * OIDC login flows, session restoration and silent token renewal.
- */
+const returnKey = 'openagent.login.return'
+
 export function useAuthentication(options: AuthenticationOptions) {
-  const connectionMode = ref<ConnectionMode>(getConnectionMode())
-  const routerUrl = ref(getRouterBaseUrl())
-  const engineUrl = ref(getEngineBaseUrl())
-  const token = ref(getAccessToken())
-  const tenantId = ref(getTenantId())
   const statusText = ref('未连接')
-  const authConfig = ref<AuthConfig | null>(null)
+  const authSession = ref<AuthSession | null>(null)
   const authLoading = ref(false)
   const authView = ref<'restoring' | 'login' | 'workspace' | 'forbidden'>('restoring')
   const authError = ref('')
   const authReason = ref('')
-  const authReturnHash = ref(sanitizeReturnHash(window.location.hash))
-  let renewTimer: number | null = null
-  let renewInFlight: Promise<boolean> | null = null
+  let loggingOut = false
+  let returnHash = sanitizeReturnHash(window.location.hash)
 
-  const activeEndpointUrl = computed(() => connectionMode.value === 'router' ? routerUrl.value : engineUrl.value)
-  const activeEndpointLabel = computed(() => connectionMode.value === 'router' ? 'Router' : 'Engine')
-  const activeEndpointHost = computed(() => {
-    try { return new URL(activeEndpointUrl.value).host }
-    catch { return activeEndpointUrl.value || '未配置' }
-  })
-
-  async function loadAuthConfig(): Promise<void> {
-    authConfig.value = await api.getAuthConfig()
-  }
-
-  function resetSessionWorkspace(): void {
-    void options.cancelStreams('logout')
-    options.resetWorkspace()
-    token.value = ''
-    options.closeSettings()
-    statusText.value = '未连接'
-  }
-
-  function clearRenewTimer(): void {
-    if (renewTimer !== null) {
-      window.clearTimeout(renewTimer)
-      renewTimer = null
-    }
-  }
-
-  function scheduleSilentRenew(): void {
-    clearRenewTimer()
-    if (authConfig.value?.mode !== 'JwtBearer' || !getRefreshToken()) return
-
-    const expiresAt = getAccessTokenExpiresAt()
-    const delay = expiresAt > 0
-      ? Math.max(RENEW_MIN_DELAY_MS, expiresAt - Date.now() - RENEW_LEAD_TIME_MS)
-      : RENEW_FALLBACK_DELAY_MS
-    renewTimer = window.setTimeout(() => {
-      void runScheduledRenew()
-    }, delay)
-  }
-
-  async function runScheduledRenew(): Promise<void> {
-    const renewed = await renewAccessToken()
-    if (renewed) return
-
-    const expiresAt = getAccessTokenExpiresAt()
-    if (expiresAt === 0 || expiresAt > Date.now()) {
-      scheduleSilentRenew()
-      return
-    }
-
-    expireSession()
-  }
-
-  async function renewAccessToken(): Promise<boolean> {
-    if (renewInFlight) return renewInFlight
-    renewInFlight = (async () => {
-      try {
-        const config = authConfig.value
-        if (!config) return false
-        const renewed = await refreshOidcSession(config)
-        if (renewed) {
-          token.value = getAccessToken()
-          scheduleSilentRenew()
-        }
-        return renewed
-      } catch {
-        return false
-      } finally {
-        renewInFlight = null
-      }
-    })()
-    return renewInFlight
-  }
-
-  /** 统一改写地址栏 hash：保留当前路径，只替换 hash 部分。 */
-  function replaceLocationHash(hash: string): void {
-    window.history.replaceState(null, document.title, `${window.location.pathname}${hash}`)
+  function replaceHash(hash: string): void {
+    window.history.replaceState(null, document.title, window.location.pathname + hash)
   }
 
   function showLogin(reason = ''): void {
-    if (window.location.hash && window.location.hash !== LOGIN_HASH && window.location.hash !== '#/forbidden') {
-      authReturnHash.value = sanitizeReturnHash(window.location.hash)
-    }
-    resetSessionWorkspace()
-    clearRenewTimer()
+    if (authView.value === 'workspace') returnHash = sanitizeReturnHash(window.location.hash)
+    if (!loggingOut) void options.cancelStreams('logout')
+    setSessionContext()
+    sessionStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
+    if (authSession.value) authSession.value = { mode: authSession.value.mode, authenticated: false }
+    options.currentUser.value = null
+    options.resetWorkspace()
+    options.closeSettings()
+    statusText.value = '未连接'
     authView.value = 'login'
     authReason.value = reason
-    replaceLocationHash(LOGIN_HASH)
+    replaceHash(LOGIN_HASH)
   }
 
-  /** 会话过期的统一出口（静默续期失败或收到 401）：清理本地凭据并回到登录页。 */
-  function expireSession(): void {
-    clearAuthState()
-    showLogin('登录已过期，请重新登录。')
-  }
-
-  async function establishSession(returnHash = WORKSPACE_HASH): Promise<void> {
-    const user = await api.getCurrentUser()
+  async function establishSession(config: AuthSession, verifiedUser?: CurrentUserContext): Promise<void> {
+    if (!config.authenticated || !config.csrf) throw new Error('登录会话无效')
+    authSession.value = config
+    setSessionContext(config.csrf)
+    const user = verifiedUser ?? await api.getCurrentUser()
     if (!user.isAuthenticated) throw new Error('服务端未建立已认证身份')
     const previous = options.currentUser.value
     if (previous && (previous.tenantId !== user.tenantId || previous.userId !== user.userId)) {
@@ -170,247 +58,118 @@ export function useAuthentication(options: AuthenticationOptions) {
       options.closeSettings()
     }
     options.currentUser.value = user
-    if (user.tenantId) {
-      tenantId.value = user.tenantId
-      setTenantId(user.tenantId)
-    }
-    token.value = getAccessToken()
-    scheduleSilentRenew()
+    setSessionContext(config.csrf, user.tenantId)
     authError.value = ''
     authReason.value = ''
     authView.value = 'workspace'
     statusText.value = '已连接'
-    replaceLocationHash(sanitizeReturnHash(returnHash))
+    replaceHash(returnHash)
     await options.loadWorkspace()
   }
 
-  async function connect(): Promise<void> {
-    await updateLoginConnection({
-      mode: connectionMode.value, routerUrl: routerUrl.value,
-      engineUrl: engineUrl.value, tenantId: tenantId.value,
-    })
-    if (authView.value === 'workspace') {
-      if (authError.value) options.notifyError(new Error(authError.value))
-      else options.closeSettings()
-    }
-  }
-
-  async function updateLoginConnection(value: {
-    mode: ConnectionMode
-    routerUrl: string
-    engineUrl: string
-    tenantId: string
-  }): Promise<void> {
-    const previousEndpoint = getConnectionMode() === 'router' ? getRouterBaseUrl() : getEngineBaseUrl()
-    let address: string
-    try {
-      address = normalizeServiceUrl(value.mode === 'router'
-        ? value.routerUrl
-        : value.engineUrl)
-    } catch {
-      authError.value = '请输入完整的 HTTP(S) 后台地址，不包含账号、密码、查询参数或片段。'
-      return
-    }
-    connectionMode.value = value.mode
-    tenantId.value = value.tenantId
-    setConnectionMode(value.mode)
-    setRouterBaseUrl(value.mode === 'router' ? address : value.routerUrl)
-    setEngineBaseUrl(value.mode === 'engine' ? address : value.engineUrl)
-    setTenantId(value.tenantId)
-    routerUrl.value = getRouterBaseUrl()
-    engineUrl.value = getEngineBaseUrl()
-    authConfig.value = null
-    if (previousEndpoint !== activeEndpointUrl.value) {
-      clearAuthState()
-      token.value = ''
-      clearRenewTimer()
-      showLogin(previousEndpoint ? '服务地址已变更，请登录目标服务。' : '')
-    }
-    authError.value = ''
-    await detectAuthentication()
-  }
-
-  async function loginWithPassword(credentials: { username: string; password: string }): Promise<void> {
+  async function detectAuthentication(): Promise<void> {
     authLoading.value = true
     authError.value = ''
     try {
-      if (authConfig.value?.mode !== 'Basic' || !authConfig.value.password.enabled) {
-        throw new Error('Basic 密码登录未启用')
+      const config = await api.getSession()
+      if (config.authenticated) await establishSession(config)
+      else {
+        authSession.value = config
+        showLogin()
       }
-      const result = await api.passwordLogin(credentials.username, credentials.password)
-      setAccessToken(result.access_token, result.token_type || 'Basic', result.expires_in)
-      token.value = result.access_token
-      await establishSession(authReturnHash.value)
     } catch (error) {
-      clearAuthentication()
-      token.value = ''
-      authError.value = error instanceof Error && !(error instanceof ApiError) && !(error instanceof TypeError)
-        ? error.message
-        : '登录失败，请检查连接、账号和租户后重试。'
+      if (error instanceof ApiError && [401, 403].includes(error.status) && authSession.value) return
+      authSession.value = null
+      showLogin()
+      authError.value = '无法恢复登录状态，请检查服务后重试。'
+    } finally {
+      authLoading.value = false
+    }
+  }
+
+  async function loginWithPassword(credentials: { username: string; password: string }): Promise<void> {
+    if (authSession.value?.mode !== 'Basic') return
+    authLoading.value = true
+    authError.value = ''
+    try {
+      const { user, ...session } = await api.passwordLogin(credentials.username, credentials.password)
+      await establishSession(session, user)
+    } catch {
+      authError.value = '登录失败，请检查开发服务和账号后重试。'
     } finally {
       authLoading.value = false
     }
   }
 
   async function loginWithOidc(): Promise<void> {
-    if (!authConfig.value) return
     authLoading.value = true
     authError.value = ''
     try {
-      await beginOidcLogin(authConfig.value, authReturnHash.value)
-    } catch (error) {
-      authError.value = error instanceof Error
-        ? error.message
-        : '无法启动企业登录，请检查身份提供方配置。'
+      const { url } = await api.beginLogin()
+      sessionStorage.setItem(returnKey, returnHash)
+      window.location.assign(url)
+    } catch {
+      authError.value = '无法启动企业登录，请检查身份提供方配置。'
       authLoading.value = false
     }
   }
 
   function returnToWorkspace(): void {
+    if (!options.currentUser.value) {
+      void detectAuthentication()
+      return
+    }
     authView.value = 'workspace'
-    replaceLocationHash(WORKSPACE_HASH)
+    replaceHash(WORKSPACE_HASH)
   }
 
   function handleAuthenticationFailure(event: Event): void {
     const status = (event as CustomEvent<{ status: number }>).detail?.status
-    if (status === 401) {
-      void renewAccessToken().then(renewed => {
-        if (!renewed) {
-          expireSession()
-        }
-      })
-    } else if (status === 403 && authView.value === 'workspace') {
+    if (status === 401 && (authView.value !== 'login' || authSession.value?.authenticated)) {
+      showLogin('登录已过期，请重新登录。')
+    } else if (status === 403 && authView.value !== 'login') {
       authView.value = 'forbidden'
-      replaceLocationHash('#/forbidden')
-    }
-  }
-
-  async function detectAuthentication(restoreSession = true): Promise<void> {
-    authLoading.value = true
-    authError.value = ''
-    if (!activeEndpointUrl.value.trim()) {
-      authConfig.value = null
-      showLogin()
-      authLoading.value = false
-      return
-    }
-    try {
-      normalizeServiceUrl(activeEndpointUrl.value)
-      await loadAuthConfig()
-      if (restoreSession && getAccessToken()) {
-        authView.value = 'restoring'
-        await establishSession(authReturnHash.value)
-        return
-      }
-      if (restoreSession && authConfig.value?.mode === 'JwtBearer' && getRefreshToken()) {
-        authView.value = 'restoring'
-        if (await renewAccessToken()) {
-          await establishSession(authReturnHash.value)
-          return
-        }
-      }
-      showLogin(authReason.value)
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) return
-      authConfig.value = null
-      showLogin()
-      authError.value = '无法读取服务认证配置，请检查连接地址后重试。'
-    } finally {
-      authLoading.value = false
+      replaceHash('#/forbidden')
     }
   }
 
   async function logout(): Promise<void> {
-    clearRenewTimer()
-    await options.cancelStreams('logout')
-    let oidcLogoutUrl: string | null = null
-    if (authConfig.value?.mode === 'JwtBearer') {
-      try {
-        oidcLogoutUrl = await buildOidcLogoutUrl(authConfig.value)
-      } catch {
-        // Local cleanup and prompt=login still protect the next login when
-        // the identity provider's logout metadata is unavailable.
-      }
-    }
-    clearAuthState()
-    markReauthenticationRequired()
-    authConfig.value = null
-    authError.value = ''
-    token.value = ''
-    options.currentUser.value = null
-    statusText.value = '未连接'
-    showLogin('你已安全退出，当前会话中的敏感信息已清理。')
-    if (oidcLogoutUrl) {
-      window.location.assign(oidcLogoutUrl)
-      return
-    }
-    void detectAuthentication(false)
-  }
-
-  async function testHealth(path: '/health' | '/ready'): Promise<void> {
+    if (loggingOut) return
+    loggingOut = true
     try {
-      await options.health(path)
-      ElMessage.success(path === '/health' ? 'Live 健康检查通过' : 'Ready 健康检查通过')
+      await options.cancelStreams('logout')
+      const { url } = await api.logout()
+      showLogin('已退出工作台。')
+      returnHash = WORKSPACE_HASH
+      if (url) window.location.assign(url)
     } catch (error) {
-      options.notifyError(error)
+      if (!(error instanceof ApiError && error.status === 401)) {
+        options.notifyError(new Error('退出未完成，请重试。'))
+      }
+    } finally {
+      loggingOut = false
     }
   }
 
   async function initializeAuthentication(): Promise<void> {
     window.addEventListener(AUTH_FAILURE_EVENT, handleAuthenticationFailure)
-    const parameters = new URLSearchParams(window.location.search)
-    const hasCallback = parameters.has('code') || parameters.has('error')
-    if (hasCallback) {
-      const callbackParameters = cleanAuthorizationCallbackUrl()
-      authView.value = 'restoring'
-      authLoading.value = true
-      try {
-        await loadAuthConfig()
-        if (!authConfig.value) throw new Error('Authentication configuration unavailable')
-        const returnHash = await completeOidcLogin(authConfig.value, callbackParameters)
-        await establishSession(returnHash)
-      } catch {
-        clearAuthState()
-        authError.value = '企业登录未完成或回调已失效，请重新登录。'
-        authView.value = 'login'
-      } finally {
-        authLoading.value = false
-      }
-      return
-    }
-    if (window.location.hash === LOGIN_HASH) clearAuthentication()
-    await detectAuthentication(window.location.hash !== LOGIN_HASH)
+    clearLegacyAuth()
+    localStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
+    const failed = new URLSearchParams(window.location.search).has('loginError')
+    const saved = sessionStorage.getItem(returnKey)
+    if (saved) returnHash = sanitizeReturnHash(saved)
+    sessionStorage.removeItem(returnKey)
+    await detectAuthentication()
+    if (failed) authError.value = '企业登录未完成或回调已失效，请重新登录。'
   }
 
   function disposeAuthentication(): void {
-    clearRenewTimer()
     window.removeEventListener(AUTH_FAILURE_EVENT, handleAuthenticationFailure)
   }
 
   return {
-    connectionMode,
-    routerUrl,
-    engineUrl,
-    token,
-    tenantId,
-    statusText,
-    authConfig,
-    authLoading,
-    authView,
-    authError,
-    authReason,
-    activeEndpointUrl,
-    activeEndpointLabel,
-    activeEndpointHost,
-    connect,
-    updateLoginConnection,
-    loginWithPassword,
-    loginWithOidc,
-    returnToWorkspace,
-    detectAuthentication,
-    logout,
-    testHealth,
-    initializeAuthentication,
-    disposeAuthentication,
+    statusText, authSession, authLoading, authView, authError, authReason,
+    loginWithPassword, loginWithOidc, returnToWorkspace, detectAuthentication,
+    logout, initializeAuthentication, disposeAuthentication,
   }
 }

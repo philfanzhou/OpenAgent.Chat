@@ -50,8 +50,3 @@ export function isSelfContainedImageRef(src: string): boolean {
     || candidate.startsWith('data:')
     || candidate.startsWith('#')
 }
-
-/** 构造 markdown 图片缓存键：键为 `${messageId}|${selfObjectKey ?? ''}|${src}`。 */
-export function markdownImageCacheKey(messageId: string, selfObjectKey: string | undefined, src: string): string {
-  return `${messageId}|${selfObjectKey ?? ''}|${src}`
-}

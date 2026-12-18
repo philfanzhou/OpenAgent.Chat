@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { composeSkillMarkdown, parseSkillMarkdown } from './useSettings'
+import { composeSkillMarkdown, parseSkillMarkdown } from '../features/skills/markdown'
 
 describe('skill settings markdown', () => {
   it('round-trips the form fields without changing the body', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildCompactionDisplay, buildCompactionTokenDisplay } from './compactionPresentation'
-import type { ContextSummary } from './types'
+import { buildCompactionDisplay, buildCompactionTokenDisplay } from './shared/presentation/compactionPresentation'
+import type { ContextSummary } from './shared/contracts/types'
 
 function summary(overrides: Partial<ContextSummary> = {}): ContextSummary {
   return {

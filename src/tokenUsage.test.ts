@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { estimateTokens, formatCacheHitRate, formatContextUsage, formatTokenBreakdown, formatTokenUsage, summarizeConversationUsage } from './tokenUsage'
-import type { ConversationMessage } from './types'
+import { estimateTokens, formatCacheHitRate, formatContextUsage, formatTokenBreakdown, formatTokenUsage, summarizeConversationUsage } from './shared/presentation/tokenUsage'
+import type { ConversationMessage } from './shared/contracts/types'
 
 describe('token usage presentation', () => {
   it('formats provider-reported response usage and keeps breakdowns separate', () => {

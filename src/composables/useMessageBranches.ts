@@ -4,7 +4,7 @@ import { api, toMessageFile } from '../features/conversations/api'
 import { mayBranch, persistedBranchAnchor, prepareBranch } from '../features/conversations/branch'
 import { randomUuid } from '../shared/browserCrypto'
 import type { BranchOperation } from '../shared/contracts/wire'
-import type { ConversationMessage, ConversationRecord } from '../types'
+import type { ConversationMessage, ConversationRecord } from '../shared/contracts/types'
 
 export function useMessageBranches(options: {
   selected: Ref<ConversationRecord | null>

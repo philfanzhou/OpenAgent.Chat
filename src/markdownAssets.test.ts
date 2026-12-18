@@ -3,12 +3,10 @@ import { api } from './features/files/api'
 import {
   clearImagePreviewCache,
   createImageResolver,
-  extractImageRefs,
-  isSelfContainedImageRef,
   resolveRelativeObjectKey,
-  rewriteMarkdownImages,
-} from './markdownAssets'
-import type { MessageFile } from './types'
+} from './features/files/markdownAssets'
+import { extractImageRefs, isSelfContainedImageRef, rewriteMarkdownImages } from './shared/presentation/markdownImages'
+import type { MessageFile } from './shared/contracts/types'
 
 const baseKey = 'files/tenants/t1/users/u1/report.md'
 

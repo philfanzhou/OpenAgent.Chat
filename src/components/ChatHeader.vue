@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { resolveAgentDefaultModel } from '../shared/agentDefaultModel'
-import { AUTO_AGENT_ID, type AgentSummary, type RuntimeProfile, type ModelChoice } from '../types'
+import { AUTO_AGENT_ID, type AgentSummary, type RuntimeProfile, type ModelChoice } from '../shared/contracts/types'
 
 const props = defineProps<{
   runtimeProfiles: RuntimeProfile[]

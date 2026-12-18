@@ -1,8 +1,9 @@
+import type { PendingFile } from '../shared/presentation/pendingFile'
 import type { ReplySource } from '../shared/presentation/reply'
 import { appendReference } from '../features/files/drafts'
 import { ref } from 'vue'
 import { expect, it } from 'vitest'
-import type { ConversationRecord, PendingFile } from '../types'
+import type { ConversationRecord } from '../shared/contracts/types'
 import { useConversationDrafts } from './useConversationDrafts'
 
 function setup() {

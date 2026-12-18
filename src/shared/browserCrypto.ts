@@ -17,24 +17,3 @@ export function randomUuid(): string {
   const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
-
-export function randomUrlSafe(bytes: number): string {
-  const value = new Uint8Array(bytes)
-  randomSource().getRandomValues(value)
-  return toBase64Url(value)
-}
-
-export async function sha256(value: string): Promise<string> {
-  const cryptoApi = randomSource()
-  if (!cryptoApi.subtle) {
-    throw new Error('OIDC PKCE 需要安全上下文，请通过 HTTPS 访问前端。')
-  }
-  const digest = await cryptoApi.subtle.digest('SHA-256', new TextEncoder().encode(value))
-  return toBase64Url(new Uint8Array(digest))
-}
-
-function toBase64Url(value: Uint8Array): string {
-  let binary = ''
-  for (const byte of value) binary += String.fromCharCode(byte)
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}

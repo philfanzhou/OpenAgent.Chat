@@ -1,9 +1,8 @@
-import { normalizeBaseUrl, request, requestUrl, send } from '../../shared/api/http'
+import { request, send } from '../../shared/api/http'
 import type { HealthReport, LlmInteractionRecord } from '../../shared/contracts/types'
 
-export async function fetchHealthReport(baseUrl: string): Promise<HealthReport> {
-  const response = await requestUrl(`${normalizeBaseUrl(baseUrl)}/health/report`)
-  return await response.json() as HealthReport
+export function fetchHealthReport(): Promise<HealthReport> {
+  return request<HealthReport>('/health/report')
 }
 
 export const api = {

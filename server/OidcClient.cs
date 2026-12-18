@@ -1,0 +1,123 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+internal sealed record LoginFlow(string State, string Nonce, string Verifier);
+
+internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvider clock)
+{
+    private readonly ConfigurationManager<OpenIdConnectConfiguration>? discovery = settings.Basic ? null :
+        new(settings.Issuer.TrimEnd('/') + "/.well-known/openid-configuration",
+            new OpenIdConnectConfigurationRetriever(),
+            new HttpDocumentRetriever(client) { RequireHttps = settings.Issuer.StartsWith("https:") });
+    private string Callback => settings.Origin + "/auth/callback";
+
+    private async Task<OpenIdConnectConfiguration> Metadata(CancellationToken ct)
+    {
+        var data = await discovery!.GetConfigurationAsync(ct);
+        if (data.Issuer != settings.Issuer) throw new InvalidOperationException("Unexpected issuer");
+        foreach (string? endpoint in new[] { data.AuthorizationEndpoint, data.TokenEndpoint,
+                     data.RevocationEndpoint, data.EndSessionEndpoint })
+        {
+            if (string.IsNullOrEmpty(endpoint)) continue;
+            var url = new Uri(endpoint);
+            if (url.Scheme != "https" && !(url.Scheme == "http" && url.IsLoopback && settings.Issuer.StartsWith("http:")))
+                throw new InvalidOperationException("Invalid identity endpoint");
+        }
+        return data;
+    }
+
+    public async Task<string> BeginAsync(LoginFlow flow, bool reauthenticate, CancellationToken ct)
+    {
+        var data = await Metadata(ct);
+        var fields = new Dictionary<string, string?>
+        {
+            ["client_id"] = settings.ClientId, ["redirect_uri"] = Callback, ["response_type"] = "code",
+            ["scope"] = settings.Scope, ["state"] = flow.State, ["nonce"] = flow.Nonce,
+            ["code_challenge_method"] = "S256",
+            ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(flow.Verifier)))
+        };
+        if (reauthenticate) fields["prompt"] = "login";
+        return QueryHelpers.AddQueryString(data.AuthorizationEndpoint, fields);
+    }
+
+    private async Task<HttpResponseMessage> PostAsync(string url, Dictionary<string, string> fields, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        if (string.IsNullOrEmpty(settings.Secret)) fields["client_id"] = settings.ClientId;
+        else
+        {
+            string pair = WebUtility.UrlEncode(settings.ClientId) + ":" + WebUtility.UrlEncode(settings.Secret);
+            request.Headers.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(pair)));
+        }
+        request.Content = new FormUrlEncodedContent(fields);
+        return await client.SendAsync(request, ct);
+    }
+
+    public async Task ExchangeAsync(Session session, LoginFlow? flow, string? code, CancellationToken ct)
+    {
+        var data = await Metadata(ct);
+        var fields = flow == null
+            ? new Dictionary<string, string> { ["grant_type"] = "refresh_token", ["refresh_token"] = session.Refresh! }
+            : new Dictionary<string, string> { ["grant_type"] = "authorization_code", ["code"] = code!,
+                ["code_verifier"] = flow.Verifier, ["redirect_uri"] = Callback };
+        using var response = await PostAsync(data.TokenEndpoint, fields, ct);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        string? access = result.GetProperty("access_token").GetString();
+        if (string.IsNullOrEmpty(access) || !string.Equals(result.GetProperty("token_type").GetString(),
+            "Bearer", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Invalid access token");
+        if (flow != null || result.TryGetProperty("id_token", out _))
+        {
+            var validation = await new JsonWebTokenHandler().ValidateTokenAsync(result.GetProperty("id_token").GetString(),
+                new TokenValidationParameters
+                {
+                    ValidIssuer = settings.Issuer, ValidAudience = settings.ClientId,
+                    IssuerSigningKeys = data.SigningKeys, ClockSkew = TimeSpan.FromSeconds(60),
+                    ValidAlgorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"]
+                });
+            if (!validation.IsValid)
+            {
+                if (validation.Exception is SecurityTokenSignatureKeyNotFoundException) discovery!.RequestRefresh();
+                throw new InvalidOperationException("Invalid ID token");
+            }
+            var jwt = (JsonWebToken)validation.SecurityToken;
+            string? azp = validation.ClaimsIdentity.FindFirst("azp")?.Value;
+            if (string.IsNullOrEmpty(jwt.Subject) || !jwt.TryGetPayloadValue<long>("iat", out _)
+                || (flow != null && validation.ClaimsIdentity.FindFirst("nonce")?.Value != flow.Nonce)
+                || ((azp != null || jwt.Audiences.Count() > 1) && azp != settings.ClientId)
+                || (session.Subject != null && jwt.Subject != session.Subject))
+                throw new InvalidOperationException("Invalid identity");
+            session.Subject = jwt.Subject;
+        }
+        var now = clock.GetUtcNow();
+        bool known = result.TryGetProperty("expires_in", out var lifetime);
+        int seconds = known ? lifetime.GetInt32() : 28800;
+        if (seconds <= 0) throw new InvalidOperationException("Expired access token");
+        session.Expires = now.AddSeconds(seconds);
+        session.RenewAt = known ? session.Expires.AddSeconds(-Math.Min(60, seconds / 5.0)) : now.AddMinutes(5);
+        session.Authorization = "Bearer " + access;
+        if (result.TryGetProperty("refresh_token", out var refresh)) session.Refresh = refresh.GetString();
+    }
+
+    public async Task<string?> LogoutAsync(Session session, CancellationToken ct)
+    {
+        var data = await Metadata(ct);
+        if (session.Refresh != null && !string.IsNullOrEmpty(data.RevocationEndpoint))
+        {
+            using var response = await PostAsync(data.RevocationEndpoint,
+                new() { ["token"] = session.Refresh, ["token_type_hint"] = "refresh_token" }, ct);
+        }
+        return string.IsNullOrEmpty(data.EndSessionEndpoint) ? null :
+            QueryHelpers.AddQueryString(data.EndSessionEndpoint, new Dictionary<string, string?>
+            {
+                ["client_id"] = settings.ClientId, ["post_logout_redirect_uri"] = settings.Origin + "/"
+            });
+    }
+}

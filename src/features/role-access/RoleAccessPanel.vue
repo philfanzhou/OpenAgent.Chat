@@ -8,8 +8,8 @@ const emit = defineEmits<{ accessChanged: [] }>()
 const state = useRoleAccess({ onChanged: () => emit('accessChanged') })
 
 const {
-  pageSize, roles, agents, chips, activeChip, roleName, configuration, loadingConfiguration, configurationError,
-  summary, filter, pageIndex, users, hasMore, loadingUsers, usersError, selectedIds, knownTotal, savingUserId,
+  pageSize, roles, agents, chips, activeChip, configuration, loadingConfiguration, configurationError,
+  summary, filter, pageIndex, users, hasMore, loadingUsers, usersError, selectedIds, savingUserId,
   bulkRoleId, applyingBulk, invitationLogin, invitationRoleId, addingInvitation, newRoleName, creatingRole,
   savingPolicyFor,
   load, selectChip, search, setPage, setSelection, changeRole, applyBulkRole, removePending, addInvitation,

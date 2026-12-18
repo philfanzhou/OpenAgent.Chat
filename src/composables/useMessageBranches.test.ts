@@ -2,8 +2,8 @@ import { ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../features/conversations/api'
 import { mayBranch, persistedBranchAnchor, prepareBranch } from '../features/conversations/branch'
-import { buildDisplayMessages } from '../messagePresentation'
-import type { ConversationMessage, ConversationRecord } from '../types'
+import { buildDisplayMessages } from '../features/chat/messagePresentation'
+import type { ConversationMessage, ConversationRecord } from '../shared/contracts/types'
 import { useMessageBranches } from './useMessageBranches'
 
 vi.mock('../features/conversations/api', () => ({ api: { createBranch: vi.fn(), getConversation: vi.fn() } }))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { groupConversationsByDay } from './conversationGroups'
-import type { ConversationRecord } from './types'
+import { groupConversationsByDay } from './features/conversations/conversationGroups'
+import type { ConversationRecord } from './shared/contracts/types'
 
 function record(id: string, updatedAt: string): ConversationRecord {
   return {
