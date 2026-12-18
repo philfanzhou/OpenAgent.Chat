@@ -5,6 +5,10 @@ export function fetchHealthReport(): Promise<HealthReport> {
   return request<HealthReport>('/health/report')
 }
 
+export function fetchEngineReport(): Promise<HealthReport> {
+  return request<HealthReport>('/api/v1/agent/health-report')
+}
+
 export const api = {
   async health(path: '/health' | '/ready'): Promise<void> {
     await send(path)

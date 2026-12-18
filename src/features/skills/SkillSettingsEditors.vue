@@ -11,8 +11,8 @@ const { agents, skillAgentIds, uploadingSkill, showSkillTextEditor, skillMarkdow
     <el-form label-position="top"><AgentBindingSelect v-model="skillAgentIds" :agents="agents" /></el-form>
     <div class="skill-editor-toolbar"><el-tag v-if="skillEditorMode === 'markdown'" type="warning" effect="plain">Markdown 源码模式</el-tag><el-button link type="primary" @click="switchSkillEditorMode">{{ skillEditorMode === 'form' ? '切换到 Markdown 源码' : '切换到表单模式' }}</el-button></div>
     <el-form v-if="skillEditorMode === 'form'" label-position="top" class="agent-form-grid">
-      <el-form-item label="Skill 名称"><el-input v-model="skillEditorName" placeholder="例如 customer-lookup" /></el-form-item>
-      <el-form-item label="Skill 说明"><el-input v-model="skillEditorDescription" placeholder="说明这个 Skill 适用的场景" /></el-form-item>
+      <el-form-item required label="Skill 名称"><el-input v-model="skillEditorName" placeholder="例如 customer-lookup" /></el-form-item>
+      <el-form-item required label="Skill 说明"><el-input v-model="skillEditorDescription" placeholder="说明这个 Skill 适用的场景" /></el-form-item>
       <el-form-item label="Markdown 指令" class="span-two"><el-input v-model="skillEditorInstructions" class="skill-markdown-input" type="textarea" :rows="10" spellcheck="false" placeholder="# Instructions" /></el-form-item>
     </el-form>
     <el-input v-else v-model="skillMarkdownDraft" class="skill-markdown-input" type="textarea" :rows="14" spellcheck="false" />

@@ -8,11 +8,14 @@ export interface AgentSummary {
   description: string
   status: number
   currentVersion: string
+  hasEmbeddedModel?: boolean
   /** Agent 的默认模型连接；未设置或引用已失效时为空。 */
   defaultLlmProfileId?: string | null
 }
 
 export interface CurrentUserContext {
+  canManageSettings?: boolean
+  initialAdministrator?: string | null
   canManageAgentRoles?: boolean
   ssoIdentity?: { issuer: string; subject: string } | null
   userId: string
@@ -233,6 +236,8 @@ export interface AgentOwnershipFields {
 }
 
 export interface McpServerConfig extends AgentOwnershipFields {
+  tokenHeader?: 'None' | 'Authorization' | 'X-API-Key' | null
+  token?: string
   name: string
   url: string
   type: 'Http' | 'SSE'

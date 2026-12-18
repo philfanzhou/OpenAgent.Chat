@@ -5,8 +5,19 @@ import type { useMcpSettings } from './useMcpSettings'
 import { MCP_NAME_MAX_LENGTH, mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
 
 const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
-const { agents, showMcpEditor, mcpDraft, selectedMcpIndex, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
+const { mcpServers, agents, showMcpEditor, mcpDraft, selectedMcpIndex, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
 
+const authMethods = { None: '无需认证', Authorization: 'Bearer Token', 'X-API-Key': 'X-API-Key' } as const
+function changeAuth(value: keyof typeof authMethods) {
+  if ((mcpDraft.value.tokenHeader || 'None') === value) return
+  mcpDraft.value.tokenHeader = value
+  mcpDraft.value.token = undefined
+}
+
+const reuseToken = computed(() => {
+  const saved = mcpServers.value[selectedMcpIndex.value]
+  return saved?.tokenHeader && saved.tokenHeader === mcpDraft.value.tokenHeader && saved.url === mcpDraft.value.url.trim()
+})
 const mcpNameError = computed(() => {
   const name = mcpDraft.value.name.trim()
   if (!name) return ''
@@ -15,12 +26,25 @@ const mcpNameError = computed(() => {
 </script>
 
 <template>
-  <el-dialog v-model="showMcpEditor" class="editor-dialog" modal-class="editor-overlay" :title="selectedMcpIndex < 0 ? '添加 MCP' : '编辑 MCP'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog v-model="showMcpEditor" class="editor-dialog mcp-edit" @closed="mcpDraft.token = undefined" modal-class="editor-overlay" :title="selectedMcpIndex < 0 ? '添加 MCP' : '编辑 MCP'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <el-form label-position="top">
-      <el-form-item label="名称" :error="mcpNameError || undefined"><el-input v-model="mcpDraft.name" :disabled="selectedMcpIndex >= 0" placeholder="例如 local-tools" /><small class="form-help">名称同时作为 MCP 配置 ID 和运行时工具名的前缀，只能使用字母、数字、_、-，不超过 {{ MCP_NAME_MAX_LENGTH }} 个字符，且不能是 openagent 或以 openagent-、openagent_ 开头。编辑时不可修改，避免已有 Agent 归属失效。</small></el-form-item>
-      <el-form-item label="传输类型"><el-select v-model="mcpDraft.type"><el-option label="Streamable HTTP" value="Http" /><el-option label="Legacy SSE" value="SSE" /></el-select></el-form-item>
-      <el-form-item label="MCP 协议版本"><el-select v-model="mcpDraft.protocolVersion" clearable filterable allow-create placeholder="自动协商（推荐）"><el-option label="2026-07-28" value="2026-07-28" /><el-option label="2025-11-25" value="2025-11-25" /><el-option label="2025-06-18" value="2025-06-18" /><el-option label="2025-03-26" value="2025-03-26" /><el-option label="2024-11-05" value="2024-11-05" /></el-select><small class="form-help">测试时要求服务端协商为指定版本；留空自动协商。聊天运行链路不使用此 SDK。</small></el-form-item>
-      <el-form-item label="URL"><el-input v-model="mcpDraft.url" placeholder="https://mcp.example.com/mcp" /></el-form-item>
+      <el-form-item required label="名称" :error="mcpNameError || undefined"><el-input v-model="mcpDraft.name" :disabled="selectedMcpIndex >= 0" placeholder="例如 local-tools" /><small class="form-help">用作工具名前缀，最多 {{ MCP_NAME_MAX_LENGTH }} 个字符，保存后不可修改。</small></el-form-item>
+      <div class="mcp-pair">
+      <el-form-item required label="传输类型"><el-select v-model="mcpDraft.type"><el-option label="Streamable HTTP" value="Http" /><el-option label="Legacy SSE" value="SSE" /></el-select></el-form-item>
+      <el-form-item label="MCP 协议版本"><el-select v-model="mcpDraft.protocolVersion" clearable filterable allow-create placeholder="自动协商（推荐）"><el-option label="2026-07-28" value="2026-07-28" /><el-option label="2025-11-25" value="2025-11-25" /><el-option label="2025-06-18" value="2025-06-18" /><el-option label="2025-03-26" value="2025-03-26" /><el-option label="2024-11-05" value="2024-11-05" /></el-select><small class="form-help">仅用于连接测试，留空自动协商。</small></el-form-item>
+      </div>
+      <el-form-item required label="URL"><el-input v-model="mcpDraft.url" placeholder="https://mcp.example.com/mcp" /></el-form-item>
+      <el-form-item label="认证方式">
+        <div class="mcp-auth" role="group" aria-label="认证方式">
+          <button v-for="(label, value) in authMethods" :key="value" type="button"
+            :aria-pressed="(mcpDraft.tokenHeader || 'None') === value" @click="changeAuth(value)">{{ label }}</button>
+        </div>
+        <small v-if="mcpServers[selectedMcpIndex]?.tokenHeader && mcpDraft.tokenHeader === 'None'" class="form-help">保存后将移除已配置的 Token。</small>
+      </el-form-item>
+      <el-form-item v-if="mcpDraft.tokenHeader && mcpDraft.tokenHeader !== 'None'" label="Token" :required="!reuseToken">
+        <el-input v-model="mcpDraft.token" type="password" show-password autocomplete="new-password" :placeholder="reuseToken ? '已保存，留空保留原 Token' : '请输入服务提供的 Token'" />
+        <small class="form-help">{{ mcpDraft.tokenHeader === 'Authorization' ? '自动添加 Bearer 前缀。' : '通过 X-API-Key 请求头发送。' }}保存后不回显。</small>
+      </el-form-item>
       <AgentBindingSelect v-model="mcpDraft.agentIds" :agents="agents" />
     </el-form>
     <template #footer>
@@ -66,6 +90,10 @@ const mcpNameError = computed(() => {
 </template>
 
 <style scoped>
+.mcp-auth { display: flex; gap: 3px; border-radius: 10px; padding: 3px; background: var(--bg-subtle); }
+.mcp-auth button { border: 0; background: transparent; color: var(--text-muted); padding: 6px 14px; font: inherit; line-height: 20px; cursor: pointer; border-radius: 8px; }
+.mcp-auth button[aria-pressed="true"] { color: var(--accent-hover); background: var(--bg); box-shadow: var(--shadow-sm); font-weight: 600; }
+.mcp-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .mcp-test-target { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 .mcp-test-target span, .mcp-meta { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
 .mcp-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-bottom: 12px; overflow-wrap: anywhere; }

@@ -312,7 +312,7 @@ describe('server', () => {
     const { router, call } = await setup('', 'Basic')
     const expected = 'Basic ' + Buffer.from('dev:dev').toString('base64')
     router.get('/api/v1/agent/me', (req, res) => req.headers.authorization === expected
-      ? res.json({ isAuthenticated: true, userId: 'dev', tenantId: 'local', roles: [], groups: [], audience: [], claims: { private: 'hidden' } }) : res.set('Retry-After', '30').sendStatus(401))
+      ? res.json({ isAuthenticated: true, userId: 'dev', tenantId: 'local', roles: [], groups: [], audience: [], canManageSettings: true, canManageAgentRoles: true, initialAdministrator: 'dev', claims: { private: 'hidden' } }) : res.set('Retry-After', '30').sendStatus(401))
     router.get('/ready', (req, res) => res.sendStatus(req.headers.authorization === expected ? 200 : 401))
     expect((await (await call('/auth/session')).json()).mode).toBe('Basic')
     const denied = await call('/auth/login/password', {
@@ -327,7 +327,7 @@ describe('server', () => {
     const result = await response.json()
     expect(result).toEqual({ mode: 'Basic', authenticated: true, csrf: expect.any(String),
       user: { userId: 'dev', tenantId: 'local', isAuthenticated: true, roles: [], groups: [], audience: [],
-        canManageAgentRoles: false, username: null, email: null } })
+        canManageSettings: true, canManageAgentRoles: true, initialAdministrator: 'dev', username: null, email: null } })
     const cookie = response.headers.get('set-cookie').split(';')[0]
     expect((await call('/ready', { headers: { ...headers, cookie, 'x-csrf-token': result.csrf } })).status).toBe(200)
   })

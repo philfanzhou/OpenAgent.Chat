@@ -9,7 +9,7 @@ const { agents, selectedRagIndex, testingRag, showRagEditor, ragDraft, ragResult
 <template>
   <el-dialog v-model="showRagEditor" class="editor-dialog" modal-class="editor-overlay" :title="selectedRagIndex >= 0 ? '编辑 RAG' : '添加 RAG'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <el-form label-position="top" class="agent-form-grid">
-      <el-form-item label="RAG ID"><el-input v-model="ragDraft.id" :disabled="selectedRagIndex >= 0" placeholder="例如 knowledge-base" /></el-form-item>
+      <el-form-item required label="RAG ID"><el-input v-model="ragDraft.id" :disabled="selectedRagIndex >= 0" placeholder="例如 knowledge-base" /></el-form-item>
       <el-form-item label="名称"><el-input v-model="ragDraft.name" placeholder="例如 企业知识库" /></el-form-item>
       <AgentBindingSelect class="span-two" v-model="ragDraft.agentIds" :agents="agents" />
       <el-form-item label="类型"><el-select v-model="ragDraft.type"><el-option label="RAGFlow" value="ragflow" /><el-option label="Qdrant" value="qdrant" /></el-select></el-form-item>

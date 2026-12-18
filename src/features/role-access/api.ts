@@ -2,6 +2,7 @@ import { jsonInit, request, send } from '../../shared/api/http'
 import type { AgentSummary } from '../../shared/contracts/types'
 
 export interface AccessRole {
+  isAdministrator?: boolean
   id: string
   name: string
 }

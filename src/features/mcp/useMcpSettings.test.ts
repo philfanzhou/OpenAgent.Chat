@@ -18,6 +18,28 @@ function deferredResult() {
 }
 
 describe('useMcpSettings connection diagnostics', () => {
+  it('starts each new server without authentication or a previous token', () => {
+    const state = useMcpSettings(options)
+    state.mcpDraft.value.tokenHeader = 'Authorization'
+    state.mcpDraft.value.token = 'sample'
+    state.newMcp()
+    expect(state.mcpDraft.value.tokenHeader).toBe('None')
+    expect(state.mcpDraft.value.token).toBeUndefined()
+  })
+
+  it('keeps the token out of the diagnostic preview and prevents reuse at another URL', async () => {
+    const state = useMcpSettings(options)
+    const saved: McpServerConfig = { name: 'orders', url: 'https://example.test/orders', type: 'Http', tokenHeader: 'Authorization' }
+    state.mcpServers.value = [saved]
+    vi.mocked(api.testConnection).mockResolvedValueOnce(makeResult('orders'))
+    await state.testMcp({ ...saved, token: 'sample' })
+    expect(api.testConnection).toHaveBeenCalledWith(expect.objectContaining({ token: 'sample' }))
+    expect(state.mcpTestTarget.value?.token).toBeUndefined()
+    await state.testMcp({ ...saved, url: 'https://different.test/orders' })
+    expect(api.testConnection).toHaveBeenCalledTimes(1)
+    expect(options.notifyError).toHaveBeenCalledWith(new Error('更换 URL 后请重新输入 Token'))
+  })
+
   it('keeps a snapshot of the tested draft', async () => {
     const state = useMcpSettings(options)
     state.mcpDraft.value = { name: 'draft', url: ' https://example.test ', type: 'Http' }

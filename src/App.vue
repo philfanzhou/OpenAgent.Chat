@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, h, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api as agentsApi } from './features/agents/api'
 import { api as conversationsApi } from './features/conversations/api'
@@ -186,7 +186,13 @@ const {
   resetConversations,
 } = conversationState
 
+const showModelWarning = ref(false)
+const noAvailableModel = computed(() => !modelChoices.value.length &&
+  !agents.value.some(agent => (selectedAgentId.value === AUTO_AGENT_ID || agent.agentId === selectedAgentId.value) && agent.hasEmbeddedModel))
+watch([selectedAgentId, selectedConversation, noAvailableModel], () => { showModelWarning.value = false })
 const chatStreaming = useChatStreaming({
+  onMissingModel: () => { showModelWarning.value = true },
+  noAvailableModel,
   selectedAgentId,
   selectedLlmProfileId,
   selectedRuntimeId,
@@ -377,8 +383,21 @@ const visibleMessageCount = computed(() => buildDisplayMessages(currentMessages.
 const usage = computed(() => currentUsageSummary.value.usage)
 
 
+let errorToast: ReturnType<typeof ElMessage> | undefined
 function notifyError(error: unknown): void {
-  ElMessage.error(errorMessage(error, '请求失败'))
+  const message = errorMessage(error, '请求失败，请稍后重试。')
+  const status = error instanceof Error && 'status' in error ? error.status : undefined
+  const [detail, trace] = message.split(' (TraceId: ')
+  const title = status === 403 ? '没有操作权限' : status === 0 ? '连接失败' : '操作未完成'
+  const reason = status === 403 ? '请刷新页面确认当前权限。如仍无法操作，请联系管理员。' : detail
+  errorToast?.close()
+  errorToast = ElMessage({
+    type: 'error', customClass: 'workspace-error', showClose: true, duration: 6500, offset: 24,
+    message: h('div', { class: 'error-copy' }, [
+      h('strong', title), h('div', reason),
+      trace ? h('small', '请求编号 ' + trace.replace(/\)$/, '')) : null,
+    ]),
+  })
 }
 
 function applyTheme(): void {
@@ -428,7 +447,7 @@ async function loadChoices(): Promise<void> {
   if (selectedLlmProfileId.value && !catalog.models.some(item => item.id === selectedLlmProfileId.value)) {
     selectedLlmProfileId.value = ''
   }
-  await settings.runtimeSettings.load()
+  await settings.runtimeSettings.load(currentUser.value?.canManageSettings === true)
 }
 
 async function refreshCatalog(): Promise<void> {
@@ -507,7 +526,7 @@ onBeforeUnmount(() => {
       <TaskCenter :conversations="conversations" @back="showChat" @locate="locateTask" @pending="pendingTasks = $event" />
     </el-main>
     <el-main v-show="page === 'chat'" class="main-panel">
-      <ChatHeader :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" allow-auto :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
+      <ChatHeader :no-available-model="noAvailableModel" :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" allow-auto :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
         <template v-if="sidebarCollapsed" #leading>
           <button class="panel-toggle open-sidebar" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar"><WorkspaceIcon name="leftPanel" /></button>
         </template>
@@ -527,7 +546,8 @@ onBeforeUnmount(() => {
             {{ actionNames[selectedConversation.branchSource.operation] }} · 返回原消息 ↗
           </el-button>
           <ChatMessages :can-branch="available" @branch="begin" @quote="reply = $event" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
-          <MessageComposer :reply="reply" @cancel-reply="reply = undefined"
+          <MessageComposer :missing-model="showModelWarning && noAvailableModel" :can-configure="currentUser?.canManageSettings"
+            @dismiss-warning="showModelWarning = false" @configure-model="openSettings('llm')" :reply="reply" @cancel-reply="reply = undefined"
             @locate-reply="selectedConversation && chatMessagesRef?.locateMessage($event, selectedConversation.conversationId)"
             @choose-history="openFiles(true)" :model-value="message" :endpoint-url="endpoint" endpoint-label="Chat 服务端" :selected-agent-id="selectedAgentId" :loading="selectedConversationStreaming" :pending-files="pendingFiles" @update:model-value="message = $event" @files-change="handleFilesChange" @retry-file="retryPendingFile" @send="handleSend" @stop="stopStreaming" />
         </section>

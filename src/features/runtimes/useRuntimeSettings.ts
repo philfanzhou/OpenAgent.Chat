@@ -6,6 +6,12 @@ import { runtimeApi } from './api'
 
 const DEFAULT_TURN_TIMEOUT_SECONDS = 1800
 
+const builtIns: RuntimeProfile[] = [
+  { id: 'openagent-opencode', name: 'OpenCode', provider: 'OpenCode', turnTimeoutSeconds: DEFAULT_TURN_TIMEOUT_SECONDS },
+  { id: 'openagent-pi', name: 'Pi', provider: 'Pi', turnTimeoutSeconds: DEFAULT_TURN_TIMEOUT_SECONDS },
+]
+const isBuiltIn = (id: string) => builtIns.some(item => item.id === id.trim().toLowerCase())
+
 const fresh = (): RuntimeProfile => ({ id: '', name: '', provider: 'OpenCode', turnTimeoutSeconds: DEFAULT_TURN_TIMEOUT_SECONDS })
 
 /**
@@ -26,32 +32,40 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
       const [saved, available] = await Promise.allSettled([includeManagement ? runtimeApi.list() : Promise.resolve([]), runtimeApi.available()])
       if (current !== revision) return
       if ((!includeManagement || saved.status === 'rejected') && available.status === 'rejected') throw available.reason
-      profiles.value = saved.status === 'fulfilled' ? saved.value : []
+      const custom = saved.status === 'fulfilled' ? saved.value.filter(item => !isBuiltIn(item.id)) : []
+      profiles.value = [...builtIns, ...custom]
       const preset = available.status === 'fulfilled' ? available.value : []
-      selectableProfiles.value = [...profiles.value, ...preset.filter(profile => !profiles.value.some(saved => saved.id === profile.id))]
+      selectableProfiles.value = [...custom, ...preset.filter(profile => profile.id !== 'openagent-opencode' && !custom.some(saved => saved.id === profile.id))]
       if (!selectableProfiles.value.some(profile => profile.id === selected.value)) selected.value = ''
     } catch (error) { notifyError(error) }
   }
   function create(): void { draft.value = fresh(); creating.value = true; editing.value = true }
-  function edit(profile: RuntimeProfile): void { draft.value = { ...profile }; creating.value = false; editing.value = true }
+  function edit(profile: RuntimeProfile): void { if (isBuiltIn(profile.id)) return; draft.value = { ...profile }; creating.value = false; editing.value = true }
   async function save(): Promise<void> {
-    if (!draft.value.id.trim() || !draft.value.name.trim()) { ElMessage.error('请填写 Runtime ID 和名称'); return }
+    if (isBuiltIn(draft.value.id)) return notifyError(new Error('此 ID 已由内置运行时使用，请更换 ID。'))
+    if (!draft.value.id.trim() || !draft.value.name.trim()) { ElMessage.error('请填写 运行时 ID 和名称'); return }
+    const timeout = draft.value.turnTimeoutSeconds
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 86400) {
+      ElMessage.error('单轮时限请填写 1 到 86400 之间的整数')
+      return
+    }
     saving.value = true
     try {
       await runtimeApi.save(draft.value)
       selected.value = draft.value.id
       await load()
       editing.value = false
-      ElMessage.success('Runtime 已保存')
+      ElMessage.success('运行时已保存')
     } catch (error) { notifyError(error) } finally { saving.value = false }
   }
   async function remove(profile: RuntimeProfile): Promise<void> {
+    if (isBuiltIn(profile.id)) return
     try {
-      await ElMessageBox.confirm(`删除 Runtime“${profile.name}”？`, '删除 Runtime', { type: 'warning' })
+      await ElMessageBox.confirm(`删除运行时“${profile.name}”？`, '删除运行时', { type: 'warning' })
       await runtimeApi.remove(profile.id)
       await load()
     } catch (error) { if (!isDialogDismiss(error)) notifyError(error) }
   }
   function reset(): void { revision++; profiles.value = []; selectableProfiles.value = []; draft.value = fresh(); editing.value = false; creating.value = true }
-  return { profiles, selectableProfiles, draft, editing, saving, creating, load, create, edit, save, remove, reset }
+  return { isBuiltIn, profiles, selectableProfiles, draft, editing, saving, creating, load, create, edit, save, remove, reset }
 }

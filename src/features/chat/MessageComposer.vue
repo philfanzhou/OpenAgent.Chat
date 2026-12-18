@@ -8,6 +8,8 @@ import { formatFileSize } from './messagePresentation'
 import type { PendingFile } from '../../shared/presentation/pendingFile'
 
 const props = defineProps<{
+  missingModel?: boolean
+  canConfigure?: boolean
   reply?: ReplySource
   modelValue: string
   endpointUrl: string
@@ -21,6 +23,8 @@ const emit = defineEmits<{
   'update:modelValue': [value: string]
   'cancel-reply': []
   'locate-reply': [id: string]
+  'dismiss-warning': []
+  'configure-model': []
   send: []
   stop: []
   'files-change': [files: PendingFile[]]
@@ -143,6 +147,15 @@ function handleDrop(event: DragEvent): void {
         <el-button v-if="item.state === 'failed'" link class="file-retry" @click="emit('retry-file', item.id)">重试</el-button>
         <el-button link class="file-remove" aria-label="移除附件" @click="removeFile(item.id)">×</el-button>
       </div>
+    </div>
+    <div v-if="missingModel" role="alert" class="model-warning">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7.5v5M12 16v.25"/>
+      </svg>
+      <strong>无可用模型</strong>
+      <span>{{ canConfigure ? '添加模型后即可继续发送。' : '请联系管理员配置模型或开通访问权限。' }}</span>
+      <button v-if="canConfigure" @click="emit('configure-model')">去配置 →</button>
+      <button aria-label="关闭提示" class="dismiss-warning" @click="emit('dismiss-warning')">×</button>
     </div>
     <div class="composer-box">
       <div v-if="dragDepth > 0" class="composer-drop-hint"><svg viewBox="0 0 20 20" fill="none"><path d="M7 10.8 11.8 6a2.1 2.1 0 1 1 3 3l-6.2 6.2a3.5 3.5 0 0 1-5-5L10 3.8" /></svg>松开鼠标添加附件</div>

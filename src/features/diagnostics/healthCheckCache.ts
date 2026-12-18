@@ -1,7 +1,7 @@
 import { HEALTH_CHECK_CACHE_KEY } from '../../shared/sessionStorageKeys'
 
 export type CheckStatus = 'idle' | 'running' | 'ok' | 'warn' | 'error'
-export type CheckGroup = 'services' | 'data'
+export type CheckGroup = 'services' | 'infrastructure' | 'data'
 
 export interface CheckItem {
   key: string

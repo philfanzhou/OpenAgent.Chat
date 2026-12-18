@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { fetchHealthReport } from './api'
+import { fetchHealthReport, fetchEngineReport } from './api'
 import type { CurrentUserContext } from '../../shared/contracts/types'
 import { loadHealthCheckCache, mergeChecksWithSeed, saveHealthCheckCache, type CheckGroup, type CheckItem, type CheckStatus } from './healthCheckCache'
 import { errorMessage } from '../../shared/errorMessage'
@@ -21,9 +21,10 @@ const PENDING_CHECK_DETAIL = '待检测'
 
 const groupMeta: Record<CheckGroup, { label: string; eyebrow: string }> = {
   services: { label: '服务连接', eyebrow: 'SERVICES' },
+  infrastructure: { label: '基础设施', eyebrow: 'INFRASTRUCTURE' },
   data: { label: '数据与能力', eyebrow: 'DATA & CAPABILITIES' },
 }
-const groupOrder: CheckGroup[] = ['services', 'data']
+const groupOrder: CheckGroup[] = ['services', 'infrastructure', 'data']
 
 const overall = computed(() => {
   const done = checks.value.filter(item => item.status === 'ok' || item.status === 'warn' || item.status === 'error')
@@ -62,9 +63,35 @@ function pendingItem(key: string, group: CheckGroup, name: string): CheckItem {
   return { key, group, name, detail: PENDING_CHECK_DETAIL, status: 'idle' }
 }
 
+const engineChecks = [
+  ['redis', 'infrastructure', 'Redis', '缓存与服务发现'],
+  ['database', 'infrastructure', 'PostgreSQL', '数据库连接'],
+  ['file-object-storage', 'infrastructure', '文件存储', '对象存储访问'],
+  ['agent-config', 'data', 'Agent 配置', '助手配置校验'],
+  ['model-config', 'data', '模型配置', '模型参数校验'],
+] as const
+
+async function probeEngine(): Promise<void> {
+  try {
+    const report = await fetchEngineReport()
+    patch('engine', { status: 'ok', detail: '已收到引擎检测报告', latencyMs: report.totalDurationMs })
+    for (const [key, , , label] of engineChecks) {
+      const item = report.items.find(entry => entry.key === key)
+      const status = item ? mapStatus(item.status) : 'warn'
+      const result = status === 'ok' ? '正常' : status === 'warn' ? '需检查' : '异常'
+      patch(key, { status, detail: item ? label + result : '引擎未返回该项', latencyMs: item?.latencyMs })
+    }
+  } catch (error) {
+    patch('engine', { status: 'error', detail: errorMessage(error, '无法读取引擎报告') })
+    for (const [key] of engineChecks) patch(key, { status: 'warn', detail: '未取得引擎报告，无法判断' })
+  }
+}
+
 function seeded(): CheckItem[] {
   return [
     pendingItem('router', 'services', 'Router 服务'),
+    pendingItem('engine', 'services', 'Engine 服务'),
+    ...engineChecks.map(([key, group, name]) => pendingItem(key, group, name)),
     pendingItem('identity', 'services', '认证身份'),
     pendingItem('catalog', 'data', 'Agent 目录'),
     pendingItem('conversations', 'data', '会话存储'),
@@ -132,7 +159,7 @@ async function run(): Promise<void> {
   running.value = true
   checks.value = seeded().map(item => ({ ...item, status: 'running' }))
   try {
-    await Promise.all([probeGateway(), probeRouter()])
+    await Promise.all([probeGateway(), probeRouter(), probeEngine()])
   } finally {
     running.value = false
     ranAt.value = new Date().toISOString()
@@ -142,7 +169,7 @@ async function run(): Promise<void> {
 
 onMounted(() => {
   const cache = loadHealthCheckCache(sessionStorage)
-  if (cache) {
+  if (cache && seeded().every(item => cache.checks.some(old => old.key === item.key))) {
     checks.value = mergeChecksWithSeed(seeded(), cache.checks)
     ranAt.value = cache.ranAt
     return
@@ -154,7 +181,7 @@ onMounted(() => {
 <template>
   <div class="health-check">
     <div class="section-heading">
-      <div><span class="eyebrow">SYSTEM CHECK</span><h3>健康检查</h3><p>通过 Chat 服务端 检测 Router、当前身份和工作台数据。</p></div>
+      <div><span class="eyebrow">SYSTEM CHECK</span><h3>健康检查</h3><p>检测平台服务与基础设施，校验配置并读取当前账号可见的数据。</p></div>
       <el-button type="primary" :loading="running" @click="run">运行全部</el-button>
     </div>
 
@@ -168,7 +195,7 @@ onMounted(() => {
       <div class="diagnostic-grid">
         <article v-for="item in checks.filter(item => item.group === group)" :key="item.key" :class="['diagnostic-card', item.status]">
           <div><span class="diagnostic-dot" /><strong>{{ item.name }}</strong><small v-if="item.latencyMs !== undefined">{{ item.latencyMs }} ms</small></div>
-          <p>{{ item.detail }}</p>
+          <p :title="item.detail">{{ item.detail }}</p>
           <button v-if="item.data && Object.keys(item.data).length" class="health-detail-toggle" @click="toggle(item.key)">
             {{ expanded[item.key] ? '收起' : '明细' }}
           </button>
