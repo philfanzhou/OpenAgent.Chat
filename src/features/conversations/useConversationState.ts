@@ -3,7 +3,7 @@ import { computed, ref, shallowReactive, type Ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { api } from './api'
 import { randomUuid } from '../../shared/browserCrypto'
-import { mergeConversationRecords, replaceConversationRecord, selectionMatchesConversation } from './conversationCollection'
+import { hasStaleDetail, mergeConversationRecords, replaceConversationRecord, selectionMatchesConversation } from './conversationCollection'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { summarizeConversationUsage } from '../../shared/presentation/tokenUsage'
 import type { ConversationRecord } from '../../shared/contracts/types'
@@ -47,16 +47,23 @@ export function useConversationState(options: ConversationStateOptions) {
   })
   const currentUsageSummary = computed(() => summarizeConversationUsage(currentMessages.value))
 
-  function mergeConversationList(refreshed: ConversationRecord[]): void {
+  async function mergeConversationList(refreshed: ConversationRecord[]): Promise<void> {
+    const selected = selectedConversation.value
+    const previousVersion = selected?.version
     conversations.value = mergeConversationRecords(
       conversations.value,
       refreshed,
       new Set(options.streams.activeConversationIds()),
-      selectedConversation.value?.conversationId,
+      selected?.conversationId,
     )
+    if (!selected || !hasStaleDetail(selected) || options.streams.isStreaming(selected.conversationId)) return
+    if (previousVersion === selected.version && (conversationDetailRequests.has(selected.conversationId)
+      || !refreshed.some(item => item.conversationId === selected.conversationId))) return
+    await loadDetail(selected)
   }
 
   function replaceConversation(detail: ConversationRecord, previousConversationId = detail.conversationId): void {
+    conversationDetailRequests.delete(previousConversationId)
     const selectionMatches = selectionMatchesConversation(
       selectedConversation.value?.conversationId,
       detail.conversationId,
@@ -117,11 +124,18 @@ export function useConversationState(options: ConversationStateOptions) {
     selectedConversation.value = item
     sessionStorage.setItem(SELECTED_CONVERSATION_KEY, item.conversationId)
     options.selectedAgentId.value = item.agentId || options.selectedAgentId.value
-    if (options.streams.isStreaming(item.conversationId) || (item.messages?.length && item.status !== 'Running')) {
+    if (options.streams.isStreaming(item.conversationId)
+      || (item.messages?.length && item.status !== 'Running' && !hasStaleDetail(item))) {
       if (!item.approvals) await hydrateApprovals(item)
-      if (selectedConversation.value?.conversationId === item.conversationId) options.onConversationLoaded?.(item)
+      if (selectedConversation.value?.conversationId === item.conversationId && !hasStaleDetail(item)) {
+        options.onConversationLoaded?.(item)
+      }
       return
     }
+    await loadDetail(item)
+  }
+
+  async function loadDetail(item: ConversationRecord): Promise<void> {
     const requestId = randomUuid()
     conversationDetailRequests.set(item.conversationId, requestId)
     try {
@@ -129,6 +143,7 @@ export function useConversationState(options: ConversationStateOptions) {
       await hydrateApprovals(detail)
       if (conversationDetailRequests.get(item.conversationId) !== requestId
         || options.streams.isStreaming(item.conversationId)) return
+      if (detail.version < item.version) throw new Error('会话详情尚未同步，请稍后刷新。')
       replaceConversation(detail, item.conversationId)
       if (selectedConversation.value?.conversationId === detail.conversationId) options.onConversationLoaded?.(detail)
     } catch (error) {
