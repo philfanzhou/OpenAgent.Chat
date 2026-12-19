@@ -2,7 +2,6 @@ import type { App } from 'vue'
 import {
   ElAlert,
   ElCheckTag,
-  ElCheckbox,
   ElCollapse,
   ElCollapseItem,
   ElDescriptions,
@@ -25,7 +24,6 @@ export function installDialogControls(app: App) {
   app
     .use(ElAlert)
     .use(ElCheckTag)
-    .use(ElCheckbox)
     .use(ElCollapse)
     .use(ElCollapseItem)
     .use(ElDescriptions)
