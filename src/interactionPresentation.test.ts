@@ -1,7 +1,9 @@
+import { effectScope, nextTick, reactive } from 'vue'
+import { api } from './features/diagnostics/api'
+import { collectInteractionPages, useInteractionHistory } from './features/diagnostics/useInteractionHistory'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   classifyInteraction,
-  collectAllInteractions,
   copyInteractionText,
   formatInteractionTime,
   interactionStatusLabel,
@@ -35,7 +37,7 @@ function record(interactionId: string): LlmInteractionRecord {
   }
 }
 
-describe('collectAllInteractions', () => {
+describe('collectInteractionPages', () => {
   it('aggregates pages until a short page arrives', async () => {
     const pages = [
       Array.from({ length: 2 }, (_, index) => record(`a-${index}`)),
@@ -43,7 +45,7 @@ describe('collectAllInteractions', () => {
       [record('c-0')],
     ]
     const calls: Array<[number, number]> = []
-    const records = await collectAllInteractions(async (skip, take) => {
+    const records = await collectInteractionPages(async (skip, take) => {
       calls.push([skip, take])
       return pages[skip / take] ?? []
     }, 2)
@@ -53,8 +55,60 @@ describe('collectAllInteractions', () => {
   })
 
   it('stops at maxPages even if the endpoint keeps returning full pages', async () => {
-    const records = await collectAllInteractions(async () => [record('x')], 1, 3)
+    const records = await collectInteractionPages(async () => [record('x')], 1, 3)
     expect(records).toHaveLength(3)
+  })
+})
+
+describe('useInteractionHistory', () => {
+  function setup() {
+    const scope = effectScope()
+    const props = reactive({ open: true, conversationId: 'conv-1' as string | null })
+    const history = scope.run(() => useInteractionHistory(props))!
+    return { props, history, scope }
+  }
+
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('ignores a late full page after switching conversations and never requests another page', async () => {
+    let finish!: (rows: LlmInteractionRecord[]) => void
+    const current = { ...record('new'), conversationId: 'conv-2' }
+    const load = vi.spyOn(api, 'listLlmInteractions')
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockResolvedValue([current])
+    const { props, history, scope } = setup()
+    props.conversationId = 'conv-2'
+    await vi.waitFor(() => expect(history.records.value).toEqual([current]))
+    finish(Array.from({ length: 200 }, () => record('old')))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(load.mock.calls).toEqual([['conv-1', 0, 200], ['conv-2', 0, 200]])
+    expect(history.records.value).toEqual([current])
+    props.conversationId = null
+    await nextTick()
+    expect(history.records.value).toEqual([])
+    scope.stop()
+  })
+
+  it('keeps the refresh pending when the previous request fails and clears errors on close', async () => {
+    let failFirst!: (error: Error) => void
+    let failRefresh!: (error: Error) => void
+    vi.spyOn(api, 'listLlmInteractions')
+      .mockReturnValueOnce(new Promise((_, reject) => { failFirst = reject }))
+      .mockReturnValueOnce(new Promise((_, reject) => { failRefresh = reject }))
+    const { props, history, scope } = setup()
+    history.refresh()
+    await nextTick()
+    failFirst(new Error('old'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(history.loading.value).toBe(true)
+    expect(history.loadError.value).toBe('')
+    failRefresh(new Error('current'))
+    await vi.waitFor(() => expect(history.loadError.value).toBe('current'))
+    expect(history.loading.value).toBe(false)
+    props.open = false
+    await nextTick()
+    expect(history.loadError.value).toBe('')
+    scope.stop()
   })
 })
 
