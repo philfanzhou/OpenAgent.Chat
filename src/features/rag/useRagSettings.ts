@@ -1,3 +1,4 @@
+import { createCatalogLoader } from '../../shared/catalogLoader'
 import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
@@ -30,6 +31,7 @@ export function useRagSettings(options: SettingsOptions) {
   const ragDraft = ref<RagInstanceConfig>(createDefaultRag())
 
   const allRagInstances = ref<AgentRagInstance[]>([])
+  const catalog = createCatalogLoader(allRagInstances, () => api.listRagInstances(), options.notifyError)
   const selectedRagIndex = ref(-1)
   const ragResult = ref<RagTestResult | null>(null)
   const availableRag = computed(() => {
@@ -52,11 +54,7 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   async function loadRagInstances(): Promise<void> {
-    try {
-      allRagInstances.value = await api.listRagInstances()
-    } catch (error) {
-      options.notifyError(error)
-    }
+    await catalog.load()
   }
 
   function editRagOf(agentId: string, instanceId: string): boolean {
@@ -123,6 +121,6 @@ export function useRagSettings(options: SettingsOptions) {
 
   return {
     agents: options.agents, testingRag, showRagEditor, ragDraft, allRagInstances, availableRag,
-    selectedRagIndex, ragResult, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances, saveRag, testRag,
+    selectedRagIndex, ragResult, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances, resetRagCatalog: catalog.reset, saveRag, testRag,
   }
 }

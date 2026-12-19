@@ -1,13 +1,9 @@
 import { jsonInit, request, uploadForm } from '../../shared/api/http'
-import type { SkillCatalogItem, SkillInstanceConfig, SkillPackageInstallResponse } from '../../shared/contracts/types'
+import type { SkillCatalogItem, SkillInstanceConfig } from '../../shared/contracts/types'
 
 const root = '/api/v1/admin/skills'
 
 export const api = {
-  uploadSkillPackage(agentId: string, file: File): Promise<SkillPackageInstallResponse> {
-    return uploadForm<SkillPackageInstallResponse>(`${root}/${encodeURIComponent(agentId)}/packages`, file)
-  },
-
   /** 上传到租户目录；指定 agentId 时归属该 Agent，否则新 Skill 视为通用。 */
   uploadSkillCatalog(file: File, agentId?: string | string[]): Promise<{ skill: SkillInstanceConfig; storage: string }> {
     return uploadForm<{ skill: SkillInstanceConfig; storage: string }>(`${root}/packages`, file, Array.isArray(agentId) ? { agentIds: agentId.length ? agentId : [''] } : agentId ? { agentId } : {})

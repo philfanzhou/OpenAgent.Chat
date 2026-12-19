@@ -1,3 +1,4 @@
+import { createCatalogLoader } from '../../shared/catalogLoader'
 import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
@@ -43,10 +44,9 @@ export function useMcpSettings(options: SettingsOptions) {
   const mcpDraft = ref<McpServerConfig>(createDefaultMcp())
 
   const mcpServers = ref<McpServerConfig[]>([])
+  const catalog = createCatalogLoader(mcpServers, () => api.listMcpProfiles(), options.notifyError)
 
   const showMcpPicker = ref(false)
-
-  const loadingMcpPicker = ref(false)
 
   const selectedMcpIndex = ref(-1)
   const testingMcp = ref(false)
@@ -92,22 +92,11 @@ export function useMcpSettings(options: SettingsOptions) {
   )
 
   async function openMcpPicker(): Promise<void> {
-    loadingMcpPicker.value = true
-    try {
-      if (await loadMcpProfiles()) showMcpPicker.value = true
-    } finally {
-      loadingMcpPicker.value = false
-    }
+    await catalog.load(() => { showMcpPicker.value = true })
   }
 
-  async function loadMcpProfiles(): Promise<boolean> {
-    try {
-      mcpServers.value = await api.listMcpProfiles()
-      return true
-    } catch (error) {
-      options.notifyError(error)
-      return false
-    }
+  function loadMcpProfiles(): Promise<boolean> {
+    return catalog.load()
   }
 
   function selectMcp(index: number): void {
@@ -220,5 +209,5 @@ export function useMcpSettings(options: SettingsOptions) {
     }
   }
 
-  return { agents: options.agents, currentAgentId, showMcpEditor, mcpDraft, mcpServers, ownedMcpServers, genericServers, mcpPickerOptions, showMcpPicker, loadingMcpPicker, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, addMcpToAgent, removeMcpFromAgent, openMcpPicker, setMcpAgents, loadMcpProfiles, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
+  return { agents: options.agents, currentAgentId, showMcpEditor, mcpDraft, mcpServers, ownedMcpServers, genericServers, mcpPickerOptions, showMcpPicker, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, addMcpToAgent, removeMcpFromAgent, openMcpPicker, setMcpAgents, loadMcpProfiles, resetMcpCatalog: catalog.reset, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
 }

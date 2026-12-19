@@ -1,3 +1,4 @@
+import { createCatalogLoader } from '../../shared/catalogLoader'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, SkillCatalogItem, SkillInstanceConfig } from '../../shared/contracts/types'
@@ -39,7 +40,6 @@ interface SettingsOptions {
 export function useSkillSettings(options: SettingsOptions) {
   const uploadingSkill = ref(false)
 
-
   const showSkillTextEditor = ref(false)
 
   const skillMarkdownDraft = ref(DEFAULT_SKILL_MARKDOWN)
@@ -56,6 +56,7 @@ export function useSkillSettings(options: SettingsOptions) {
   const editingSkillId = ref('')
 
   const skillCatalog = ref<SkillCatalogItem[]>([])
+  const catalog = createCatalogLoader(skillCatalog, () => api.listSkills(), options.notifyError)
 
   // 本次上传归属的 Agent；从通用分组发起时为空，上传为通用 Skill。
   let uploadAgentId: string | undefined
@@ -97,17 +98,11 @@ export function useSkillSettings(options: SettingsOptions) {
   )
 
   async function openSkillPicker(): Promise<void> {
-    if (await loadSkillCatalog()) showSkillPicker.value = true
+    await catalog.load(() => { showSkillPicker.value = true })
   }
 
-  async function loadSkillCatalog(): Promise<boolean> {
-    try {
-      skillCatalog.value = await api.listSkills()
-      return true
-    } catch (error) {
-      options.notifyError(error)
-      return false
-    }
+  function loadSkillCatalog(): Promise<boolean> {
+    return catalog.load()
   }
 
   // 分组键是 Agent 时上传归属该 Agent；未指定时新建通用 Skill。
@@ -233,5 +228,5 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  return { skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, setUploadGroup, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
+  return { skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, resetSkillCatalog: catalog.reset, setUploadGroup, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
 }
