@@ -13,6 +13,7 @@ export type ConversationTimelineItem =
 export function buildConversationTimeline(
   messages: ConversationMessage[],
   summaries: ContextSummary[],
+  streaming = false,
 ): ConversationTimelineItem[] {
   // 序号缺失时按 0 处理：NaN 比较结果会让整个排序顺序错乱。
   const orderedMessages = [...messages].sort((left, right) => (left.sequence || 0) - (right.sequence || 0))
@@ -23,6 +24,17 @@ export function buildConversationTimeline(
   const result: ConversationTimelineItem[] = []
   let messageIndex = 0
 
+  // The live assistant already receives ordered tool/reasoning events in place.
+  // Keep that row reactive without reading its text while folding the history.
+  const live = streaming ? orderedMessages.at(-1) : undefined
+  function appendSegment(segment: ConversationMessage[]) {
+    const keepLive = live?.role === 'assistant' && !live.toolName && segment.at(-1) === live
+      && (segment.length === 1 || segment.at(-2)?.role === 'user')
+    if (keepLive) segment.pop()
+    for (const message of buildDisplayMessages(segment)) result.push({ kind: 'message', message })
+    if (keepLive) result.push({ kind: 'message', message: live })
+  }
+
   for (const entry of orderedSummaries) {
     const segment: ConversationMessage[] = []
     while (messageIndex < orderedMessages.length
@@ -30,12 +42,11 @@ export function buildConversationTimeline(
       segment.push(orderedMessages[messageIndex]!)
       messageIndex += 1
     }
-    result.push(...buildDisplayMessages(segment).map(message => ({ kind: 'message' as const, message })))
+    appendSegment(segment)
     result.push({ kind: 'summary', summary: entry.summary })
   }
 
-  result.push(...buildDisplayMessages(orderedMessages.slice(messageIndex))
-    .map(message => ({ kind: 'message' as const, message })))
+  appendSegment(orderedMessages.slice(messageIndex))
   return result
 }
 
