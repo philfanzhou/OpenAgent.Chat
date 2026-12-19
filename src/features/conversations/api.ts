@@ -1,6 +1,7 @@
+import { decideApproval, listApprovals } from '../../shared/api/approvals'
 import { ApiError, jsonInit, getTenantId, request } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
-import type { BranchSource, ConversationRecordDto, MessageFileMetadata, ToolApprovalDto } from '../../shared/contracts/wire'
+import type { BranchSource, ConversationRecordDto, MessageFileMetadata } from '../../shared/contracts/wire'
 import type { ConversationMessage, ConversationRecord, MessageFile } from '../../shared/presentation/conversation'
 
 /** 本地会话标题的最大字符数。 */
@@ -91,18 +92,8 @@ export const api = {
     return request<void>(`/api/v1/agent/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
-  listApprovals(conversationId: string): Promise<ToolApprovalDto[]> {
-    return request<ToolApprovalDto[]>(`/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/approvals`)
-  },
-
-  // 后端幂等：已终态的审批直接返回既有记录（applied=false），不会二次执行。
-  approveApproval(conversationId: string, approvalId: string): Promise<ToolApprovalDto> {
-    return request<ToolApprovalDto>(`/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/approvals/${encodeURIComponent(approvalId)}/approve`, { method: 'POST' })
-  },
-
-  denyApproval(conversationId: string, approvalId: string): Promise<ToolApprovalDto> {
-    return request<ToolApprovalDto>(`/api/v1/agent/conversations/${encodeURIComponent(conversationId)}/approvals/${encodeURIComponent(approvalId)}/deny`, { method: 'POST' })
-  },
+  listApprovals,
+  decideApproval,
 }
 
 export function makeLocalConversation(agentId: string, message: string): ConversationRecord {

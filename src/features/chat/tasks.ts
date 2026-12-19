@@ -1,3 +1,4 @@
+import { decideApproval, getApproval } from '../../shared/api/approvals'
 import { request } from '../../shared/api/http'
 import type { ConversationRecordDto } from '../../shared/contracts/wire'
 
@@ -41,10 +42,11 @@ export function stopTask(task: ChatTask) {
   return request<{ status: string }>(root + '/tasks/' + encodeURIComponent(task.turnId) + '/stop?' + params, { method: 'POST' })
 }
 
-export function taskApproval(task: ChatTask, decision?: 'approve' | 'deny') {
+export function taskApproval(task: ChatTask, decision?: 'approve' | 'deny'): Promise<Approval> {
   if (!task.approvalId) throw new Error('审批记录不存在')
-  const path = root + '/conversations/' + encodeURIComponent(task.conversationId) + '/approvals/' + encodeURIComponent(task.approvalId)
-  return request<Approval>(decision ? path + '/' + decision : path, { method: decision ? 'POST' : 'GET' })
+  return decision
+    ? decideApproval(task.conversationId, task.approvalId, decision)
+    : getApproval(task.conversationId, task.approvalId)
 }
 
 export function taskOrigin(task: ChatTask, detail: ConversationRecordDto) {

@@ -347,9 +347,7 @@ async function decideApproval(approval: ToolApprovalDto, decision: 'approve' | '
   if (!conversation || approval.state !== 0 || deciding.has(approval.approvalId)) return
   deciding.add(approval.approvalId)
   try {
-    const updated = decision === 'approve'
-      ? await conversationsApi.approveApproval(conversation.conversationId, approval.approvalId)
-      : await conversationsApi.denyApproval(conversation.conversationId, approval.approvalId)
+    const updated = await conversationsApi.decideApproval(conversation.conversationId, approval.approvalId, decision)
     const index = conversation.approvals?.findIndex(item => item.approvalId === updated.approvalId) ?? -1
     if (index >= 0 && conversation.approvals) conversation.approvals[index] = updated
   } catch (error) {
