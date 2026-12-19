@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { beijingDay, compareGroupLabels, groupConversationsByDay } from './features/conversations/conversationGroups'
 import type { ConversationRecord } from './shared/contracts/types'
 
@@ -61,6 +61,27 @@ describe('groupConversationsByDay', () => {
     ]
     expect(groupConversationsByDay(list, NOW).map(group => group.label)).toEqual(['置顶', '今天', '昨天', '30天内', '2026-10', '2026-09'])
     expect(compareGroupLabels('2026-10', '2026-09')).toBeLessThan(0)
+  })
+
+  it('compares identical month labels as equal', () => {
+    expect(compareGroupLabels('2026-10', '2026-10')).toBe(0)
+  })
+
+  it('keeps Beijing day boundaries when the browser leaves daylight saving time', () => {
+    vi.stubEnv('TZ', 'America/New_York')
+    try {
+      const now = new Date('2026-11-02T00:30:00+08:00')
+      const yesterday = record('y', '2026-11-01T12:00:00+08:00')
+      const boundary = record('in', '2026-10-03T00:00:00+08:00')
+      const older = record('out', '2026-10-02T23:59:59+08:00')
+      expect(groupConversationsByDay([yesterday, boundary, older], now)).toEqual([
+        { label: '昨天', items: [yesterday] },
+        { label: '30天内', items: [boundary] },
+        { label: '2026-10', items: [older] },
+      ])
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('groups invalid dates into 未知时间 (last)', () => {

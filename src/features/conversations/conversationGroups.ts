@@ -19,9 +19,11 @@ export function beijingDay(value: Date | string | number): string | null {
   return beijingDayFormat.format(date)
 }
 
-function resolveDate(item: ConversationRecord): Date | null {
-  const date = new Date(item.updatedAt || item.lastMessageAt || item.createdAt)
-  return Number.isNaN(date.getTime()) ? null : date
+// 按 UTC 回退再取北京日期，避免浏览器本地夏令时让一天变成 23 或 25 小时。
+function beijingDayBefore(now: Date, days: number): string | null {
+  const date = new Date(now)
+  date.setUTCDate(date.getUTCDate() - days)
+  return beijingDay(date)
 }
 
 /** 固定顺序：置顶 → 今天 → 昨天 → 30天内 → 月份（新的在前）→ 未知时间。 */
@@ -37,6 +39,7 @@ function rank(label: ConversationGroupLabel): number {
 }
 
 export function compareGroupLabels(a: ConversationGroupLabel, b: ConversationGroupLabel): number {
+  if (a === b) return 0
   const ra = rank(a)
   const rb = rank(b)
   if (ra !== rb) return ra - rb
@@ -52,12 +55,8 @@ export function compareGroupLabels(a: ConversationGroupLabel, b: ConversationGro
  */
 export function groupConversationsByDay(items: ConversationRecord[], now = new Date()): ConversationGroup[] {
   const nowKey = beijingDay(now) ?? '1970-01-01'
-  const yesterday = new Date(now)
-  yesterday.setDate(now.getDate() - 1)
-  const yesterdayKey = beijingDay(yesterday) ?? nowKey
-  const cutoff = new Date(now)
-  cutoff.setDate(now.getDate() - 30)
-  const cutoffKey = beijingDay(cutoff) ?? nowKey
+  const yesterdayKey = beijingDayBefore(now, 1) ?? nowKey
+  const cutoffKey = beijingDayBefore(now, 30) ?? nowKey
 
   const groups = new Map<ConversationGroupLabel, ConversationRecord[]>()
   for (const item of items) {
@@ -65,7 +64,7 @@ export function groupConversationsByDay(items: ConversationRecord[], now = new D
     if (item.pinned) {
       label = '置顶'
     } else {
-      const key = resolveDate(item) === null ? null : beijingDay(resolveDate(item)!)
+      const key = beijingDay(item.updatedAt || item.lastMessageAt || item.createdAt)
       if (key === null) label = '未知时间'
       else if (key === nowKey) label = '今天'
       else if (key === yesterdayKey) label = '昨天'
