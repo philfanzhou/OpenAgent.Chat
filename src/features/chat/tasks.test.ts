@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ConversationRecordDto } from '../../shared/contracts/wire'
 import { request } from '../../shared/api/http'
-import { duration, needsFinalDetail, states, stopTask, taskOrigin, taskPage, type ChatTask } from './tasks'
+import { duration, needsFinalDetail, states, stopTask, taskApproval, taskOrigin, taskPage, type ChatTask } from './tasks'
 
 vi.mock('../../shared/api/http', () => ({ request: vi.fn() }))
 const task: ChatTask = {
@@ -10,6 +10,20 @@ const task: ChatTask = {
 }
 
 describe('task center', () => {
+  it.each([undefined, 'approve', 'deny'] as const)('routes an approval request with action %s', decision => {
+    const path = '/api/v1/agent/conversations/c%26%3F/approvals/a%23%25'
+    taskApproval({ ...task, conversationId: 'c&?', approvalId: 'a#%' }, decision)
+    expect(request).toHaveBeenLastCalledWith(decision ? path + '/' + decision : path, {
+      method: decision ? 'POST' : 'GET',
+    })
+  })
+
+  it('rejects missing approval IDs before making a request', () => {
+    vi.mocked(request).mockClear()
+    expect(() => taskApproval(task, 'approve')).toThrow('审批记录不存在')
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it.each(['completed', 'cancelled', 'failed', 'interrupted'] as const)('refreshes the open detail once on %s', state => {
     const finished = { ...task, state, canStop: false }
     for (const active of ['queued', 'running', 'waiting_approval'] as const) {

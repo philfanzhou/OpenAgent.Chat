@@ -22,6 +22,20 @@ beforeEach(() => {
 })
 
 describe('workspace API', () => {
+  it.each(['approve', 'deny'] as const)('posts the %s decision under the conversation approvals path', async decision => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('[]'))
+      .mockResolvedValueOnce(new Response('{"approvalId":"a#%"}'))
+    vi.stubGlobal('fetch', fetchMock)
+    await conversationsApi.listApprovals('c&?')
+    const result = await conversationsApi.decideApproval('c&?', 'a#%', decision)
+    const path = '/api/v1/agent/conversations/c%26%3F/approvals'
+    expect(fetchMock.mock.calls[0][0]).toBe(path)
+    expect(fetchMock.mock.calls[1][0]).toBe(path + '/a%23%25/' + decision)
+    expect(fetchMock.mock.calls[1][1].method).toBe('POST')
+    expect(result.approvalId).toBe('a#%')
+  })
+
   it('uses same-origin requests even with legacy endpoint and credentials present', async () => {
     localStorage.setItem('openagent.router.base-url', 'https://stale.example')
     sessionStorage.setItem('openagent.auth.access-token', 'old-token')
