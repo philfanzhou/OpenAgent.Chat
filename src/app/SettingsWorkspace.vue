@@ -3,7 +3,7 @@ import { api as agentsApi } from '../features/agents/api'
 import { api as authApi } from '../features/auth/api'
 import { api as conversationsApi } from '../features/conversations/api'
 import WorkspaceIcon from '../shared/WorkspaceIcon.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import AgentEditor from '../features/agents/AgentEditor.vue'
 import RuntimeSettingsPanel from '../features/runtimes/RuntimeSettingsPanel.vue'
 import ModelSettingsPanel from '../features/models/ModelSettingsPanel.vue'
@@ -18,8 +18,11 @@ import RagSettingsPanel from '../features/rag/RagSettingsPanel.vue'
 import RagSettingsEditors from '../features/rag/RagSettingsEditors.vue'
 import HealthCheckPanel from '../features/diagnostics/HealthCheckPanel.vue'
 import RoleAccessPanel from '../features/role-access/RoleAccessPanel.vue'
-import type { SettingsDialogContext } from './settings.types'
-const props = defineProps<{ context: SettingsDialogContext }>()
+import type { SettingsWorkspaceContext } from './settings.types'
+import './settings.css'
+defineEmits<{ back: [] }>()
+const editor = ref<InstanceType<typeof AgentEditor>>()
+const props = defineProps<{ context: SettingsWorkspaceContext }>()
 const { endpoint, statusText, authSession, currentUser, agents, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, config, showAgentEditor, isNewAgent, llmProfiles, ownedMcpServers, genericServers, ownedSkills, genericSkills, legacyInlineMcpServers, legacyInlineSkills, availableRag, currentAgentId, openMcpPicker, openSkillPicker, addMcpToAgent, removeMcpFromAgent, addSkillToAgent, removeSkillFromAgent, newMcp, openSkillTextEditor, removeLegacySkill, refreshAgents, editAgent, createAgent, saveConfig, openSettings, handleSettingsTabChange } = props.context
 let accessRequest = 0
 async function refreshPermissions() {
@@ -30,33 +33,47 @@ async function refreshPermissions() {
   if (request !== accessRequest || currentUser.value !== previous ||
       user.tenantId !== previous.tenantId || user.userId !== previous.userId) return
   currentUser.value = user
-  if (!user.canManageSettings && !['gateway', 'health'].includes(activeSettings.value)) activeSettings.value = 'gateway'
 }
-watch(showSettings, open => {
-  if (open) void refreshPermissions().catch(() => { activeSettings.value = 'gateway' })
+onMounted(() => {
+  void refreshPermissions().catch(() => { activeSettings.value = 'gateway' })
 })
 async function refreshAccess() {
-  await Promise.all([refreshPermissions(), props.context.refreshAccess()])
+  await refreshPermissions()
+  await props.context.refreshAccess()
 }
 const agentQuery = ref('')
-const agentRows = computed(() => agents.value.filter(agent =>
-  [agent.name, agent.agentId, agent.description].some(text => text?.toLowerCase().includes(agentQuery.value.trim().toLowerCase()))))
+const agentStatus = ref('all')
+const agentSort = ref('default')
+const agentRows = computed(() => {
+  const keyword = agentQuery.value.trim().toLowerCase()
+  const rows = agents.value.filter(agent =>
+    (agentStatus.value === 'all' || String(agent.status) === agentStatus.value)
+    && [agent.name, agent.agentId, agent.description, agent.defaultLlmProfileId, modelName(agent.defaultLlmProfileId)]
+      .some(text => text?.toLowerCase().includes(keyword)))
+  if (agentSort.value === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  if (agentSort.value === 'id') rows.sort((a, b) => a.agentId.localeCompare(b.agentId))
+  return rows
+})
 function modelName(id?: string | null) {
   if (!id) return '未指定'
   return llmProfiles.value.find(model => model.id === id)?.modelId || id
 }
 </script>
 <template>
-  <el-dialog v-model="showSettings" class="settings-dialog" modal-class="settings-overlay" width="min(1200px, calc(100vw - 40px))" top="3vh" :close-on-click-modal="false" destroy-on-close>
-    <template #header>
-      <div class="settings-header"><div><h2>工作台设置</h2></div><span class="settings-endpoint">Chat 服务端 · {{ endpoint }}</span></div>
-    </template>
+  <main class="settings-workspace">
+    <header class="settings-header">
+      <el-button text @click="$emit('back')">← 返回对话</el-button>
+      <h2>工作台设置</h2>
+      <span class="settings-endpoint">{{ currentUser?.username || currentUser?.userId }} · {{ currentUser?.tenantId }}</span>
+    </header>
     <div class="settings-body">
       <el-tabs v-model="activeSettings" tab-position="left" class="settings-tabs" @tab-change="handleSettingsTabChange">
         <el-tab-pane label="服务连接" name="gateway">
           <template #label><WorkspaceIcon name="connection" />服务连接</template>
-          <section class="settings-section"><div class="section-heading"><div><span class="eyebrow">CONNECTION</span><h3>服务连接与身份</h3><p>工作台通过同源 Chat 服务端 访问 Router，服务地址由部署环境配置。</p></div><span class="connection-badge" :class="{ online: statusText === '已连接' }"><i />{{ statusText }}</span></div>
+          <section class="settings-section"><div class="section-heading"><div><span class="eyebrow">CONNECTION</span><h3>服务连接与身份</h3><p>{{ endpoint }} · 服务地址由部署环境配置。</p></div><span class="connection-badge" :class="{ online: statusText === '已连接' }"><i />{{ statusText }}</span></div>
             <el-descriptions :column="2" border class="identity-status">
+              <el-descriptions-item label="用户名">{{ currentUser?.username || '未设置' }}</el-descriptions-item>
+              <el-descriptions-item label="邮箱">{{ currentUser?.email || '未设置' }}</el-descriptions-item>
               <el-descriptions-item :label="currentUser?.ssoIdentity ? 'SSO 用户 ID' : '当前用户'">
                 {{ currentUser?.ssoIdentity?.subject || currentUser?.userId || '未连接' }}
               </el-descriptions-item>
@@ -107,7 +124,16 @@ function modelName(id?: string | null) {
                 <el-button type="primary" @click="createAgent">＋ 新建 Agent</el-button>
               </header>
               <div class="catalog-filters">
-                <el-input v-model="agentQuery" clearable placeholder="搜索名称、ID 或说明" />
+                <el-input v-model="agentQuery" clearable placeholder="搜索名称、ID、模型或说明" />
+                <el-select v-model="agentStatus" aria-label="发布状态">
+                  <el-option label="全部状态" value="all" />
+                  <el-option v-for="(label, index) in ['草稿', '待审核', '已发布']" :key="index" :label="label" :value="String(index)" />
+                </el-select>
+                <el-select v-model="agentSort" aria-label="排序方式">
+                  <el-option label="默认排序" value="default" />
+                  <el-option label="按名称排序" value="name" />
+                  <el-option label="按 ID 排序" value="id" />
+                </el-select>
                 <button class="catalog-icon" title="刷新列表" aria-label="刷新列表" :disabled="refreshingAgents" @click="refreshAgents()"><WorkspaceIcon name="retry" /></button>
               </div>
               <div class="catalog-grid agent-overview">
@@ -143,7 +169,7 @@ function modelName(id?: string | null) {
         </el-tab-pane>
       </el-tabs>
     </div>
-  </el-dialog>
+  </main>
   <template v-if="currentUser?.canManageSettings">
     <ModelSettingsEditors :context="props.context" />
     <McpSettingsEditors :context="props.context" />
@@ -151,7 +177,7 @@ function modelName(id?: string | null) {
     <SkillSettingsEditors :context="props.context" />
     <SkillAgentPicker :context="props.context" />
     <RagSettingsEditors :context="props.context" />
-    <AgentEditor v-model="showAgentEditor" :config="config" :is-new-agent="isNewAgent" :model-options="llmProfiles"
+    <AgentEditor ref="editor" v-model="showAgentEditor" :config="config" :is-new-agent="isNewAgent" :model-options="llmProfiles"
       :saving-config="savingConfig" @save="saveConfig">
           <div class="binding-groups">
             <article class="binding-group">
@@ -182,7 +208,7 @@ function modelName(id?: string | null) {
                 <div v-if="!ownedSkills.length && !genericSkills.length && !legacyInlineSkills.length" class="binding-empty">还没有可用的 Skill。</div>
               </template>
             </article>
-            <article class="binding-group"><div class="binding-group-heading"><div><strong>RAG</strong><small>可见与调用范围在 RAG 明细中设置</small></div><el-button link type="primary" @click="showAgentEditor = false; openSettings('rag')">管理 RAG</el-button></div><div v-if="availableRag.length" class="binding-list"><label v-for="rag in availableRag" :key="rag.id" class="binding-item binding-check-item"><span class="binding-icon rag-avatar">R</span><div><strong>{{ rag.name || rag.id }}</strong><small>{{ rag.type }} · {{ rag.collectionName || '默认数据集' }}</small></div><small>{{ rag.enabled ? '已启用' : '已停用' }}</small></label></div><div v-else class="binding-empty">还没有 RAG，去 RAG 配置中新增。</div></article>
+            <article class="binding-group"><div class="binding-group-heading"><div><strong>RAG</strong><small>可见与调用范围在 RAG 明细中设置</small></div><el-button link type="primary" @click="editor?.close() && openSettings('rag')">管理 RAG</el-button></div><div v-if="availableRag.length" class="binding-list"><label v-for="rag in availableRag" :key="rag.id" class="binding-item binding-check-item"><span class="binding-icon rag-avatar">R</span><div><strong>{{ rag.name || rag.id }}</strong><small>{{ rag.type }} · {{ rag.collectionName || '默认数据集' }}</small></div><small>{{ rag.enabled ? '已启用' : '已停用' }}</small></label></div><div v-else class="binding-empty">还没有 RAG，去 RAG 配置中新增。</div></article>
           </div>
     </AgentEditor>
   </template>

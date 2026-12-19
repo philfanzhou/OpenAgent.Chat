@@ -628,7 +628,7 @@ describe('useChatStreaming', () => {
     expect(api.streamChat).not.toHaveBeenCalled()
   })
 
-  it('keeps retry available when a resumed stream ends before its terminal event', async () => {
+  it('offers reconnect rather than resubmission when a live subscription and status check both fail', async () => {
     const { streaming, selectedConversation } = await setup()
     selectedConversation.value!.status = 'Running'
     vi.mocked(api.resumeChat).mockImplementation(() => (async function* () {
@@ -638,9 +638,10 @@ describe('useChatStreaming', () => {
 
     await streaming.reconnect(selectedConversation.value!)
 
-    expect(selectedConversation.value?.status).toBe('Failed')
-    expect(selectedConversation.value?.messages?.at(-1)?.error?.detail).toBe('流连接在完成事件前意外结束')
-    expect(streaming.canRetry.value).toBe(true)
+    expect(selectedConversation.value?.status).toBe('Running')
+    expect(selectedConversation.value?.connectionUnverified).toBe(true)
+    expect(streaming.canRetry.value).toBe(false)
+    expect(api.streamChat).not.toHaveBeenCalled()
   })
 
   it('detaches on logout without marking the server turn cancelled or restoring private data', async () => {
@@ -707,3 +708,23 @@ describe('useChatStreaming', () => {
 
 })
 
+
+it('keeps a disconnected running turn resumable without sending another POST', async () => {
+  vi.clearAllMocks()
+  const { streaming, selectedConversation, streams } = await setup()
+  vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
+    yield { type: 'content', content: 'partial' }
+    throw new Error('offline')
+  })())
+  const running = makeRecord([row({ sequence: 5, role: 'user', content: 'test' })], 'Running')
+  vi.mocked(conversations.getConversation).mockResolvedValue(running)
+  streaming.message.value = 'test'
+  await streaming.send()
+  expect(streams.isStreaming('conv-1')).toBe(false)
+  expect(selectedConversation.value?.status).toBe('Running')
+  expect(streaming.canRetry.value).toBe(false)
+  streaming.message.value = 'my draft'
+  await streaming.send()
+  expect(api.streamChat).toHaveBeenCalledTimes(1)
+  expect(streaming.message.value).toBe('my draft')
+})

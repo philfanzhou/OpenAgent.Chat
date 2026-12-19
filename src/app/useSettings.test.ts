@@ -240,7 +240,7 @@ describe('settings composition', () => {
 
     await state.switchToAgent('agent-2')
 
-    expect(options.selectedAgentId.value).toBe('agent-2')
+    expect(options.selectedAgentId.value).toBe('agent-1')
     expect(state.config.value?.agentId).toBe('agent-2')
   })
 
@@ -271,5 +271,34 @@ describe('settings composition', () => {
     await state.loadMcpProfiles()
 
     expect(options.notifyError).toHaveBeenCalledWith(error)
+  })
+})
+
+describe('workspace boundaries', () => {
+  it.each(['edit', 'create'] as const)('keeps chat selection on %s and cancel', async action => {
+    const { state, options } = settings()
+    options.selectedLlmProfileId.value = 'chat-model'
+    stubCatalogs()
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig('agent-2'))
+    if (action === 'edit') await state.editAgent('agent-2')
+    else await state.createAgent()
+    expect(state.showAgentEditor.value).toBe(true)
+    state.showAgentEditor.value = false
+    expect(options.selectedAgentId.value).toBe('agent-1')
+    expect(options.selectedLlmProfileId.value).toBe('chat-model')
+  })
+
+  it('discards old agents after a permission refresh', async () => {
+    const { state, options } = settings()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(agentsApi, 'listAgents')
+      .mockImplementationOnce(async () => { await gate; return [{ ...agentConfig(), tenantId: 'tenant-1' }] })
+      .mockResolvedValueOnce([])
+    const slow = state.refreshAgents(false)
+    await state.refreshAccess()
+    release()
+    await slow
+    expect(options.agents.value).toEqual([])
   })
 })

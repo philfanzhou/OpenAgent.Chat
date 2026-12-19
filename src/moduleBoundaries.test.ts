@@ -2,7 +2,7 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 const moduleSources = import.meta.glob<string>(
-  ['./features/**/*.ts', './features/**/*.vue', './shared/**/*.ts'],
+  ['./features/**/*.ts', './features/**/*.vue', './shared/**/*.ts', './shared/**/*.vue'],
   { query: '?raw', eager: true, import: 'default' },
 )
 

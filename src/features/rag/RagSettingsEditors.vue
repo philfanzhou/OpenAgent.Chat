@@ -1,13 +1,15 @@
 <script setup lang="ts">
+import { useEditorGuard } from '../../shared/useEditorGuard'
 import AgentBindingSelect from '../../shared/AgentBindingSelect.vue'
 import type { useRagSettings } from './useRagSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useRagSettings> }>()
 const { agents, selectedRagIndex, testingRag, showRagEditor, ragDraft, ragResult, saveRag, testRag } = props.context
+const guard = useEditorGuard(showRagEditor, () => ragDraft.value)
 </script>
 
 <template>
-  <el-dialog v-model="showRagEditor" class="editor-dialog" modal-class="editor-overlay" :title="selectedRagIndex >= 0 ? '编辑 RAG' : '添加 RAG'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog :before-close="guard.beforeClose" v-model="showRagEditor" class="editor-dialog" modal-class="editor-overlay" :title="selectedRagIndex >= 0 ? '编辑 RAG' : '添加 RAG'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <el-form label-position="top" class="agent-form-grid">
       <el-form-item required label="RAG ID"><el-input v-model="ragDraft.id" :disabled="selectedRagIndex >= 0" placeholder="例如 knowledge-base" /></el-form-item>
       <el-form-item label="名称"><el-input v-model="ragDraft.name" placeholder="例如 企业知识库" /></el-form-item>
@@ -19,6 +21,6 @@ const { agents, selectedRagIndex, testingRag, showRagEditor, ragDraft, ragResult
       <el-form-item label="状态"><el-switch v-model="ragDraft.enabled" active-text="启用" inactive-text="停用" /></el-form-item>
       <el-alert class="span-two" v-if="ragResult" :title="`测试结果：${ragResult.success ? '连接成功' : '连接失败'}`" :description="ragResult.error || `HTTP ${ragResult.statusCode || '-'} · 延迟 ${ragResult.latencyMs}ms`" :type="ragResult.success ? 'success' : 'warning'" :closable="false" />
     </el-form>
-    <template #footer><el-button @click="showRagEditor = false">取消</el-button><el-button :loading="testingRag" @click="testRag">测试连接</el-button><el-button type="primary" :disabled="!ragDraft.id" @click="saveRag">保存 RAG 配置</el-button></template>
+    <template #footer><el-button @click="guard.close()">取消</el-button><el-button :loading="testingRag" @click="testRag">测试连接</el-button><el-button type="primary" :disabled="!ragDraft.id" @click="saveRag">保存 RAG 配置</el-button></template>
   </el-dialog>
 </template>

@@ -52,7 +52,6 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
     saving.value = true
     try {
       await runtimeApi.save(draft.value)
-      selected.value = draft.value.id
       await load()
       editing.value = false
       ElMessage.success('运行时已保存')

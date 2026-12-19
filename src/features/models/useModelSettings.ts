@@ -1,6 +1,6 @@
 import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ref, type Ref } from 'vue'
+import { ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
 import type { LlmProviderProfile, LlmTestResult } from '../../shared/contracts/types'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
@@ -29,7 +29,6 @@ export function createDefaultLlm(): LlmProviderProfile {
 }
 
 interface SettingsOptions {
-  selectedLlmProfileId: Ref<string>
   notifyError: (error: unknown) => void
 }
 
@@ -54,14 +53,20 @@ export function useModelSettings(options: SettingsOptions) {
 
   const isNewLlm = ref(false)
 
+  let revision = 0
+  function resetModels() {
+    revision++
+    llmProfiles.value = []
+    selectedLlmIndex.value = -1
+  }
+
   async function loadLlmProfiles(): Promise<void> {
+    const request = ++revision
     try {
-      llmProfiles.value = await api.listLlmProfiles()
-      if (!llmProfiles.value.some(item => item.id === options.selectedLlmProfileId.value)) {
-        options.selectedLlmProfileId.value = llmProfiles.value[0]?.id || ''
-      }
+      const profiles = await api.listLlmProfiles()
+      if (request === revision) llmProfiles.value = profiles
     } catch (error) {
-      options.notifyError(error)
+      if (request === revision) options.notifyError(error)
     }
   }
 
@@ -93,10 +98,8 @@ export function useModelSettings(options: SettingsOptions) {
     try {
       await ElMessageBox.confirm(`确认删除模型配置「${profile.name}」吗？删除后执行请求将无法再选择该配置。`, '删除模型配置', { type: 'warning' })
       await api.deleteLlmProfile(profile.id)
-      llmProfiles.value.splice(selectedLlmIndex.value, 1)
-      if (options.selectedLlmProfileId.value === profile.id) {
-        options.selectedLlmProfileId.value = llmProfiles.value[0]?.id || ''
-      }
+      revision++
+      llmProfiles.value = llmProfiles.value.filter(item => item.id !== profile.id)
       selectedLlmIndex.value = llmProfiles.value.length ? 0 : -1
       if (selectedLlmIndex.value >= 0) selectLlm(selectedLlmIndex.value)
       ElMessage.success('模型配置已删除')
@@ -118,7 +121,7 @@ export function useModelSettings(options: SettingsOptions) {
       const existingIndex = llmProfiles.value.findIndex(item => item.id === saved.id)
       if (existingIndex >= 0) llmProfiles.value[existingIndex] = saved
       else llmProfiles.value.push(saved)
-      if (!options.selectedLlmProfileId.value) options.selectedLlmProfileId.value = saved.id
+      revision++
       selectLlm(existingIndex >= 0 ? existingIndex : llmProfiles.value.length - 1)
       showLlmEditor.value = false
       ElMessage.success('模型配置已保存')
@@ -144,5 +147,5 @@ export function useModelSettings(options: SettingsOptions) {
     }
   }
 
-  return { llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm }
+  return { resetModels, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm }
 }

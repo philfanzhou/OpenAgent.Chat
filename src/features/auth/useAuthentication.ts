@@ -6,6 +6,7 @@ import { LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from './auth'
 import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
 
 export interface AuthenticationOptions {
+  navigate?: (hash: string) => Promise<void>
   currentUser: Ref<CurrentUserContext | null>
   loadWorkspace: () => Promise<void>
   resetWorkspace: () => void
@@ -26,7 +27,8 @@ export function useAuthentication(options: AuthenticationOptions) {
   let loggingOut = false
   let returnHash = sanitizeReturnHash(window.location.hash)
 
-  function replaceHash(hash: string): void {
+  function replaceHash(hash: string): void | Promise<void> {
+    if (options.navigate) return options.navigate(hash)
     window.history.replaceState(null, document.title, window.location.pathname + hash)
   }
 
@@ -63,7 +65,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     authReason.value = ''
     authView.value = 'workspace'
     statusText.value = '已连接'
-    replaceHash(returnHash)
+    await replaceHash(returnHash)
     await options.loadWorkspace()
   }
 

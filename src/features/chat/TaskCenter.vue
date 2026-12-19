@@ -9,8 +9,8 @@ import { duration, isActiveTask, needsFinalDetail, states, stopTask, taskApprova
 import { stateLabel } from './turns'
 import TurnDetail from './TurnDetail.vue'
 
-defineProps<{ conversations: ConversationRecordDto[] }>()
-const emit = defineEmits<{ back: []; locate: [task: ChatTask]; pending: [count: number] }>()
+const props = defineProps<{ conversations: ConversationRecordDto[]; turnId: string; targetConversation: string; revision: number }>()
+const emit = defineEmits<{ back: []; locate: [task: ChatTask]; pending: [count: number]; inspect: [id: string, conversation?: string]; changed: [task: ChatTask] }>()
 const filter = ref('')
 const conversation = ref('')
 const cursors = ref<number[]>([])
@@ -20,7 +20,7 @@ const loading = ref(false)
 const failure = ref('')
 const busy = ref('')
 const now = ref(Date.now())
-const opened = ref('')
+const opened = computed(() => props.turnId)
 const detail = ref<ConversationRecordDto>()
 const detailError = ref('')
 const selected = computed(() => items.value.find(item => item.turnId === opened.value))
@@ -43,8 +43,8 @@ async function refresh(silent = false) {
     now.value = Date.now()
     emit('pending', page.pendingCount)
     failure.value = ''
-    if (opened.value && !selected.value) opened.value = ''
-    else if (needsFinalDetail(previous, selected.value)) reloadDetail()
+    if ((!previous && selected.value) || needsFinalDetail(previous, selected.value)
+      || (opened.value && !selected.value && !detailRequest && !detail.value)) reloadDetail()
   } catch (error) {
     if (!current.signal.aborted) failure.value = error instanceof Error ? error.message : '任务加载失败'
   } finally {
@@ -56,14 +56,16 @@ async function loadDetail() {
   detailRequest?.abort()
   detailRequest = undefined
   const task = selected.value
-  if (!task) return
+  const conversationId = task?.conversationId || props.targetConversation
+  const turnId = opened.value
+  if (!conversationId || !turnId) return
   const current = detailRequest = new AbortController()
   try {
-    const result = await request<ConversationRecordDto>('/api/v1/agent/conversations/' + encodeURIComponent(task.conversationId),
+    const result = await request<ConversationRecordDto>('/api/v1/agent/conversations/' + encodeURIComponent(conversationId),
       { signal: AbortSignal.any([current.signal, AbortSignal.timeout(15000)]) })
-    if (current.signal.aborted || task.turnId !== opened.value) return
-    const snapshot = result.turns?.find(item => item.id === task.turnId)
-    if (snapshot && !isActiveTask(task.state) && isActiveTask(snapshot.state)) {
+    if (current.signal.aborted || turnId !== opened.value) return
+    const snapshot = result.turns?.find(item => item.id === turnId)
+    if (snapshot && task && !isActiveTask(task.state) && isActiveTask(snapshot.state)) {
       detail.value = undefined
       detailError.value = '本轮已结束，执行步骤尚未同步。'
       return
@@ -82,11 +84,12 @@ function reloadDetail() {
   detailError.value = ''
   void loadDetail()
 }
-watch(opened, reloadDetail)
+watch([opened, () => props.targetConversation], reloadDetail)
+watch(() => props.revision, () => { if (!busy.value) void refresh(true) })
 watch([filter, conversation], () => { cursors.value = [] })
 watch([filter, conversation, () => cursors.value.length], () => {
+  if (items.value.length && opened.value) emit('inspect', '')
   items.value = []
-  opened.value = ''
   next.value = undefined
   void refresh()
 }, { immediate: true })
@@ -109,6 +112,7 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
       await ElMessageBox.confirm('仅停止所选轮次。已执行的外部操作不会撤销。', '停止任务', { type: 'warning' })
       if (!alive) return
       const result = await stopTask(task)
+      if (alive) emit('changed', task)
       ElMessage.info(result.status === 'finished' ? '任务已结束' : '已请求停止这一轮')
     } else {
       const approval = await taskApproval(task)
@@ -121,6 +125,7 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
         (action === 'approve' ? '批准执行 ' : '拒绝执行 ') + approval.toolName, { type: 'warning' })
       if (!alive) return
       const result = await taskApproval(task, action)
+      if (alive) emit('changed', task)
       const state = typeof result.state === 'number' ? ['Pending', 'Approved', 'Denied', 'Timeout', 'Cancelled'][result.state] : result.state
       ElMessage.info('审批结果 · ' + stateLabel(state?.toLowerCase() || 'unknown'))
     }
@@ -156,6 +161,11 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
     <p v-if="failure" role="alert">{{ failure }} <el-button @click="refresh()">重试</el-button></p>
     <p v-else-if="loading" role="status">正在加载任务…</p>
     <p v-else-if="!items.length">没有符合条件的任务</p>
+    <article v-if="opened && !selected && !loading" class="center-row">
+      <el-button text @click="emit('inspect', '')">收起详情</el-button>
+      <TurnDetail v-if="turn" :turn="turn" :turns="detail?.turns || []" :messages="detail?.messages" />
+      <p v-else role="status">{{ detailError || (targetConversation ? '正在读取执行过程…' : '当前列表没有该轮次，请重新选择任务。') }}</p>
+    </article>
     <article class="center-row" v-for="task in items" :key="task.turnId">
       <div class="task-row">
         <div class="task-info">
@@ -164,7 +174,7 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
         </div>
         <span class="state" :class="task.state">{{ task.stopRequested ? '停止请求已提交' : stateLabel(task.state) }}</span>
         <div class="actions">
-        <el-button text size="small" @click="opened = opened === task.turnId ? '' : task.turnId">{{ opened === task.turnId ? '收起详情' : '执行过程' }}</el-button>
+        <el-button text size="small" @click="emit('inspect', opened === task.turnId ? '' : task.turnId, task.conversationId)">{{ opened === task.turnId ? '收起详情' : '执行过程' }}</el-button>
         <el-button text size="small" @click="emit('locate', task)">原消息</el-button>
         <el-button v-if="task.canStop" size="small" :disabled="!!busy" @click="act(task, 'stop')">停止</el-button>
         <template v-if="task.approvalId && task.state === 'waiting_approval' && !task.stopRequested">

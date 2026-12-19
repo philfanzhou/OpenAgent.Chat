@@ -16,6 +16,8 @@ const props = defineProps<{
   endpointLabel: string
   selectedAgentId: string
   loading: boolean
+  disconnected?: boolean
+  unverified?: boolean
   pendingFiles: PendingFile[]
 }>()
 
@@ -26,6 +28,7 @@ const emit = defineEmits<{
   'dismiss-warning': []
   'configure-model': []
   send: []
+  resume: []
   stop: []
   'files-change': [files: PendingFile[]]
   'choose-history': []
@@ -92,7 +95,7 @@ function handleKeydown(event: KeyboardEvent): void {
   event.preventDefault()
   // 与发送按钮的禁用条件保持一致：不满足条件时 Enter 不触发发送，
   // 避免静默失败（未选 Agent / 空消息 / 附件未就绪）。
-  if (props.loading || !canSend.value) return
+  if (props.disconnected || props.loading || !canSend.value) return
   emit('send')
 }
 
@@ -148,6 +151,10 @@ function handleDrop(event: DragEvent): void {
         <el-button link class="file-remove" aria-label="移除附件" @click="removeFile(item.id)">×</el-button>
       </div>
     </div>
+    <div v-if="disconnected" class="model-warning" role="status">
+      <strong>连接已断开</strong><span>{{ unverified ? '暂时无法确认执行结果，请恢复连接。' : '任务仍在运行，恢复连接不会重复发送。' }}</span>
+      <button @click="emit('resume')">恢复连接</button>
+    </div>
     <div v-if="missingModel" role="alert" class="model-warning">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
         <circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7.5v5M12 16v.25"/>
@@ -164,7 +171,7 @@ function handleDrop(event: DragEvent): void {
       <input ref="fileInput" class="file-input" type="file" multiple @change="handleFileChange" />
       <div class="composer-footer">
         <div class="composer-hints"><el-button text class="file-button" aria-label="添加附件" @click="openFilePicker"><svg viewBox="0 0 20 20" fill="none"><path d="M7 10.8 11.8 6a2.1 2.1 0 1 1 3 3l-6.2 6.2a3.5 3.5 0 0 1-5-5L10 3.8" /></svg><span>添加附件</span></el-button><el-button text @click="emit('choose-history')" title="最多 10 个附件，单文件 100 MB">从文件中心选择</el-button></div>
-        <div class="composer-actions"><span class="connection-caption">{{ props.endpointLabel }} · {{ props.endpointUrl || '未配置' }}</span><span class="keyboard-hint">{{ props.loading ? '再次点击停止' : 'Enter 发送' }}</span><el-button type="primary" circle :aria-label="props.loading ? '停止生成' : '发送'" :disabled="props.loading ? false : !props.selectedAgentId || (!props.modelValue.trim() && !props.pendingFiles.length) || props.pendingFiles.some(item => item.state !== 'ready')" @click="props.loading ? emit('stop') : emit('send')"><svg v-if="!props.loading" viewBox="0 0 20 20" fill="none"><path d="M10 15V5m0 0L6 9m4-4 4 4" /></svg><span v-else class="stop-icon" aria-hidden="true"></span></el-button></div>
+        <div class="composer-actions"><span class="connection-caption">{{ props.endpointLabel }} · {{ props.endpointUrl || '未配置' }}</span><span class="keyboard-hint">{{ props.loading ? '再次点击停止' : 'Enter 发送' }}</span><el-button type="primary" circle :aria-label="props.loading ? '停止生成' : '发送'" :disabled="props.loading ? false : props.disconnected || !props.selectedAgentId || (!props.modelValue.trim() && !props.pendingFiles.length) || props.pendingFiles.some(item => item.state !== 'ready')" @click="props.loading ? emit('stop') : emit('send')"><svg v-if="!props.loading" viewBox="0 0 20 20" fill="none"><path d="M10 15V5m0 0L6 9m4-4 4 4" /></svg><span v-else class="stop-icon" aria-hidden="true"></span></el-button></div>
       </div>
     </div>
   </div>

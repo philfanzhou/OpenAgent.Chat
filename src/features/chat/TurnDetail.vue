@@ -10,6 +10,15 @@ const artifacts = computed(() => props.messages?.filter(message => message.role 
   && turnForMessage(props.turns, message)?.id === props.turn.id)
   .flatMap(message => message.metadata?.files || []) || [])
 
+const elapsed = computed(() => {
+  const { startedAt, endedAt } = props.turn
+  if (!startedAt || !endedAt) return
+  const duration = Date.parse(endedAt) - Date.parse(startedAt)
+  if (duration >= 0) return formatDuration(duration)
+})
+function formatDuration(ms: number) {
+  return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒'
+}
 const started = computed(() => {
   const value = Date.parse(props.turn.startedAt || '')
   return Number.isFinite(value) ? new Date(value).toLocaleTimeString('zh-CN', { hour12: false }) : ''
@@ -20,11 +29,12 @@ const steps = computed(() => [...(props.turn.steps ?? [])].sort((a, b) => a.sequ
   <div class="turn-detail">
     <header>
       <span class="status" :class="turn.state">{{ stateLabel(turn.state) }}</span>
-      <time v-if="started">{{ started }}</time>
+      <time v-if="started">{{ started }}<template v-if="elapsed"> · {{ elapsed }}</template></time>
     </header>
     <div v-if="turn.input" class="question" :title="turn.input">{{ turn.input }}</div>
     <p v-if="turn.errorCode" role="alert">{{ errorLabel(turn.errorCode) }}</p>
     <p v-if="pendingResult(turn)" role="status">有操作结果待确认，请核对外部状态，避免重复执行。</p>
+    <small v-if="turn.queueMilliseconds != null">排队 {{ formatDuration(turn.queueMilliseconds) }}</small>
     <ol v-if="steps.length" class="timeline" aria-label="执行步骤">
       <li v-for="(step, index) in steps" :key="step.kind + step.id" :class="step.state">
         <span class="marker">{{ step.state === 'completed' ? '✓' : index + 1 }}</span>
@@ -39,7 +49,9 @@ const steps = computed(() => [...(props.turn.steps ?? [])].sort((a, b) => a.sequ
         </template>
         <template v-else>
           <strong>{{ step.name || (step.kind === 'approval' ? '等待审批' : '调用工具') }}</strong>
-          <small>{{ step.kind === 'approval' ? '审批' : '工具' }} · {{ stateLabel(step.state) }}</small>
+          <small>{{ step.kind === 'approval' ? '审批' : '工具' }} · {{ stateLabel(step.state) }}
+            <template v-if="step.durationMilliseconds != null"> · {{ formatDuration(step.durationMilliseconds) }}</template>
+          </small>
         </template>
       </li>
     </ol>

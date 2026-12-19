@@ -8,11 +8,11 @@ import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../../share
 import { isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
 import { partitionAssistantFiles } from '../../shared/presentation/inlineHtml'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
-import { buildConversationTimeline, fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from './messagePresentation'
-import { prettyJsonText } from '../../shared/prettyJson'
+import { buildConversationTimeline, fileLabel, formatFileSize } from './messagePresentation'
+import MessageProcess from './MessageProcess.vue'
 import { formatContextUsage, reportedUsage, formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
 import type { BranchOperation } from '../../shared/contracts/wire'
-import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity, ToolActivity } from '../../shared/contracts/types'
+import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity } from '../../shared/contracts/types'
 import MarkdownContent from '../../shared/presentation/MarkdownContent.vue'
 import ApprovalRequests from './ApprovalRequests.vue'
 import ReplyCard from './ReplyCard.vue'
@@ -64,6 +64,7 @@ const stickToBottom = ref(true)
 const timelineItems = computed(() => buildConversationTimeline(
   props.messages,
   [...new Map(props.contextSummaries?.map(item => [item.compressionId, item])).values()],
+  props.streaming,
 ))
 type MessageRow = ConversationMessage & {
   timelineKind: 'message'
@@ -72,20 +73,10 @@ type MessageRow = ConversationMessage & {
 type TimelineRow =
   | MessageRow
   | { timelineKind: 'summary'; messageId: string; role: 'summary'; timestamp: string; contextSummary: ContextSummary }
-const timelineRows = computed<TimelineRow[]>(() => timelineItems.value.map(item => item.kind === 'message'
-  ? {
-      ...item.message,
-      timelineKind: 'message',
-      attachments: item.message.role === 'assistant' && item.message.files?.length
-        ? partitionAssistantFiles(item.message.files) : undefined,
-    }
-  : {
-      timelineKind: 'summary',
-      messageId: `context-summary-${item.summary.compressionId}`,
-      role: 'summary',
-      timestamp: item.summary.lastCompressedAt,
-      contextSummary: item.summary,
-    }))
+const timelineRows = computed(() => timelineItems.value.map(item => item.kind === 'message'
+  ? { timelineKind: 'message' as const, messageId: item.message.messageId, role: item.message.role,
+      branchAnchorId: item.message.branchAnchorId, sequence: item.message.sequence }
+  : { timelineKind: 'summary' as const, messageId: `context-summary-${item.summary.compressionId}`, role: 'summary' }))
 const attention = computed(() => props.turns?.filter(turn => turn.state === 'interrupted'
   || (!['queued', 'running', 'waiting_approval'].includes(turn.state) && pendingResult(turn))) ?? [])
 function usageLabel(item: ConversationMessage) {
@@ -96,10 +87,11 @@ function usageLabel(item: ConversationMessage) {
   }
   return formatTokenCount(usage.totalTokens || usage.promptTokens + usage.completionTokens) + ' tokens'
 }
-const displayMessages = computed(() => timelineRows.value
-  .filter((item): item is MessageRow => item.timelineKind === 'message'))
-
-const replies = computed(() => resolveReplies(displayMessages.value))
+const displayMessages = computed(() => timelineItems.value.flatMap(item => item.kind === 'message' ? [item.message] : []))
+const messageCount = computed(() => displayMessages.value.filter(row => row.role === 'assistant' || row.role === 'user').length)
+// No subsequent message can reference the active assistant.
+const replies = computed(() => resolveReplies(props.streaming && displayMessages.value.at(-1)?.role === 'assistant'
+  ? displayMessages.value.slice(0, -1) : displayMessages.value))
 function bodyOf(item: ConversationMessage) {
   return replies.value.get(item.messageId)?.body ?? item.content
 }
@@ -128,16 +120,6 @@ function processActivities(message: ConversationMessage): ProcessActivity[] {
     ...(message.reasoning ? [{ kind: 'reasoning' as const, content: message.reasoning }] : []),
     ...(message.toolActivities || []).map(tool => ({ kind: 'tool' as const, tool })),
   ]
-}
-
-function processSummary(message: ConversationMessage): string {
-  const activities = processActivities(message)
-  const reasoningCount = activities.filter(activity => activity.kind === 'reasoning').length
-  const toolCount = activities.length - reasoningCount
-  const parts = []
-  if (reasoningCount > 1) parts.push(`${reasoningCount} 段思考`)
-  if (toolCount) parts.push(`${toolCount} 项操作`)
-  return parts.join(' · ')
 }
 
 function incompleteResponseText(message: ConversationMessage): string {
@@ -173,16 +155,6 @@ const WARN_ERROR_CODES = new Set([
 
 function errorSeverity(error?: { code?: string | null }): 'warn' | 'danger' {
   return error?.code && (WARN_ERROR_CODES.has(error.code) || queueNoticeFor(error.code)) ? 'warn' : 'danger'
-}
-
-function toolResultText(tool: ToolActivity): string | undefined {
-  if (tool.result == null) return undefined
-  return prettyJsonText(tool.result)
-}
-
-function toolStatusText(tool: ToolActivity, streaming: boolean): string {
-  if (tool.result != null) return '已完成'
-  return streaming ? '运行中' : '已调用'
 }
 
 function formatTimestamp(value: string): string {
@@ -260,7 +232,20 @@ async function copyTraceId(traceId: string): Promise<void> {
 }
 
 const range = ref(around(0))
-const visibleRows = computed(() => timelineRows.value.slice(range.value.start, range.value.end))
+const visibleRows = computed<TimelineRow[]>(() => timelineItems.value.slice(range.value.start, range.value.end).map(item => item.kind === 'message'
+  ? {
+      ...item.message,
+      timelineKind: 'message',
+      attachments: item.message.role === 'assistant' && item.message.files?.length
+        ? partitionAssistantFiles(item.message.files) : undefined,
+    }
+  : {
+      timelineKind: 'summary',
+      messageId: `context-summary-${item.summary.compressionId}`,
+      role: 'summary',
+      timestamp: item.summary.lastCompressedAt,
+      contextSummary: item.summary,
+    }))
 const positions = new Map<string, { id: string; offset: number }>()
 let revision = 0
 let lastTop = 0
@@ -384,7 +369,7 @@ async function locateMessage(id: string, conversationId: string): Promise<boolea
   return true
 }
 
-defineExpose({ scrollToBottom, locateMessage })
+defineExpose({ scrollToBottom, locateMessage, messageCount })
 </script>
 
 <template>
@@ -420,43 +405,7 @@ defineExpose({ scrollToBottom, locateMessage })
           <span v-if="formatTimestamp(item.timestamp)">{{ formatTimestamp(item.timestamp) }}</span>
         </div>
 
-        <details v-if="processActivities(item).length" class="reasoning" :open="isThinking(item) || undefined">
-          <summary>
-            {{ isThinking(item) ? '正在思考' : '思考过程' }}<small v-if="processSummary(item)">{{ processSummary(item) }}</small><span>›</span>
-          </summary>
-          <div class="process-bundle-body">
-            <template
-              v-for="(activity, activityIndex) in processActivities(item)"
-              :key="activity.kind === 'tool' ? activity.tool.callId || `${activity.tool.name}-${activityIndex}` : `reasoning-${activityIndex}`"
-            >
-              <pre v-if="activity.kind === 'reasoning'" class="process-reasoning">{{ activity.content }}</pre>
-              <details v-else
-                class="process-step"
-                :class="{ running: !activity.tool.result && isStreamingItem(item) }"
-              >
-                <summary class="process-step-head">
-                  <span class="process-step-index">{{ activityIndex + 1 }}</span>
-                  <span class="process-step-copy">
-                    <strong>{{ toolPresentation(activity.tool.name).displayName }}</strong>
-                    <small>{{ toolPresentation(activity.tool.name).kind }}</small>
-                  </span>
-                  <span class="process-step-status" :class="{ done: activity.tool.result != null, running: isStreamingItem(item) && activity.tool.result == null }">
-                    {{ toolStatusText(activity.tool, isStreamingItem(item)) }}
-                  </span>
-                  <span class="process-step-chevron">›</span>
-                </summary>
-                <div class="process-step-body">
-                  <div class="process-tool-body">
-                    <div v-if="toolArgumentsText(activity.tool)" class="tool-section"><span>输入</span><pre class="tool-args">{{ toolArgumentsText(activity.tool) }}</pre></div>
-                    <div v-if="toolResultText(activity.tool)" class="tool-section"><span>输出</span><pre class="tool-result">{{ toolResultText(activity.tool) }}</pre></div>
-                    <div v-else class="tool-waiting"><span class="status-spinner" />{{ isStreamingItem(item) ? '等待工具返回结果…' : '本次调用未返回可展示结果' }}</div>
-                  </div>
-                </div>
-              </details>
-            </template>
-          </div>
-        </details>
-
+        <MessageProcess :activities="processActivities(item)" :thinking="isThinking(item)" :streaming="isStreamingItem(item)" />
         <PlanChecklist
           v-if="item.plan"
           :plan="item.plan"

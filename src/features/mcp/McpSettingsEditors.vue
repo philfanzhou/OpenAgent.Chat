@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorGuard } from '../../shared/useEditorGuard'
 import AgentBindingSelect from '../../shared/AgentBindingSelect.vue'
 import { computed } from 'vue'
 import type { useMcpSettings } from './useMcpSettings'
@@ -23,10 +24,11 @@ const mcpNameError = computed(() => {
   if (!name) return ''
   return (selectedMcpIndex.value >= 0 ? mcpLegacyNameIssue(name) : mcpNameIssue(name)) ?? ''
 })
+const guard = useEditorGuard(showMcpEditor, () => mcpDraft.value)
 </script>
 
 <template>
-  <el-dialog v-model="showMcpEditor" class="editor-dialog mcp-edit" @closed="mcpDraft.token = undefined" modal-class="editor-overlay" :title="selectedMcpIndex < 0 ? '添加 MCP' : '编辑 MCP'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog :before-close="guard.beforeClose" v-model="showMcpEditor" class="editor-dialog mcp-edit" @closed="mcpDraft.token = undefined" modal-class="editor-overlay" :title="selectedMcpIndex < 0 ? '添加 MCP' : '编辑 MCP'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <el-form label-position="top">
       <el-form-item required label="名称" :error="mcpNameError || undefined"><el-input v-model="mcpDraft.name" :disabled="selectedMcpIndex >= 0" placeholder="例如 local-tools" /><small class="form-help">用作工具名前缀，最多 {{ MCP_NAME_MAX_LENGTH }} 个字符，保存后不可修改。</small></el-form-item>
       <div class="mcp-pair">
@@ -49,7 +51,7 @@ const mcpNameError = computed(() => {
     </el-form>
     <template #footer>
       <div class="mcp-editor-actions">
-        <el-button @click="showMcpEditor = false; clearMcpTest()">取消</el-button>
+        <el-button @click="guard.close() && clearMcpTest()">取消</el-button>
         <el-button type="success" :loading="testingMcp" :disabled="!mcpDraft.url.trim() || testingMcp" @click="testMcp(mcpDraft)">测试连接</el-button>
         <el-button type="primary" :disabled="!mcpDraft.name.trim() || !mcpDraft.url.trim() || Boolean(mcpNameError)" @click="saveMcp">保存 MCP 配置</el-button>
       </div>

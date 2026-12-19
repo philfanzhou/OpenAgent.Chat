@@ -13,9 +13,15 @@ export type ConversationTimelineItem =
 export function buildConversationTimeline(
   messages: ConversationMessage[],
   summaries: ContextSummary[],
+  streaming = false,
 ): ConversationTimelineItem[] {
   // 序号缺失时按 0 处理：NaN 比较结果会让整个排序顺序错乱。
   const orderedMessages = [...messages].sort((left, right) => (left.sequence || 0) - (right.sequence || 0))
+  // The controller appends one reactive assistant after the last input. Keep its
+  // identity so typing and tools update only the visible row, never the history.
+  const last = orderedMessages.at(-1)
+  const live = streaming && last?.role === 'assistant' && orderedMessages.at(-2)?.role === 'user'
+    ? last : undefined
   const orderedSummaries = summaries
     .map(summary => ({ summary, boundary: summaryBoundary(summary, orderedMessages) }))
     .sort((left, right) => left.boundary - right.boundary
@@ -30,16 +36,16 @@ export function buildConversationTimeline(
       segment.push(orderedMessages[messageIndex]!)
       messageIndex += 1
     }
-    result.push(...buildDisplayMessages(segment).map(message => ({ kind: 'message' as const, message })))
+    result.push(...buildDisplayMessages(segment, live).map(message => ({ kind: 'message' as const, message })))
     result.push({ kind: 'summary', summary: entry.summary })
   }
 
-  result.push(...buildDisplayMessages(orderedMessages.slice(messageIndex))
+  result.push(...buildDisplayMessages(orderedMessages.slice(messageIndex), live)
     .map(message => ({ kind: 'message' as const, message })))
   return result
 }
 
-export function buildDisplayMessages(messages: ConversationMessage[]): ConversationMessage[] {
+export function buildDisplayMessages(messages: ConversationMessage[], live?: ConversationMessage): ConversationMessage[] {
   const result: ConversationMessage[] = []
   let assistant: ConversationMessage | undefined
 
@@ -49,7 +55,7 @@ export function buildDisplayMessages(messages: ConversationMessage[]): Conversat
     if (message.role === 'summary') continue
 
     if (message.role === 'assistant') {
-      assistant = mergeAssistantMessage(assistant, message)
+      assistant = message === live && !assistant ? message : mergeAssistantMessage(assistant, message)
       continue
     }
 

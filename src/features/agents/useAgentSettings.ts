@@ -55,7 +55,8 @@ export function useAgentSettings(options: AgentEditorOptions) {
 
   async function saveConfig(): Promise<void> {
     if (!config.value) return
-    const agentId = config.value.agentId.trim()
+    const draft = config.value
+    const agentId = draft.agentId.trim()
     if (!agentId || !isSafeConfigId(agentId)) {
       options.notifyError(new Error('Agent ID 只能使用字母、数字、点、下划线或短横线'))
       return
@@ -68,6 +69,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
     savingConfig.value = true
     try {
       const saved = await api.saveAgentConfig(agentId, config.value)
+      if (config.value !== draft) return
       config.value = saved
       options.selectedAgentId.value = agentId
       options.agents.value = [
