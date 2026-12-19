@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ConversationRecordDto } from '../../shared/contracts/wire'
-import { request } from '../../shared/api/http'
+import { ApiError, request } from '../../shared/api/http'
 import { duration, needsFinalDetail, states, stopTask, taskApproval, taskOrigin, taskPage, type ChatTask } from './tasks'
 
-vi.mock('../../shared/api/http', () => ({ request: vi.fn() }))
+vi.mock('../../shared/api/http', async importOriginal => ({
+  ...await importOriginal<typeof import('../../shared/api/http')>(), request: vi.fn(),
+}))
 const task: ChatTask = {
   conversationId: 'c', turnId: 'a', traceId: 'same', title: 'hello',
   startedAt: '2026-01-01T00:00:00Z', state: 'running', canStop: true,
@@ -35,8 +37,19 @@ describe('task center', () => {
     expect(needsFinalDetail(task, { ...task, state: 'waiting_approval' })).toBe(false)
   })
 
-  it('pages by cursor and sends the exact stop target', () => {
-    taskPage('waiting_approval', 'id&2', 10, new AbortController().signal)
+  it('distinguishes a missing task list from a missing task, and allows manual retry', async () => {
+    const missing = new ApiError('not found', 404)
+    vi.mocked(request).mockRejectedValueOnce(missing).mockRejectedValueOnce(missing)
+      .mockResolvedValueOnce({ items: [task], pendingCount: 1 })
+    const load = () => taskPage('', '', undefined, new AbortController().signal)
+    await expect(load()).rejects.toMatchObject({ status: 404, message: expect.stringContaining('未提供任务列表') })
+    await expect(stopTask(task)).rejects.toBe(missing)
+    await expect(load()).resolves.toMatchObject({ items: [task] })
+  })
+
+  it('pages by cursor and sends the exact stop target', async () => {
+    vi.mocked(request).mockResolvedValueOnce({ items: [], pendingCount: 0 })
+    await taskPage('waiting_approval', 'id&2', 10, new AbortController().signal)
     expect(request).toHaveBeenCalledWith('/api/v1/agent/tasks?take=25&state=waiting_approval&conversationId=id%262&before=10', expect.anything())
     stopTask(task)
     expect(request).toHaveBeenCalledWith('/api/v1/agent/tasks/a/stop?conversationId=c', { method: 'POST' })

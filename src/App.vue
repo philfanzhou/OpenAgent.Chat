@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, h, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { api as agentsApi } from './features/agents/api'
+import { useWorkspaceCatalog } from './app/useWorkspaceCatalog'
 import { api as conversationsApi } from './features/conversations/api'
-import { api as modelsApi } from './features/models/api'
 import { chatFilePreview } from './features/chat/filePreview'
 import ChatHeader from './components/ChatHeader.vue'
 import ContextOverview from './features/chat/ContextOverview.vue'
@@ -28,12 +27,11 @@ import { useConversationStreams } from './features/chat/useConversationStreams'
 import { useFileHandling } from './features/files/useFileHandling'
 import { usePanelLayout } from './app/usePanelLayout'
 import { useSettings } from './app/useSettings'
-import { buildDisplayMessages } from './features/chat/messagePresentation'
-import { shouldFallbackAgentSelection } from './shared/agentSelection'
+import { useConversationTimeline } from './features/chat/useConversationTimeline'
 import { resolveAgentDefaultModel } from './shared/agentDefaultModel'
 import { errorMessage } from './shared/errorMessage'
 import { formatCacheHitRate, formatTokenCount } from './shared/presentation/tokenUsage'
-import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto, type ModelChoice } from './shared/contracts/types'
+import { AUTO_AGENT_ID, type AgentSummary, type CurrentUserContext, type ToolApprovalDto } from './shared/contracts/types'
 
 import InlineMarkdown from './components/InlineMarkdown.vue'
 import InlineHtmlReport from './components/InlineHtmlReport.vue'
@@ -72,7 +70,6 @@ const currentUser = ref<CurrentUserContext | null>(null)
 const selectedAgentId = ref(AUTO_AGENT_ID)
 const selectedLlmProfileId = ref('')
 const selectedRuntimeId = ref('')
-const modelChoices = ref<ModelChoice[]>([])
 let workspaceVersion = 0
 const workspaceLoading = ref(false)
 const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
@@ -116,6 +113,10 @@ const pendingTasks = useTaskBadge(
 )
 
 const settings = useSettings({
+  refreshWorkspace: async (): Promise<void> => {
+    catalog.reset()
+    await catalog.refreshCatalog()
+  },
   agents,
   selectedAgentId,
   selectedLlmProfileId,
@@ -124,8 +125,6 @@ const settings = useSettings({
 })
 const {
   showSettings,
-  refreshingCatalog,
-  config,
   llmProfiles,
   refreshAgents,
   handleAgentChange: resetAgentCapabilities,
@@ -187,11 +186,20 @@ const {
 } = conversationState
 
 const showModelWarning = ref(false)
-const noAvailableModel = computed(() => !modelChoices.value.length &&
-  !agents.value.some(agent => (selectedAgentId.value === AUTO_AGENT_ID || agent.agentId === selectedAgentId.value) && agent.hasEmbeddedModel))
+const catalog = useWorkspaceCatalog({
+  agents, agentId: selectedAgentId, modelId: selectedLlmProfileId,
+  hasConversation: () => !!selectedConversation.value,
+  refreshAgents: () => refreshAgents(false),
+  loadRuntimes: () => settings.runtimeSettings.load(currentUser.value?.canManageSettings === true),
+  notifyError,
+})
+const { modelChoices, noAvailableModel, modelError, refreshCatalog, refreshingCatalog } = catalog
 watch([selectedAgentId, selectedConversation, noAvailableModel], () => { showModelWarning.value = false })
 const chatStreaming = useChatStreaming({
-  onMissingModel: () => { showModelWarning.value = true },
+  onMissingModel: () => {
+    if (modelError.value) notifyError(new Error(modelError.value))
+    else showModelWarning.value = true
+  },
   noAvailableModel,
   selectedAgentId,
   selectedLlmProfileId,
@@ -214,8 +222,9 @@ const drafts = useConversationDrafts({
   models: modelChoices, runtimes: settings.runtimeSettings.selectableProfiles,
 })
 // Refresh selectable models through the authorized chat catalog after changes.
-watch(llmProfiles, () => {
-  if (authView.value === 'workspace') void loadChoices().catch(notifyError)
+watch(llmProfiles, (next, previous) => {
+  // 增删改更新原数组。加载和重置整张管理列表时无需重复读取聊天目录。
+  if (next === previous && authView.value === 'workspace' && currentUser.value) void catalog.loadModels()
 }, { deep: true })
 
 const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
@@ -376,8 +385,9 @@ function handleAgentChange(): void {
   if (next) selectedLlmProfileId.value = next
 }
 
-const visibleMessageCount = computed(() => buildDisplayMessages(currentMessages.value)
-  .filter(m => m.role === 'user' || m.role === 'assistant').length)
+const { timeline, visibleMessageCount } = useConversationTimeline(
+  currentMessages, () => selectedConversation.value?.contextSummaries, selectedConversationStreaming,
+)
 const usage = computed(() => currentUsageSummary.value.usage)
 
 
@@ -420,13 +430,14 @@ function newConversation(): void {
 function resetWorkspace(): void {
   showChat()
   workspaceVersion++
+  workspaceLoading.value = false
   currentUser.value = null
-  agents.value = []
+  selectedAgentId.value = AUTO_AGENT_ID
   selectedLlmProfileId.value = ''
   selectedRuntimeId.value = ''
   resetConversations()
   drafts.reset()
-  modelChoices.value = []
+  catalog.reset()
   clearPendingFiles()
   showInteractionDebug.value = false
   clearImagePreviewCache()
@@ -434,50 +445,16 @@ function resetWorkspace(): void {
   resetSettings()
 }
 
-async function loadChoices(): Promise<void> {
-  const version = workspaceVersion
-  const catalog = await modelsApi.availableModels()
-  if (version !== workspaceVersion) return
-  if (!modelChoices.value.length && !selectedConversation.value && !selectedLlmProfileId.value) {
-    selectedLlmProfileId.value = resolveAgentDefaultModel(selectedAgent.value, catalog.models) ?? catalog.models[0]?.id ?? ''
-  }
-  modelChoices.value = catalog.models
-  if (selectedLlmProfileId.value && !catalog.models.some(item => item.id === selectedLlmProfileId.value)) {
-    selectedLlmProfileId.value = ''
-  }
-  await settings.runtimeSettings.load(currentUser.value?.canManageSettings === true)
-}
-
-async function refreshCatalog(): Promise<void> {
-  try {
-    await Promise.all([refreshAgents(false), loadChoices()])
-  } catch (error) { notifyError(error) }
-}
-
 async function loadWorkspace(): Promise<void> {
-  const version = workspaceVersion
+  const version = ++workspaceVersion
   workspaceLoading.value = true
   try {
-    const [agentResult, llmResult] = await Promise.allSettled([
-      agentsApi.listAgents(),
-      loadChoices(),
-      refreshConversations(),
-    ])
-    if (version !== workspaceVersion) return
-    if (agentResult.status === 'fulfilled') agents.value = agentResult.value
-    else notifyError(agentResult.reason)
-    if (llmResult.status === 'rejected') notifyError(llmResult.reason)
-    if (shouldFallbackAgentSelection(selectedAgentId.value, agents.value)) {
-      selectedAgentId.value = agents.value[0]?.agentId || ''
-      config.value = null
-      // 兜底切换等同于用户切换 Agent：清掉旧 Agent 的能力草稿并套用新 Agent 的默认模型。
-      handleAgentChange()
-    }
-    await restoreSelectedConversation()
+    await Promise.all([refreshCatalog(), refreshConversations()])
+    if (version === workspaceVersion) await restoreSelectedConversation()
   } catch (error) {
-    notifyError(error)
+    if (version === workspaceVersion) notifyError(error)
   } finally {
-    workspaceLoading.value = false
+    if (version === workspaceVersion) workspaceLoading.value = false
   }
 }
 
@@ -543,7 +520,7 @@ onBeforeUnmount(() => {
           <el-button v-if="selectedConversation?.branchSource" text :disabled="branchBusy" @click="returnToSource">
             {{ actionNames[selectedConversation.branchSource.operation] }} · 返回原消息 ↗
           </el-button>
-          <ChatMessages :can-branch="available" @branch="begin" @quote="reply = $event" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
+          <ChatMessages :can-branch="available" @branch="begin" @quote="reply = $event" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :timeline="timeline" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
           <MessageComposer :missing-model="showModelWarning && noAvailableModel" :can-configure="currentUser?.canManageSettings"
             @dismiss-warning="showModelWarning = false" @configure-model="openSettings('llm')" :reply="reply" @cancel-reply="reply = undefined"
             @locate-reply="selectedConversation && chatMessagesRef?.locateMessage($event, selectedConversation.conversationId)"

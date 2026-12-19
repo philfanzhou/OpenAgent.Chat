@@ -36,7 +36,6 @@ async function refresh(silent = false) {
   try {
     const page = await taskPage(filter.value, conversation.value, cursors.value.at(-1), current.signal)
     if (current.signal.aborted) return
-    if (!Array.isArray(page.items)) throw new Error('服务尚未提供任务列表')
     const previous = selected.value
     items.value = page.items
     next.value = page.nextCursor
@@ -46,7 +45,14 @@ async function refresh(silent = false) {
     if (opened.value && !selected.value) opened.value = ''
     else if (needsFinalDetail(previous, selected.value)) reloadDetail()
   } catch (error) {
-    if (!current.signal.aborted) failure.value = error instanceof Error ? error.message : '任务加载失败'
+    if (current.signal.aborted) return
+    if (error instanceof ApiError && error.status === 404) {
+      items.value = []
+      next.value = undefined
+      opened.value = ''
+      emit('pending', 0)
+    }
+    failure.value = error instanceof Error ? error.message : '任务加载失败'
   } finally {
     if (!current.signal.aborted) loading.value = false
   }

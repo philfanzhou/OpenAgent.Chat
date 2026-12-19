@@ -273,3 +273,53 @@ describe('settings composition', () => {
     expect(options.notifyError).toHaveBeenCalledWith(error)
   })
 })
+
+describe('settings and chat selection are independent', () => {
+  it('discards a new draft and edits a different agent without switching the chat', async () => {
+    const { state, options } = settings()
+    stubCatalogs()
+    await state.createAgent()
+    expect(state.config.value?.agentId).not.toBe('agent-1')
+    state.showAgentEditor.value = false
+    expect(state.config.value).toBeNull()
+    expect(options.selectedAgentId.value).toBe('agent-1')
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig('agent-2'))
+    vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(agentConfig('agent-2'))
+    await state.editAgent('agent-2')
+    expect(state.config.value?.agentId).toBe('agent-2')
+    expect(options.selectedAgentId.value).toBe('agent-1')
+    await state.saveConfig()
+    expect(options.selectedAgentId.value).toBe('agent-1')
+  })
+
+  it('ignores a delayed Agent list after refreshing permissions', async () => {
+    const { state, options } = settings()
+    const summary = { tenantId: 't', agentId: 'agent-1', status: 2, name: 'current', currentVersion: '', description: '' }
+    let release!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(agentsApi, 'listAgents').mockImplementationOnce(async () => {
+      await wait
+      return [{ ...summary, name: 'old' }]
+    }).mockResolvedValue([summary])
+    const pending = state.refreshAgents(false)
+    await state.refreshAccess()
+    expect(state.refreshingAgents.value).toBe(false)
+    release()
+    await pending
+    expect(options.agents.value).toEqual([summary])
+  })
+
+  it('does not restore a late model list or a late save after resetting the workspace', async () => {
+    const { state, options } = settings()
+    const profile = { ...state.llmDraft.value, id: 'm', name: 'model', endpoint: 'https://example.org', modelId: 'm' }
+    vi.spyOn(modelsApi, 'listLlmProfiles').mockResolvedValue([profile])
+    vi.spyOn(modelsApi, 'saveLlmProfile').mockResolvedValue(profile)
+    state.llmDraft.value = profile
+    const pending = Promise.all([state.loadLlmProfiles(), state.saveLlm()])
+    state.resetSettings()
+    await pending
+    expect(state.llmProfiles.value).toEqual([])
+    expect(state.selectedLlmIndex.value).toBe(-1)
+    expect(options.selectedLlmProfileId.value).toBe('')
+  })
+})
