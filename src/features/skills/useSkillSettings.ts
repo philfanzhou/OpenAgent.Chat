@@ -2,6 +2,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, SkillCatalogItem, SkillInstanceConfig } from '../../shared/contracts/types'
 import { describeResourceOwners, isGenericResource, ownsResource } from '../../shared/agentOwnership'
+import { createAgentBindings } from '../../shared/agentBindings'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { composeSkillMarkdown, parseSkillMarkdown } from './markdown'
@@ -88,39 +89,12 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  async function confirm(message: string): Promise<boolean> {
-    try {
-      await ElMessageBox.confirm(message, '调整归属', { type: 'warning' })
-      return true
-    } catch (error) {
-      if (!isDialogDismiss(error)) options.notifyError(error)
-      return false
-    }
-  }
-
-  /** 把 Skill 共享给当前 Agent；通用的 Skill 将改为按名单开放。 */
-  async function addSkillToAgent(skill: SkillCatalogItem): Promise<void> {
-    const agentId = currentAgentId.value
-    if (!agentId) {
-      options.notifyError(new Error('请先选择 Agent'))
-      return
-    }
-    if (isGenericResource(skill)
-      && !await confirm(`将「${skill.name || skill.skillId}」绑定到当前 Agent？未绑定的 Agent 将不可见、不可调用。可在资源明细中继续添加其他 Agent。`)) {
-      return
-    }
-    await setSkillAgents(skill, [...(skill.agentIds ?? []), agentId])
-  }
-
-  /** 解除当前 Agent 的归属；它是最后一个归属时 Skill 恢复通用。 */
-  async function removeSkillFromAgent(skill: SkillCatalogItem): Promise<void> {
-    const remaining = (skill.agentIds ?? []).filter(agentId => agentId !== currentAgentId.value)
-    if (remaining.length === 0
-      && !await confirm(`「${skill.name || skill.skillId}」当前只绑定了一个 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
-      return
-    }
-    await setSkillAgents(skill, remaining)
-  }
+  const { add: addSkillToAgent, remove: removeSkillFromAgent } = createAgentBindings<SkillCatalogItem>(
+    () => currentAgentId.value,
+    skill => skill.name || skill.skillId,
+    setSkillAgents,
+    options.notifyError,
+  )
 
   async function openSkillPicker(): Promise<void> {
     if (await loadSkillCatalog()) showSkillPicker.value = true

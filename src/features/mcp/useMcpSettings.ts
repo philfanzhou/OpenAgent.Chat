@@ -3,6 +3,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, McpConnectionTestResult, McpServerConfig } from '../../shared/contracts/types'
 import { isGenericResource, ownsResource } from '../../shared/agentOwnership'
+import { createAgentBindings } from '../../shared/agentBindings'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
@@ -83,39 +84,12 @@ export function useMcpSettings(options: SettingsOptions) {
     }
   }
 
-  async function confirm(message: string): Promise<boolean> {
-    try {
-      await ElMessageBox.confirm(message, '调整归属', { type: 'warning' })
-      return true
-    } catch (error) {
-      if (!isDialogDismiss(error)) options.notifyError(error)
-      return false
-    }
-  }
-
-  /** 把 server 共享给当前 Agent；通用的 server 将改为按名单开放。 */
-  async function addMcpToAgent(server: McpServerConfig): Promise<void> {
-    const agentId = currentAgentId.value
-    if (!agentId) {
-      options.notifyError(new Error('请先选择 Agent'))
-      return
-    }
-    if (isGenericResource(server)
-      && !await confirm(`将「${server.name}」绑定到当前 Agent？未绑定的 Agent 将不可见、不可调用。可在资源明细中继续添加其他 Agent。`)) {
-      return
-    }
-    await setMcpAgents(server, [...(server.agentIds ?? []), agentId])
-  }
-
-  /** 解除当前 Agent 的归属；它是最后一个归属时 server 恢复通用。 */
-  async function removeMcpFromAgent(server: McpServerConfig): Promise<void> {
-    const remaining = (server.agentIds ?? []).filter(agentId => agentId !== currentAgentId.value)
-    if (remaining.length === 0
-      && !await confirm(`「${server.name}」当前只绑定了一个 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
-      return
-    }
-    await setMcpAgents(server, remaining)
-  }
+  const { add: addMcpToAgent, remove: removeMcpFromAgent } = createAgentBindings<McpServerConfig>(
+    () => currentAgentId.value,
+    server => server.name,
+    setMcpAgents,
+    options.notifyError,
+  )
 
   async function openMcpPicker(): Promise<void> {
     loadingMcpPicker.value = true

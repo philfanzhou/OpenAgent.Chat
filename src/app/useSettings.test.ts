@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
+import * as http from '../shared/api/http'
 import { api as agentsApi } from '../features/agents/api'
 import { api as mcpApi } from '../features/mcp/api'
 import { api as modelsApi } from '../features/models/api'
@@ -101,6 +103,25 @@ describe('settings composition', () => {
     expect(options.notifyError).not.toHaveBeenCalled()
   })
 
+  it('confirms a generic Skill by ID and keeps the last binding on dismissal', async () => {
+    const { state, options } = settings()
+    state.config.value = agentConfig()
+    const generic = { skillId: 'reports', name: '', enabled: true, agentIds: [] }
+    const bound = { ...generic, agentIds: ['agent-1'] }
+    const save = vi.spyOn(skillsApi, 'setSkillAgents').mockResolvedValue(bound)
+    const confirm = vi.mocked(ElMessageBox.confirm)
+    confirm.mockReset()
+
+    await state.addSkillToAgent(generic)
+    expect(confirm.mock.calls[0][0]).toContain('「reports」')
+    expect(save).toHaveBeenCalledWith('reports', ['agent-1'])
+    confirm.mockRejectedValueOnce('cancel')
+    await state.removeSkillFromAgent(bound)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(options.notifyError).not.toHaveBeenCalled()
+  })
+
   it('returns legacy MCP and Skill binding lists unchanged so unassigned resources keep working', async () => {
     const { state } = settings()
     const config = agentConfig()
@@ -108,7 +129,7 @@ describe('settings composition', () => {
     config.config.skills = { enabledSkills: ['reports'], instances: [] }
     state.config.value = config
     const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(config)
-    const lookup = vi.spyOn(mcpApi, 'getMcpProfile')
+    const request = vi.spyOn(http, 'request').mockRejectedValue(new Error('Unexpected resource lookup'))
 
     await state.saveConfig()
 
@@ -118,8 +139,7 @@ describe('settings composition', () => {
         skills: { enabledSkills: ['reports'], instances: [] },
       }),
     }))
-    // 归属功能不再逐条解析旧绑定；列表原样回传。
-    expect(lookup).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
   })
 
   it('ignores a pending edit after the settings are reset', async () => {
