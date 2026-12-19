@@ -1,13 +1,23 @@
-import { fetchObjectUrl, jsonInit, request, send, uploadForm } from '../../shared/api/http'
+import { ApiError, fetchObjectUrl, jsonInit, request, send, uploadForm } from '../../shared/api/http'
 import type { FileAsset } from '../../shared/contracts/types'
 import type { CatalogItem, CatalogSource } from './types'
 
 const base = '/api/v1/agent/files'
 
 export const fileCatalog = {
-  list(source: CatalogSource, keyword: string, skip: number, signal: AbortSignal) {
+  async list(source: CatalogSource, keyword: string, skip: number, signal: AbortSignal) {
     const query = new URLSearchParams({ source, keyword, skip: String(skip), take: '20' })
-    return request<{ items: CatalogItem[]; nextSkip?: number | null }>(base + '/catalog?' + query, { signal })
+    try {
+      const page = await request<{ items: CatalogItem[]; nextSkip?: number | null }>(base + '/catalog?' + query, { signal })
+      if (!Array.isArray(page?.items)) throw new Error('文件列表响应无效，请刷新后重试。')
+      return page
+    } catch (error) {
+      // Older Engines interpret "catalog" as the ID of an individual file.
+      if (error instanceof ApiError && error.status === 404) {
+        throw new Error('当前服务未提供文件中心，可返回原对话查看附件。', { cause: error })
+      }
+      throw error
+    }
   },
   reference(fileId: string, conversationId?: string) {
     return request<CatalogItem>(base + '/' + encodeURIComponent(fileId) + '/reference',

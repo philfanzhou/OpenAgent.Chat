@@ -22,6 +22,19 @@ beforeEach(() => {
 })
 
 describe('workspace API', () => {
+  it('does not infer a missing branches endpoint from a single missing conversation', async () => {
+    const source = { conversationId: 'c', messageId: 'm', operation: 'branch' as const }
+    const calls = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ conversationId: 'child', source, created: true }))
+    vi.stubGlobal('fetch', calls)
+    await expect(conversationsApi.getConversation('c')).rejects.toMatchObject({ status: 404 })
+    await expect(conversationsApi.createBranch(source, 'retry-key')).rejects.toThrow('原会话不可访问，或当前服务尚不支持创建分支')
+    expect(calls).toHaveBeenCalledTimes(2)
+    await expect(conversationsApi.createBranch(source, 'retry-key')).resolves.toMatchObject({ conversationId: 'child' })
+  })
+
   it.each(['approve', 'deny'] as const)('posts the %s decision under the conversation approvals path', async decision => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response('[]'))
@@ -518,6 +531,23 @@ describe('workspace API', () => {
 })
 
 describe('file catalog contracts', () => {
+  it('offers the original conversation when the catalog is missing without disabling individual files or retry', async () => {
+    const calls = vi.fn()
+      .mockResolvedValueOnce(Response.json({ detail: "File 'catalog' was not found." }, { status: 404 }))
+      .mockResolvedValueOnce(new Response('附件内容'))
+      .mockResolvedValueOnce(Response.json({ items: [] }))
+    vi.stubGlobal('fetch', calls)
+    const load = () => fileCatalog.list('all', '', 0, new AbortController().signal)
+    await expect(load()).rejects.toThrow('当前服务未提供文件中心')
+    await expect(filesApi.readFileText('file', 'conversation')).resolves.toBe('附件内容')
+    await expect(load()).resolves.toEqual({ items: [] })
+  })
+
+  it('keeps a temporary file service failure distinct from a missing catalog', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 })))
+    await expect(fileCatalog.list('uploads', '', 0, new AbortController().signal)).rejects.toMatchObject({ status: 503 })
+  })
+
   it('pages metadata only and uses an explicit target for existing and new conversations', async () => {
     const calls = vi.fn().mockImplementation(async () => Response.json({ items: [], nextSkip: null }))
     vi.stubGlobal('fetch', calls)
