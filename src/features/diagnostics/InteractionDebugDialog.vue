@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import { api } from './api'
+import { useInteractionHistory } from './useInteractionHistory'
 import {
   classifyInteraction,
-  collectAllInteractions,
   copyInteractionText,
   formatInteractionTime,
   interactionStatusLabel,
@@ -12,7 +11,6 @@ import {
   prettyInteractionPayload,
   type InteractionCategory,
 } from './interactionPresentation'
-import type { LlmInteractionRecord } from '../../shared/contracts/types'
 
 const props = defineProps<{
   open: boolean
@@ -22,9 +20,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
 
-const loading = ref(false)
-const records = ref<LlmInteractionRecord[]>([])
-const loadError = ref('')
+const { records, loading, loadError, refresh } = useInteractionHistory(props)
 
 /** 与 records 索引对齐的逐行分类，加载时一次算好。 */
 const categories = computed<InteractionCategory[]>(() => records.value.map(classifyInteraction))
@@ -41,38 +37,6 @@ function categoryTooltip(category: InteractionCategory): string {
 
 function categoryAt(index: number): InteractionCategory {
   return categories.value[index] ?? { primary: '—', tags: [], toolNames: [] }
-}
-
-async function load(): Promise<void> {
-  if (!props.conversationId) return
-  loading.value = true
-  loadError.value = ''
-  try {
-    records.value = await collectAllInteractions(
-      (skip, take) => api.listLlmInteractions(props.conversationId!, skip, take),
-    )
-  } catch (error) {
-    records.value = []
-    loadError.value = error instanceof Error ? error.message : '请求失败'
-  } finally {
-    loading.value = false
-  }
-}
-
-function refresh(): void {
-  void load()
-}
-
-watch(
-  () => [props.open, props.conversationId] as const,
-  ([open]) => {
-    if (open) void load()
-  },
-  { immediate: true },
-)
-
-function notifyFailure(): void {
-  if (loadError.value) ElMessage.error(loadError.value)
 }
 
 /** 复制文本到剪贴板并统一提示结果：复制内容按需生成，失败时提示手动选择。 */
@@ -111,13 +75,12 @@ function copyPayload(kind: 'request' | 'response', payload: string | null | unde
     destroy-on-close
     append-to-body
     @update:model-value="emit('update:open', $event)"
-    @open="notifyFailure"
   >
     <template #header>
       <div class="interaction-debug-head">
         <div>
           <span class="context-label">INTERACTIONS</span>
-          <strong>会话交互记录</strong>
+          <strong>历史模型交互记录</strong>
           <small class="table-subtext" :title="conversationId ?? undefined">{{ conversationTitle || conversationId }}</small>
         </div>
         <div class="interaction-debug-actions">
@@ -131,7 +94,7 @@ function copyPayload(kind: 'request' | 'response', payload: string | null | unde
       v-loading="loading"
       :data="records"
       class="capability-table interaction-debug-table"
-      empty-text="暂无交互记录"
+      empty-text="暂无历史交互记录"
       size="small"
       max-height="calc(88vh - 150px)"
     >
