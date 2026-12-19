@@ -1,5 +1,5 @@
 import { ElMessage } from 'element-plus'
-import { ref, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { getTenantId } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
 import { isSafeConfigId } from '../../shared/configId'
@@ -9,9 +9,8 @@ import { api } from './api'
 
 interface AgentEditorOptions {
   config: Ref<AgentConfigEntity | null>
-  selectedAgentId: Ref<string>
   agents: Ref<AgentSummary[]>
-  switchSelectedAgent: (agentId: string) => void
+  clearEditor: () => void
   loadConfig: (agentId: string) => Promise<boolean>
   notifyError: (error: unknown) => void
 }
@@ -38,8 +37,15 @@ export function useAgentSettings(options: AgentEditorOptions) {
   const showAgentEditor = ref(false)
   const isNewAgent = ref(false)
 
+  watch(showAgentEditor, open => {
+    if (!open) {
+      isNewAgent.value = false
+      options.clearEditor()
+    }
+  }, { flush: 'sync' })
+
   async function editAgent(agentId: string): Promise<void> {
-    options.switchSelectedAgent(agentId)
+    options.clearEditor()
     if (!await options.loadConfig(agentId)) return
     isNewAgent.value = false
     showAgentEditor.value = true
@@ -47,7 +53,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
 
   async function createAgent(): Promise<void> {
     const agentId = `agent-${randomUuid().slice(0, 8)}`
-    options.switchSelectedAgent(agentId)
+    options.clearEditor()
     config.value = createDefaultAgent(agentId, '')
     isNewAgent.value = true
     showAgentEditor.value = true
@@ -65,11 +71,12 @@ export function useAgentSettings(options: AgentEditorOptions) {
       return
     }
     config.value.agentId = agentId
+    const draft = config.value
     savingConfig.value = true
     try {
-      const saved = await api.saveAgentConfig(agentId, config.value)
+      const saved = await api.saveAgentConfig(agentId, draft)
+      if (config.value !== draft) return
       config.value = saved
-      options.selectedAgentId.value = agentId
       options.agents.value = [
         ...options.agents.value.filter(item => item.agentId !== agentId),
         { tenantId: getTenantId(), agentId, name: saved.name, description: saved.description, status: saved.status, currentVersion: saved.currentVersion, hasEmbeddedModel: !!saved.config.openCode?.model, defaultLlmProfileId: saved.config.openCode?.defaultLlmProfileId },
@@ -78,7 +85,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
       showAgentEditor.value = false
       ElMessage.success('Agent 配置已保存')
     } catch (error) {
-      options.notifyError(error)
+      if (config.value === draft) options.notifyError(error)
     } finally {
       savingConfig.value = false
     }

@@ -1,3 +1,4 @@
+import { createCatalogLoader } from '../../shared/catalogLoader'
 import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ref, type Ref } from 'vue'
@@ -54,15 +55,19 @@ export function useModelSettings(options: SettingsOptions) {
 
   const isNewLlm = ref(false)
 
+  const catalog = createCatalogLoader(llmProfiles, () => api.listLlmProfiles(), options.notifyError)
+
+  let revision = 0
+  function resetLlmCatalog() {
+    revision++
+    catalog.reset()
+    selectedLlmIndex.value = -1
+    savingLlm.value = testingLlm.value = false
+    isNewLlm.value = false
+  }
+
   async function loadLlmProfiles(): Promise<void> {
-    try {
-      llmProfiles.value = await api.listLlmProfiles()
-      if (!llmProfiles.value.some(item => item.id === options.selectedLlmProfileId.value)) {
-        options.selectedLlmProfileId.value = llmProfiles.value[0]?.id || ''
-      }
-    } catch (error) {
-      options.notifyError(error)
-    }
+    await catalog.load()
   }
 
   function selectLlm(index: number): void {
@@ -90,10 +95,14 @@ export function useModelSettings(options: SettingsOptions) {
   async function deleteLlm(): Promise<void> {
     const profile = llmProfiles.value[selectedLlmIndex.value]
     if (!profile) return
+    const request = revision
     try {
       await ElMessageBox.confirm(`确认删除模型配置「${profile.name}」吗？删除后执行请求将无法再选择该配置。`, '删除模型配置', { type: 'warning' })
+      if (request !== revision) return
       await api.deleteLlmProfile(profile.id)
-      llmProfiles.value.splice(selectedLlmIndex.value, 1)
+      if (request !== revision) return
+      const index = llmProfiles.value.findIndex(item => item.id === profile.id)
+      if (index >= 0) llmProfiles.value.splice(index, 1)
       if (options.selectedLlmProfileId.value === profile.id) {
         options.selectedLlmProfileId.value = llmProfiles.value[0]?.id || ''
       }
@@ -101,7 +110,7 @@ export function useModelSettings(options: SettingsOptions) {
       if (selectedLlmIndex.value >= 0) selectLlm(selectedLlmIndex.value)
       ElMessage.success('模型配置已删除')
     } catch (error) {
-      if (!isDialogDismiss(error)) options.notifyError(error)
+      if (request === revision && !isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
@@ -112,9 +121,11 @@ export function useModelSettings(options: SettingsOptions) {
     if (!profile.name.trim() || !profile.endpoint.trim() || !profile.modelId.trim() || !Number.isInteger(profile.contextTokens) || profile.contextTokens <= 0) return options.notifyError(new Error('请填写名称、Endpoint、模型 ID 和有效的上下文大小'))
     profile.id = id
     if (!isHttpEndpoint(profile.endpoint)) return options.notifyError(new Error('Endpoint 请输入完整的 HTTP 或 HTTPS 地址'))
+    const request = revision
     savingLlm.value = true
     try {
       const saved = await api.saveLlmProfile(id, profile)
+      if (request !== revision) return
       const existingIndex = llmProfiles.value.findIndex(item => item.id === saved.id)
       if (existingIndex >= 0) llmProfiles.value[existingIndex] = saved
       else llmProfiles.value.push(saved)
@@ -123,9 +134,9 @@ export function useModelSettings(options: SettingsOptions) {
       showLlmEditor.value = false
       ElMessage.success('模型配置已保存')
     } catch (error) {
-      options.notifyError(error)
+      if (request === revision) options.notifyError(error)
     } finally {
-      savingLlm.value = false
+      if (request === revision) savingLlm.value = false
     }
   }
 
@@ -134,15 +145,18 @@ export function useModelSettings(options: SettingsOptions) {
       options.notifyError(new Error('请填写模型 ID 和有效的 HTTP 或 HTTPS Endpoint 后再测试'))
       return
     }
+    const request = revision
+    const draft = llmDraft.value
     testingLlm.value = true
     try {
-      llmResult.value = await api.testLlmProfile(llmDraft.value)
+      const result = await api.testLlmProfile(draft)
+      if (request === revision && draft === llmDraft.value) llmResult.value = result
     } catch (error) {
-      options.notifyError(error)
+      if (request === revision) options.notifyError(error)
     } finally {
-      testingLlm.value = false
+      if (request === revision) testingLlm.value = false
     }
   }
 
-  return { llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm }
+  return { resetLlmCatalog, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm }
 }
