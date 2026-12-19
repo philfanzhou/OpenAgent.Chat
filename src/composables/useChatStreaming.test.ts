@@ -73,7 +73,7 @@ async function setup(modelProfileId = 'profile-1', runtimeId = 'saved-runtime',
     agents: ref([]),
     conversations,
     selectedConversation,
-    selectedConversationStreaming: computed(() => false),
+    selectedConversationStreaming: computed(() => streams.isStreaming(selectedConversation.value?.conversationId)),
     pendingFiles: ref([]),
     streams,
     replaceConversation: (detail, previous) => {
@@ -677,6 +677,39 @@ describe('useChatStreaming', () => {
     expect(state.controller.signal.aborted).toBe(true)
     expect(state.cancelReason).toBe('user')
     streams.finish(state.requestId)
+  })
+
+  it('does not detach a later turn when the previous stop response arrives late', async () => {
+    const { streaming, streams } = await setup()
+    const first = streams.start('conv-1')
+    let acknowledge!: () => void
+    vi.mocked(api.cancelChat).mockImplementationOnce(() => new Promise<void>(resolve => { acknowledge = resolve }))
+
+    const stopping = streaming.stopStreaming()
+    void streaming.stopStreaming()
+    streams.finish(first.requestId)
+    const second = streams.start('conv-1')
+    acknowledge()
+    await stopping
+
+    expect(api.cancelChat).toHaveBeenCalledTimes(1)
+    expect(second.controller.signal.aborted).toBe(false)
+    expect(second.cancelReason).toBeUndefined()
+    streams.finish(second.requestId)
+  })
+
+  it('allows another stop after the first cancellation failed', async () => {
+    const { streaming, streams, notifyError } = await setup()
+    const current = streams.start('conv-1')
+    const failure = new Error('取消请求未送达')
+    vi.mocked(api.cancelChat).mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined)
+    await streaming.stopStreaming()
+    expect(notifyError).toHaveBeenCalledWith(failure)
+    expect(current.cancelReason).toBeUndefined()
+    expect(current.controller.signal.aborted).toBe(false)
+    await streaming.stopStreaming()
+    expect(current.controller.signal.aborted).toBe(true)
+    streams.finish(current.requestId)
   })
 
   it('treats a producer cancellation arriving before the cancel HTTP reply as an intentional stop', async () => {
