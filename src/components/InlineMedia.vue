@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
-import { api } from '../features/files/api'
+import { computed } from 'vue'
+import { useInlinePreview } from '../features/files/useInlinePreview'
 import { inlineMediaKind } from '../shared/presentation/inlineMedia'
 import type { MessageFile } from '../shared/contracts/types'
 
@@ -18,29 +18,7 @@ const emit = defineEmits<{ download: [file: MessageFile] }>()
 
 const kind = computed(() => inlineMediaKind(props.file) ?? 'image')
 const label = computed(() => (kind.value === 'audio' ? '音频 · 内联播放' : '图片 · 内联展示'))
-const url = ref(props.file.previewUrl || '')
-const failed = ref(false)
-
-function load(): void {
-  const fileId = props.file.fileId
-  if (url.value || failed.value || !fileId || !props.conversationId) return
-  void api.loadFilePreview(fileId, props.conversationId)
-    .then((blobUrl) => { url.value = blobUrl })
-    .catch(() => { failed.value = true })
-}
-
-if (!url.value) {
-  if (props.file.fileId && props.conversationId) load()
-  else failed.value = true
-}
-
-function openInNewTab(): void {
-  if (url.value) window.open(url.value, '_blank', 'noopener')
-}
-
-onBeforeUnmount(() => {
-  if (url.value && !props.file.previewUrl) URL.revokeObjectURL(url.value)
-})
+const { url, failed, openInNewTab } = useInlinePreview(props)
 </script>
 
 <template>
