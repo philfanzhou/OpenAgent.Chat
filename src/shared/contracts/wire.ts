@@ -424,12 +424,6 @@ export interface StreamEvent {
   modelId?: string | null
 }
 
-export interface SkillPackageInstallResponse {
-  skill: SkillInstanceConfig
-  currentVersion: string
-  storage: string
-}
-
 export interface HealthReportItem {
   key: string
   status: 'Healthy' | 'Degraded' | 'Unhealthy'

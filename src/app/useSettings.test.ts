@@ -59,6 +59,41 @@ describe('settings composition', () => {
     expect(options.agents.value).toEqual([])
   })
 
+  it('discards in-flight catalog and picker results when access changes', async () => {
+    const { state, options } = settings()
+    vi.spyOn(agentsApi, 'listAgents').mockResolvedValue([])
+    vi.spyOn(mcpApi, 'listMcpProfiles').mockResolvedValue([{ name: 'old', type: 'Http', url: 'http://old' }])
+    vi.spyOn(skillsApi, 'listSkills').mockResolvedValue([{ skillId: 'old', name: 'Old', enabled: true }])
+    vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-1', instance: ragInstance }])
+
+    await Promise.all([state.openMcpPicker(), state.openSkillPicker(), state.loadRagInstances(), state.refreshAccess()])
+
+    expect([state.mcpServers.value, state.skillCatalog.value, state.allRagInstances.value]).toEqual([[], [], []])
+    expect([state.showMcpPicker.value, state.showSkillPicker.value]).toEqual([false, false])
+    expect(options.notifyError).not.toHaveBeenCalled()
+  })
+
+  it('keeps the latest catalog and suppresses superseded errors', async () => {
+    const { state, options } = settings()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(skillsApi, 'listSkills')
+      .mockImplementationOnce(async () => { await gate; return [] })
+      .mockResolvedValueOnce([{ skillId: 'new', name: 'New', enabled: true }])
+    vi.spyOn(mcpApi, 'listMcpProfiles')
+      .mockImplementationOnce(async () => { await gate; throw new Error('obsolete') })
+      .mockResolvedValueOnce([])
+
+    const slow = Promise.all([state.openSkillPicker(), state.loadMcpProfiles()])
+    await Promise.all([state.loadSkillCatalog(), state.loadMcpProfiles()])
+    release()
+    await slow
+
+    expect(state.skillCatalog.value.map(item => item.skillId)).toEqual(['new'])
+    expect(state.showSkillPicker.value).toBe(false)
+    expect(options.notifyError).not.toHaveBeenCalled()
+  })
+
   it('rejects an invalid agent response before opening the editor', async () => {
     const { state, options } = settings()
     vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue([] as unknown as AgentConfigEntity)

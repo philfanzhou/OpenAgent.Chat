@@ -127,11 +127,11 @@ export function useSettings(options: SettingsOptions) {
   function handleAgentChange(): void {
     loadConfigRequestSeq++
     config.value = null
-    mcp.mcpServers.value = []
+    mcp.resetMcpCatalog()
     mcp.showMcpPicker.value = false
-    skill.skillCatalog.value = []
+    skill.resetSkillCatalog()
     skill.showSkillPicker.value = false
-    rag.allRagInstances.value = []
+    rag.resetRagCatalog()
     rag.selectedRagIndex.value = -1
   }
 

@@ -239,28 +239,6 @@ describe('workspace API', () => {
     expect(error.retryAfterSeconds).toBe(7)
   })
 
-  it('uploads skill packages as multipart data to the selected agent', async () => {
-    const responseBody = {
-      skill: { skillId: 'weather', name: 'weather', enabled: true, objectKey: 'skills/weather.zip', packageFormat: 'zip' },
-      currentVersion: '2',
-      storage: 'object-storage',
-    }
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(responseBody), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-    const file = new File(['official skill package'], 'skill.zip', { type: 'application/zip' })
-
-    const result = await skillsApi.uploadSkillPackage('support', file)
-
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/v1/admin/skills/support/packages')
-    expect(init.body).toBeInstanceOf(FormData)
-    expect(((init.body as FormData).get('file') as File).name).toBe(file.name)
-    expect(result.storage).toBe('object-storage')
-  })
-
   it('uploads a skill to the catalog with an optional owning Agent', async () => {
     const responseBody = { skill: { skillId: 'weather', name: 'weather', enabled: true, agentIds: ['support'] }, storage: 'object-storage' }
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(responseBody), {
@@ -270,11 +248,14 @@ describe('workspace API', () => {
     vi.stubGlobal('fetch', fetchMock)
     const file = new File(['official skill package'], 'skill.zip', { type: 'application/zip' })
 
-    await skillsApi.uploadSkillCatalog(file, 'support')
+    const result = await skillsApi.uploadSkillCatalog(file, 'support')
     await skillsApi.uploadSkillCatalog(file)
 
     const first = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(first[0]).toBe('/api/v1/admin/skills/packages')
+    expect(first[1].body).toBeInstanceOf(FormData)
+    expect(((first[1].body as FormData).get('file') as File).name).toBe(file.name)
+    expect(result.storage).toBe('object-storage')
     expect((first[1].body as FormData).get('agentId')).toBe('support')
     const second = fetchMock.mock.calls[1] as [string, RequestInit]
     expect((second[1].body as FormData).get('agentId')).toBeNull()
