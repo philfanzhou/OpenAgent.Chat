@@ -26,10 +26,6 @@ export const api = {
     return request<SkillCatalogItem[]>(root)
   },
 
-  getSkill(skillId: string): Promise<SkillCatalogItem> {
-    return request<SkillCatalogItem>(`${root}/${encodeURIComponent(skillId)}`)
-  },
-
   getSkillSource(skillId: string): Promise<{ markdown: string }> {
     return request<{ markdown: string }>(`${root}/${encodeURIComponent(skillId)}/source`)
   },
