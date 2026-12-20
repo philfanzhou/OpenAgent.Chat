@@ -1,3 +1,6 @@
+import { createSSRApp, h } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import CompactionMessage from './features/chat/CompactionMessage.vue'
 import { describe, expect, it } from 'vitest'
 import { buildCompactionDisplay, buildCompactionTokenDisplay } from './shared/presentation/compactionPresentation'
 import type { ContextSummary } from './shared/contracts/types'
@@ -21,13 +24,39 @@ function summary(overrides: Partial<ContextSummary> = {}): ContextSummary {
   }
 }
 
+describe('CompactionMessage', () => {
+  function render(overrides: Partial<ContextSummary>) {
+    return renderToString(createSSRApp({
+      render: () => h(CompactionMessage, { summary: summary(overrides), displayTime: '08:00' }),
+    }))
+  }
+
+  it('keeps legacy ranges and token counts for historical summaries', async () => {
+    const html = await render({ originalHistoryRestored: true })
+    expect(html).toContain('范围')
+    expect(html).toContain('1–8')
+    expect(html).toContain('240 tokens')
+    expect(html).toContain('120 tokens')
+    expect(html).toContain('50%')
+    expect(html).toContain('原始历史已恢复')
+    expect(html).toContain('<time>08:00</time>')
+  })
+
+  it('does not infer a range or retained percentage for an unfinished runtime event', async () => {
+    const html = await render({ status: 'InProgress', isRuntimeEvent: true, strategy: 'runtime', trigger: 'Runtime' })
+    expect(html).toContain('is-inprogress')
+    expect(html).toContain('压缩中')
+    expect(html).not.toContain('范围')
+    expect(html).not.toContain('50%')
+  })
+})
+
 describe('buildCompactionDisplay', () => {
   it('shows strategy, trigger and generated summary', () => {
     expect(buildCompactionDisplay(summary())).toEqual({
       strategy: '摘要',
       trigger: '自动',
       status: '已完成',
-      tagType: 'success',
       detail: 'The user selected the production tenant.',
       recovered: false,
     })
@@ -46,7 +75,6 @@ describe('buildCompactionDisplay', () => {
       strategy: '摘要',
       trigger: '手动',
       status: '失败',
-      tagType: 'danger',
       recovered: true,
     })
   })
@@ -62,7 +90,6 @@ describe('buildCompactionDisplay', () => {
     expect(display).toMatchObject({
       trigger: '手动',
       status: '未执行',
-      tagType: 'warning',
       detail: 'Context is already within the compaction target budget.',
     })
   })
