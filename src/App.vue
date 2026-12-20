@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, h, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { useContexts } from './features/contexts/useContexts'
+import ContextBar from './features/contexts/ContextBar.vue'
 import { ElMessage } from 'element-plus'
 import { api as agentsApi } from './features/agents/api'
 import { api as conversationsApi } from './features/conversations/api'
@@ -79,9 +81,29 @@ const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme
 const conversationStreams = useConversationStreams()
 const { sidebarCollapsed, contextCollapsed, toggleSidebar, toggleContext, startSidebarResize, startContextResize } = usePanelLayout()
 
+const ContextChat = defineAsyncComponent(() => import('./features/contexts/ContextChat.vue'))
+const contexts = useContexts()
+const { active: context, selection, pending: contextLoading } = contexts
+const showContexts = computed(() => authView.value === 'workspace' && !!authSession.value?.contextProviders)
+
+async function initializeWorkspace() {
+  await contexts.initialize(authSession.value?.contextProviders)
+  if (!selection.value && authView.value === 'workspace') await loadWorkspace()
+}
+
+async function selectWorkspace(key: string) {
+  if (key === selection.value) return
+  if (!selection.value) {
+    void Promise.allSettled(conversationStreams.cancelAll('unload'))
+    resetPersonal()
+  }
+  await contexts.choose(key)
+  if (!selection.value && authView.value === 'workspace') await loadWorkspace()
+}
+
 const authentication = useAuthentication({
   currentUser,
-  loadWorkspace: () => loadWorkspace(),
+  loadWorkspace: initializeWorkspace,
   resetWorkspace: () => resetWorkspace(),
   cancelStreams: async reason => {
     await Promise.allSettled(conversationStreams.cancelAll(reason))
@@ -418,9 +440,16 @@ function newConversation(): void {
 }
 
 function resetWorkspace(): void {
+  contexts.clear()
+  currentUser.value = null
+  resetPersonal()
+}
+
+function resetPersonal(): void {
   showChat()
   workspaceVersion++
-  currentUser.value = null
+  showSettings.value = false
+  pending.value = undefined
   agents.value = []
   selectedLlmProfileId.value = ''
   selectedRuntimeId.value = ''
@@ -509,9 +538,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <ContextBar v-if="showContexts" :items="contexts.items.value" :selected="selection" :preferred="contexts.preferred.value"
+    :busy="contextLoading" :offline="contexts.unavailable.value" @select="selectWorkspace" @refresh="contexts.refresh" @logout="logout" />
   <LoginPage v-if="authView === 'login'" :auth-session="authSession" :loading="authLoading" :error="authError" :reason="authReason" @basic-login="loginWithPassword" @oidc-login="loginWithOidc" @retry="detectAuthentication" />
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
+  <main v-else-if="contextLoading || (selection && !context)" class="context-state" role="status">
+    {{ contextLoading ? '正在加载工作区…' : '请在上方选择可用工作区，或返回来源应用重新登录。' }}
+  </main>
+  <ContextChat v-else-if="context" :key="selection" :workspace="context" @expired="contexts.expired" />
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
       :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change" @retry-failed="directory.retryFailed"
@@ -638,6 +673,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.context-state { padding: 20vh 20px; text-align: center; color: var(--text-muted); }
+.context-bar + .app-shell :deep(.sidebar), .context-bar + .app-shell :deep(.main-panel) { height: 100%; }
+.context-bar + .app-shell { height: calc(100dvh - 48px); }
 .inspector-tabs { flex: 1; display: flex; gap: clamp(4px, 4cqi, 12px); white-space: nowrap; }
 .context-panel { container-type: inline-size; }
 @container (max-width: 212px) {

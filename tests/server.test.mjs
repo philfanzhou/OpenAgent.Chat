@@ -108,15 +108,15 @@ async function setup(prefix = '', mode = 'JwtBearer', options = {}) {
     })
   })
 
-  async function begin() {
-    const response = await call('/auth/login', post)
+  async function begin(marker = '') {
+    const response = await call('/auth/login', marker ? { ...post, headers: { ...headers, cookie: marker } } : post)
     expect(response.status).toBe(200)
     const url = new URL((await response.json()).url)
     params = url.searchParams
     expect(url.href).not.toContain('server-secret')
     expect(params.get('code_challenge_method')).toBe('S256')
     expect(params.get('redirect_uri')).toBe(origin + '/auth/callback')
-    const cookie = response.headers.get('set-cookie').split(';')[0]
+    const cookie = response.headers.get('set-cookie').split(';')[0] + (marker ? '; ' + marker : '')
     return (code, state = params.get('state')) => call('/auth/callback?code=' + code + '&state=' + state, { headers: { cookie } })
   }
   async function login(code = 'alice') {
@@ -152,7 +152,36 @@ describe('server', { timeout: 15_000 }, () => {
     expect(result.headers.get('location')).toContain('silentDone')
   })
 
+  it('binds provider operations to the authenticated browser and strips credentials', async () => {
+    const service = express()
+    const calls = []
+    service.use((req, res) => {
+      calls.push({ url: req.url, headers: req.headers })
+      res.status(req.method === 'POST' ? 403 : 200).json({ version: 1, items: [] })
+    })
+    const { call, begin } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_CONTEXT_PROVIDER: await listen(service) })
+    const marker = '__Host-browser-context=active-random'
+    const callback = await begin(marker)
+    const reply = await callback('alice')
+    const cookie = reply.headers.getSetCookie().find(x => x.startsWith('__Host-openagent=')).split(';')[0] + '; ' + marker
+    const session = await (await call('/auth/session', { headers: { ...headers, cookie } })).json()
+    expect(session.contextProviders).toBe(1)
+    const auth = { ...headers, cookie, 'x-csrf-token': session.csrf, 'x-context-subject': 'mallory', 'x-context-revision': '1' }
+    const path = '/api/v1/contexts/0'
+    expect((await call(path, { headers })).status).toBe(401)
+    expect((await call(path, { headers: auth })).status).toBe(200)
+    expect((await call(path + '/a/chat', { method: 'POST', headers: auth })).status).toBe(410)
+    for (const bad of ['?studentId=1', '/a/models', '/a/%2Fadmin', '/a/roles', '/a/conversations?scopeId=b'])
+      expect((await call(path + bad, { headers: auth })).status).toBe(404)
+    expect(calls.map(c => c.url)).toEqual(['/contexts', '/contexts/a/chat'])
+    expect(calls[0].headers['x-context-subject']).toBe('alice')
+    expect(calls[0].headers['x-context-browser']).toHaveLength(64)
+    for (const key of ['authorization', 'cookie', 'x-csrf-token']) expect(calls[0].headers[key]).toBeUndefined()
+    expect((await call(path, { headers: { ...auth, cookie: cookie.replace('active-random', 'active-new') } })).status).toBe(401)
+  })
+
   it.each([
+    ['OPENAGENT_CHAT_CONTEXT_PROVIDER', 'http://remote.example'],
     ['OPENAGENT_CHAT_AUTH_MODE', 'unknown'],
     ['OPENAGENT_CHAT_PUBLIC_ORIGIN', 'http://chat.example'],
     ['OPENAGENT_CHAT_OIDC_ISSUER', 'http://sso.example'],

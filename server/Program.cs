@@ -108,6 +108,8 @@ public static class ChatHost
 
 internal sealed record Settings(string Origin, string Router, bool Basic, string Issuer, string ClientId, string? Secret, string Scope, bool LogoutHint = false, bool RequireIssuer = false, bool AutoLogin = false)
 {
+    public string[] Providers { get; init; } = [];
+
     public static Settings Read(IConfiguration env, bool dev)
     {
         Uri Endpoint(string name, string? fallback = null)
@@ -136,6 +138,9 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
             issuer, client, env["OPENAGENT_CHAT_OIDC_CLIENT_SECRET"], scope,
             env.GetValue<bool>("OPENAGENT_CHAT_OIDC_LOGOUT_HINT"),
             env.GetValue<bool>("OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER"),
-            !basic && env.GetValue<bool>("OPENAGENT_CHAT_OIDC_AUTO_LOGIN"));
+            !basic && env.GetValue<bool>("OPENAGENT_CHAT_OIDC_AUTO_LOGIN"))
+        {
+            Providers = basic ? [] : ContextProxy.Parse(env["OPENAGENT_CHAT_CONTEXT_PROVIDER"])
+        };
     }
 }
