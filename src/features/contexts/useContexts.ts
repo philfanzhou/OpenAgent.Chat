@@ -53,7 +53,7 @@ export function useContexts() {
     if (count && !transition && !pending.value) void read(false)
   }
 
-  async function read(initial: boolean) {
+  async function read(initial: boolean, resume?: string) {
     const version = ++generation
     const results = await Promise.allSettled(Array.from({ length: count }, async (_, provider) => {
       const data = await request<Directory | undefined>('/api/v1/contexts/' + provider, {}, 10000)
@@ -74,7 +74,7 @@ export function useContexts() {
       sessionStorage.removeItem(launch)
       const matches = items.value.filter(x => x.contextId === wanted)
       const saved = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-      const remembered = saved?.type === 'reload' ? sessionStorage.getItem(pin) : null
+      const remembered = resume ?? (saved?.type === 'reload' ? sessionStorage.getItem(pin) : null)
       const fallback = unavailable.value ? 'choose' : preferred.value ||
         (items.value.length === 1 ? keyOf(items.value[0]!) : items.value.length ? 'choose' : '')
       save(wanted ? (matches.length === 1 ? keyOf(matches[0]!) : 'choose') : remembered ?? fallback)
@@ -83,7 +83,7 @@ export function useContexts() {
     pending.value = false
   }
 
-  async function initialize(providers?: number) {
+  async function initialize(providers?: number, resume?: string) {
     clear()
     count = providers ?? 0
     if (!count) return
@@ -94,7 +94,7 @@ export function useContexts() {
     }
     window.addEventListener('focus', refresh)
     window.addEventListener('pageshow', refresh)
-    await read(true)
+    await read(true, resume)
   }
 
   async function choose(key: string) {

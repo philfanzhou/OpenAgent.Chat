@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ApiError, send } from '../../shared/api/http'
 import { endpoint, revision, type Workspace } from './useContexts'
 
@@ -19,7 +19,10 @@ const directory = ref<Thread[] | null>(null)
 const search = ref('')
 const draft = ref('')
 const attachment = ref<File>()
-const thread = ref('')
+const thread = defineModel<string>('thread', { default: '' })
+onMounted(() => {
+  if (history && thread.value) open(thread.value)
+})
 const notice = ref('')
 const working = ref(false)
 const generating = ref(false)
@@ -34,7 +37,10 @@ function stop() {
     void send(base + '/conversations/' + thread.value + '/cancel', { method: 'POST', headers }).catch(() => {})
   generating.value = working.value = false
 }
-onBeforeUnmount(stop)
+onBeforeUnmount(() => {
+  stop()
+  thread.value = ''
+})
 
 function clear() {
   stop()

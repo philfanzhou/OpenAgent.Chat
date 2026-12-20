@@ -116,7 +116,9 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
             using var response = await PostAsync(data.RevocationEndpoint,
                 new() { ["token"] = session.Refresh, ["token_type_hint"] = "refresh_token" }, ct);
         }
-        return string.IsNullOrEmpty(data.EndSessionEndpoint) ? null :
+        // A workspace shared with a host application owns only its own grant.
+        return (settings.Providers.Length > 0 && session.Context?.StartsWith("active-", StringComparison.Ordinal) == true)
+            || string.IsNullOrEmpty(data.EndSessionEndpoint) ? null :
             QueryHelpers.AddQueryString(data.EndSessionEndpoint, new Dictionary<string, string?>
             {
                 [settings.LogoutHint ? "id_token_hint" : "client_id"] = settings.LogoutHint ? session.LogoutHint : settings.ClientId,

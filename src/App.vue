@@ -86,8 +86,11 @@ const contexts = useContexts()
 const { active: context, selection, pending: contextLoading } = contexts
 const showContexts = computed(() => authView.value === 'workspace' && !!authSession.value?.contextProviders)
 
-async function initializeWorkspace() {
-  await contexts.initialize(authSession.value?.contextProviders)
+const currentThread = ref('')
+async function initializeWorkspace(resume?: { selection: string, thread: string }) {
+  currentThread.value = resume?.thread ?? ''
+  await contexts.initialize(authSession.value?.contextProviders, resume?.selection)
+  if (selection.value !== resume?.selection) currentThread.value = ''
   if (!selection.value && authView.value === 'workspace') await loadWorkspace()
 }
 
@@ -103,6 +106,7 @@ async function selectWorkspace(key: string) {
 
 const authentication = useAuthentication({
   currentUser,
+  snapshot: () => ({ selection: selection.value, thread: currentThread.value }),
   loadWorkspace: initializeWorkspace,
   resetWorkspace: () => resetWorkspace(),
   cancelStreams: async reason => {
@@ -546,7 +550,7 @@ onBeforeUnmount(() => {
   <main v-else-if="contextLoading || (selection && !context)" class="context-state" role="status">
     {{ contextLoading ? '正在加载工作区…' : '请在上方选择可用工作区，或返回来源应用重新登录。' }}
   </main>
-  <ContextChat v-else-if="context" :key="selection" :workspace="context" @expired="contexts.expired" />
+  <ContextChat v-else-if="context" :key="selection" :workspace="context" v-model:thread="currentThread" @expired="contexts.expired" />
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
       :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change" @retry-failed="directory.retryFailed"
