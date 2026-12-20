@@ -10,6 +10,7 @@ internal sealed class Session
     public string Authorization = "";
     public string? Refresh;
     public string? Subject;
+    public string? LogoutHint;
     public DateTimeOffset Expires = DateTimeOffset.MaxValue;
     public DateTimeOffset RenewAt;
 }
@@ -154,8 +155,9 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
         var query = ctx.Request.Query;
         ctx.Response.StatusCode = 303;
         ctx.Response.Headers.Location = "/?loginError=1#/login";
-        if (flow == null || query["state"] != flow.State || query["code"].Count != 1 ||
-            query.ContainsKey("error") || query.ContainsKey("iss") && query["iss"] != config.Issuer)
+        if (flow == null || query["state"].Count != 1 || query["state"] != flow.State || query["code"].Count != 1 ||
+            query.ContainsKey("error") || (config.RequireIssuer || query.ContainsKey("iss"))
+                && (query["iss"].Count != 1 || query["iss"] != config.Issuer))
             return Results.Empty;
         var session = new Session();
         try { await oidc.ExchangeAsync(session, flow, query["code"], ct); }

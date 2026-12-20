@@ -36,6 +36,8 @@ pnpm dev
 | `OPENAGENT_CHAT_OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
 | `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
 | `OPENAGENT_CHAT_OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
+| `OPENAGENT_CHAT_OIDC_LOGOUT_HINT` | 默认 false。要求 RP-Initiated Logout 提示令牌的提供方设为 true。退出时以经过验证的 id_token_hint 替换 client_id。退出端点及反向代理必须屏蔽查询串日志 |
+| `OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER` | 默认 false。提供方保证在授权响应中返回 iss 时可开启。无论此值如何，已返回的 iss 都必须唯一且与配置完全一致 |
 | `OPENAGENT_CHAT_OIDC_SCOPES` | 空格分隔，默认 `openid profile email`，必须包含 `openid` |
 
 ## 请求和会话
@@ -94,3 +96,7 @@ location / {
 版本归档保留提交号和版本号两个本地标签，不自动覆盖 `openagent-chat:latest`。在 OpenAgent 部署目录中，用 `docker tag openagent-chat:1.2.3-rc.1 openagent-chat:latest` 选择已加载的 RC，再执行 `scripts/deploy.sh app`。请替换为实际版本。若是旧归档，请使用 `docker load` 输出的标签。
 
 项目采用 [MIT 许可证](LICENSE)。
+
+### OIDC 兼容性验证
+
+使用授权码和 PKCE。精确登记 `{OPENAGENT_CHAT_PUBLIC_ORIGIN}/auth/callback` 与退出地址 `{OPENAGENT_CHAT_PUBLIC_ORIGIN}/`。直接登录客户端使用独立受众。可从 `openid profile` 开始，仅在提供方已启用离线续期时添加 `offline_access`。开启退出提示会将已验证的 ID Token 经浏览器带至身份提供方退出地址，需先确认该地址受信任且提示令牌尚未过期。仅本地退出成功时，身份提供方的登录会话可能仍然有效。Basic 模式无需这些参数。运行 `pnpm check` 验证两种模式。
