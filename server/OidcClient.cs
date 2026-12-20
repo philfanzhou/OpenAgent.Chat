@@ -8,7 +8,7 @@ using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
-internal sealed record LoginFlow(string State, string Nonce, string Verifier);
+internal sealed record LoginFlow(string State, string Nonce, string Verifier, string? Context, bool Silent);
 
 internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvider clock)
 {
@@ -44,6 +44,7 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
             ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(flow.Verifier)))
         };
         if (reauthenticate) fields["prompt"] = "login";
+        else if (flow.Silent) fields["prompt"] = "none";
         return QueryHelpers.AddQueryString(data.AuthorizationEndpoint, fields);
     }
 

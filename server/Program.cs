@@ -106,7 +106,7 @@ public static class ChatHost
     }
 }
 
-internal sealed record Settings(string Origin, string Router, bool Basic, string Issuer, string ClientId, string? Secret, string Scope, bool LogoutHint = false, bool RequireIssuer = false)
+internal sealed record Settings(string Origin, string Router, bool Basic, string Issuer, string ClientId, string? Secret, string Scope, bool LogoutHint = false, bool RequireIssuer = false, bool AutoLogin = false)
 {
     public static Settings Read(IConfiguration env, bool dev)
     {
@@ -135,6 +135,7 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
         return new(origin.GetLeftPart(UriPartial.Authority), router.AbsoluteUri.TrimEnd('/'), basic,
             issuer, client, env["OPENAGENT_CHAT_OIDC_CLIENT_SECRET"], scope,
             env.GetValue<bool>("OPENAGENT_CHAT_OIDC_LOGOUT_HINT"),
-            env.GetValue<bool>("OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER"));
+            env.GetValue<bool>("OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER"),
+            !basic && env.GetValue<bool>("OPENAGENT_CHAT_OIDC_AUTO_LOGIN"));
     }
 }

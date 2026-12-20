@@ -24,6 +24,25 @@ export function useAuthentication(options: AuthenticationOptions) {
   const authError = ref('')
   const authReason = ref('')
   let loggingOut = false
+  let monitor = false
+  let attempted = false
+  let channel: BroadcastChannel | undefined
+
+  function invalidate(): void {
+    if (!monitor || loggingOut) return
+    showLogin()
+    window.location.reload()
+  }
+
+  async function verifyOnFocus(): Promise<void> {
+    if (!monitor || loggingOut || !authSession.value?.authenticated) return
+    try {
+      const current = await api.getSession()
+      if (!current.authenticated || current.csrf !== authSession.value?.csrf) invalidate()
+    } catch {
+      showLogin('无法确认当前登录状态，请重新登录。')
+    }
+  }
   let returnHash = sanitizeReturnHash(window.location.hash)
 
   function replaceHash(hash: string): void {
@@ -72,7 +91,19 @@ export function useAuthentication(options: AuthenticationOptions) {
     authError.value = ''
     try {
       const config = await api.getSession()
+      monitor = !!config.monitorSession
+      if (monitor && !channel && 'BroadcastChannel' in window) {
+        channel = new BroadcastChannel('browser-session')
+        channel.onmessage = invalidate
+        window.addEventListener('focus', verifyOnFocus)
+        window.addEventListener('pageshow', verifyOnFocus)
+      }
       if (config.authenticated) await establishSession(config)
+      else if (config.mode === 'JwtBearer' && config.autoLogin && !attempted) {
+        attempted = true
+        authSession.value = config
+        await beginOidc(true)
+      }
       else {
         authSession.value = config
         showLogin()
@@ -101,14 +132,15 @@ export function useAuthentication(options: AuthenticationOptions) {
     }
   }
 
-  async function loginWithOidc(): Promise<void> {
+  async function beginOidc(silent: boolean): Promise<void> {
     authLoading.value = true
     authError.value = ''
     try {
-      const { url } = await api.beginLogin()
+      const { url } = await api.beginLogin(silent)
       sessionStorage.setItem(returnKey, returnHash)
       window.location.assign(url)
     } catch {
+      if (silent) showLogin()
       authError.value = '无法启动企业登录，请检查身份提供方配置。'
       authLoading.value = false
     }
@@ -156,6 +188,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     localStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
     const failed = new URLSearchParams(window.location.search).has('loginError')
     const saved = sessionStorage.getItem(returnKey)
+    attempted = !!saved || failed || new URLSearchParams(window.location.search).has('silentDone')
     if (saved) returnHash = sanitizeReturnHash(saved)
     sessionStorage.removeItem(returnKey)
     await detectAuthentication()
@@ -163,12 +196,15 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
 
   function disposeAuthentication(): void {
+    channel?.close()
+    window.removeEventListener('focus', verifyOnFocus)
+    window.removeEventListener('pageshow', verifyOnFocus)
     window.removeEventListener(AUTH_FAILURE_EVENT, handleAuthenticationFailure)
   }
 
   return {
     statusText, authSession, authLoading, authView, authError, authReason,
-    loginWithPassword, loginWithOidc, returnToWorkspace, detectAuthentication,
+    loginWithPassword, loginWithOidc: () => beginOidc(false), returnToWorkspace, detectAuthentication,
     logout, initializeAuthentication, disposeAuthentication,
   }
 }

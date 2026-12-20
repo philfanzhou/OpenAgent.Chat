@@ -138,6 +138,20 @@ async function setup(prefix = '', mode = 'JwtBearer', options = {}) {
 
 // Each integration test starts a real .NET process, including on cold CI runners.
 describe('server', { timeout: 15_000 }, () => {
+  it('opts in to silent OIDC, rejects stale callbacks and respects logout', async () => {
+    const { call } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_OIDC_AUTO_LOGIN: 'true' })
+    const context = '__Host-browser-context=active-first'
+    const send = cookie => call('/auth/login?silent=1', { method: 'POST', headers: { ...headers, cookie } })
+    expect((await send('__Host-browser-context=pending-1')).status).toBe(403)
+    expect((await send(context + '; __Host-openagent-reauth=active-first')).status).toBe(403)
+    const start = await send(context + '; __Host-openagent-reauth=active-old')
+    const url = new URL((await start.json()).url)
+    expect(url.searchParams.get('prompt')).toBe('none')
+    const cookie = start.headers.get('set-cookie').split(';')[0] + '; __Host-browser-context=active-other'
+    const result = await call('/auth/callback?code=alice&state=' + url.searchParams.get('state'), { headers: { cookie } })
+    expect(result.headers.get('location')).toContain('silentDone')
+  })
+
   it.each([
     ['OPENAGENT_CHAT_AUTH_MODE', 'unknown'],
     ['OPENAGENT_CHAT_PUBLIC_ORIGIN', 'http://chat.example'],
