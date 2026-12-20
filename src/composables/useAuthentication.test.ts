@@ -38,6 +38,20 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('server authentication', () => {
+  it('tries silent login once and stops on the provider return', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ ...config, autoLogin: true }))
+      .mockResolvedValueOnce(Response.json({ url: 'https://sso.example/authorize' }))
+      .mockResolvedValueOnce(Response.json({ ...config, autoLogin: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    await authentication().state.initializeAuthentication()
+    expect(fetchMock.mock.calls[1][0]).toBe('/auth/login?silent=1')
+    window.location.search = '?silentDone=1'
+    const { state } = authentication()
+    await state.initializeAuthentication()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(state.authView.value).toBe('login')
+  })
+
   it('starts SSO via the server', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(config))
       .mockResolvedValueOnce(Response.json({ url: 'https://sso.example/authorize' }))

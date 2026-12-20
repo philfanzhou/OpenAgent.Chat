@@ -11,6 +11,7 @@ internal sealed class Session
     public string? Refresh;
     public string? Subject;
     public string? LogoutHint;
+    public string? Context;
     public DateTimeOffset Expires = DateTimeOffset.MaxValue;
     public DateTimeOffset RenewAt;
 }
@@ -69,6 +70,9 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
         Secure = true, HttpOnly = true, SameSite = SameSiteMode.Lax, Path = "/", Expires = expires
     };
 
+    // Optional same-origin invalidation marker. Never use its value to identify a user.
+    private string? Generation(HttpRequest req) => config.AutoLogin ? req.Cookies["__Host-browser-context"] : null;
+
     private IResult Describe(Session? session) => Results.Json(new
     {
         mode = config.Basic ? "Basic" : "JwtBearer", authenticated = session != null, csrf = session?.Csrf
@@ -87,13 +91,32 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             return Results.StatusCode(403);
 
         var session = sessions.Read(ctx);
-        if (path == "/auth/session" && req.Method == "GET") return Describe(session);
+        var generation = Generation(req);
+        if (session != null && session.Context != generation)
+        {
+            sessions.Clear(ctx);
+            session = null;
+        }
+        var active = generation?.StartsWith("active-", StringComparison.Ordinal) == true;
+        var signedOut = req.Cookies.TryGetValue(Reauth, out var last) && (!active || generation == last);
+        var blocked = signedOut || (generation != null && !active);
+        if (path == "/auth/session" && req.Method == "GET")
+        {
+            if (!config.AutoLogin) return Describe(session);
+            return Results.Json(new
+            {
+                mode = "JwtBearer", authenticated = session != null, csrf = session?.Csrf,
+                autoLogin = !blocked, monitorSession = true
+            });
+        }
         if (config.Basic && path == "/auth/login/password" && req.Method == "POST")
             return await PasswordAsync(ctx, timeout.Token);
         if (!config.Basic && path == "/auth/login" && req.Method == "POST")
         {
-            var flow = new LoginFlow(RandomId(), RandomId(), RandomId());
-            string url = await oidc.BeginAsync(flow, req.Cookies.ContainsKey(Reauth), timeout.Token);
+            var silent = req.Query["silent"] == "1";
+            if (silent && (!config.AutoLogin || blocked)) return Results.StatusCode(403);
+            var flow = new LoginFlow(RandomId(), RandomId(), RandomId(), generation, silent);
+            string url = await oidc.BeginAsync(flow, blocked, timeout.Token);
             flows.Issue(ctx, flow);
             return Results.Json(new { url });
         }
@@ -111,7 +134,7 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
                 string? url = null;
                 if (!config.Basic)
                 {
-                    ctx.Response.Cookies.Append(Reauth, "1", Cookie());
+                    ctx.Response.Cookies.Append(Reauth, generation ?? "1", Cookie());
                     try { url = await oidc.LogoutAsync(session, timeout.Token); }
                     catch { /* Local logout succeeds even when the provider is offline. */ }
                 }
@@ -155,11 +178,12 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
         var query = ctx.Request.Query;
         ctx.Response.StatusCode = 303;
         ctx.Response.Headers.Location = "/?loginError=1#/login";
-        if (flow == null || query["state"].Count != 1 || query["state"] != flow.State || query["code"].Count != 1 ||
+        if (flow?.Silent == true) ctx.Response.Headers.Location = "/?silentDone=1#/login";
+        if (flow == null || flow.Context != Generation(ctx.Request) || query["state"].Count != 1 || query["state"] != flow.State || query["code"].Count != 1 ||
             query.ContainsKey("error") || (config.RequireIssuer || query.ContainsKey("iss"))
                 && (query["iss"].Count != 1 || query["iss"] != config.Issuer))
             return Results.Empty;
-        var session = new Session();
+        var session = new Session { Context = flow.Context };
         try { await oidc.ExchangeAsync(session, flow, query["code"], ct); }
         catch { return Results.Empty; }
         sessions.Issue(ctx, session);

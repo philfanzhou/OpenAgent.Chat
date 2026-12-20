@@ -100,3 +100,9 @@ location / {
 ### OIDC 兼容性验证
 
 使用授权码和 PKCE。精确登记 `{OPENAGENT_CHAT_PUBLIC_ORIGIN}/auth/callback` 与退出地址 `{OPENAGENT_CHAT_PUBLIC_ORIGIN}/`。直接登录客户端使用独立受众。可从 `openid profile` 开始，仅在提供方已启用离线续期时添加 `offline_access`。开启退出提示会将已验证的 ID Token 经浏览器带至身份提供方退出地址，需先确认该地址受信任且提示令牌尚未过期。仅本地退出成功时，身份提供方的登录会话可能仍然有效。Basic 模式无需这些参数。运行 `pnpm check` 验证两种模式。
+
+### Optional automatic OIDC login
+
+Set `OPENAGENT_CHAT_OIDC_AUTO_LOGIN=true` to try one top-level OIDC code flow with `prompt=none` when no local session is available. A provider requiring interaction returns to the manual sign-in screen. Explicit logout suppresses the attempt. The default is off. Basic ignores this option.
+
+Same-origin sign-in applications may rotate an opaque Secure HttpOnly `__Host-browser-context` cookie and notify the `browser-session` broadcast channel on account changes. Use `active-` plus fresh randomness after login and a different prefix during transitions and logout. Chat rejects stale sessions and callbacks. No cookie value grants access. Other providers need no marker. Without this optional integration, a valid local session lasts until logout or expiry.
