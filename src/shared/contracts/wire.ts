@@ -358,6 +358,7 @@ export interface AuthSession {
   authenticated: boolean
   autoLogin?: boolean
   monitorSession?: boolean
+  contextProviders?: number
   csrf?: string
 }
 
