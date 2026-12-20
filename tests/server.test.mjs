@@ -180,6 +180,21 @@ describe('server', { timeout: 15_000 }, () => {
     expect((await call(path, { headers: { ...auth, cookie: cookie.replace('active-random', 'active-new') } })).status).toBe(401)
   })
 
+  it('signs out of an active workspace without ending the host session', async () => {
+    const service = express()
+    const { call, begin, revoked } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_CONTEXT_PROVIDER: await listen(service) })
+    const marker = '__Host-browser-context=active-random'
+    const reply = await (await begin(marker))('alice')
+    const cookie = reply.headers.getSetCookie().find(x => x.startsWith('__Host-openagent=')).split(';')[0] + '; ' + marker
+    const session = await (await call('/auth/session', { headers: { ...headers, cookie } })).json()
+    const auth = { ...headers, cookie, 'x-csrf-token': session.csrf }
+    const logout = await call('/auth/logout', { method: 'POST', headers: auth })
+    expect(logout.status).toBe(200)
+    expect((await logout.json()).url).toBeFalsy()
+    expect(logout.headers.get('set-cookie')).toContain('__Host-openagent-reauth=active-random')
+    expect(revoked).toHaveLength(1)
+  })
+
   it.each([
     ['OPENAGENT_CHAT_CONTEXT_PROVIDER', 'http://remote.example'],
     ['OPENAGENT_CHAT_AUTH_MODE', 'unknown'],

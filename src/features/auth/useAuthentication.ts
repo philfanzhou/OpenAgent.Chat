@@ -7,12 +7,16 @@ import type { AuthSession, CurrentUserContext } from '../../shared/contracts/typ
 
 export interface AuthenticationOptions {
   currentUser: Ref<CurrentUserContext | null>
-  loadWorkspace: () => Promise<void>
+  snapshot?: () => { selection: string, thread: string }
+  loadWorkspace: (resume?: { selection: string, thread: string }) => Promise<void>
   resetWorkspace: () => void
   cancelStreams: (reason: 'logout') => Promise<void>
   closeSettings: () => void
   notifyError: (error: unknown) => void
 }
+
+const recoveryKey = 'openagent.login.recovery'
+const identity = (user: CurrentUserContext) => JSON.stringify([user.tenantId, user.userId])
 
 const returnKey = 'openagent.login.return'
 
@@ -23,6 +27,9 @@ export function useAuthentication(options: AuthenticationOptions) {
   const authView = ref<'restoring' | 'login' | 'workspace' | 'forbidden'>('restoring')
   const authError = ref('')
   const authReason = ref('')
+  let lastRecovery = 0
+  let recovering = false
+  let generation = 0
   let loggingOut = false
   let monitor = false
   let attempted = false
@@ -30,15 +37,48 @@ export function useAuthentication(options: AuthenticationOptions) {
 
   function invalidate(): void {
     if (!monitor || loggingOut) return
+    generation++
+    sessionStorage.removeItem(recoveryKey)
     showLogin()
     window.location.reload()
+  }
+
+  async function recover(current?: AuthSession) {
+    if (recovering || loggingOut) return
+    const user = options.currentUser.value
+    if (!user || Date.now() - lastRecovery < 60_000 || !authSession.value?.autoLogin || !authSession.value.contextProviders) {
+      showLogin('登录已过期，请重新登录。')
+      return
+    }
+    recovering = true
+    const ticket = ++generation
+    const snapshot = options.snapshot?.()
+    showLogin('登录已过期，请重新登录。')
+    authView.value = 'restoring'
+    try {
+      const fresh = current ?? await api.getSession()
+      if (ticket !== generation) return
+      if (fresh.authenticated || !fresh.autoLogin || fresh.mode !== 'JwtBearer') {
+        showLogin('登录状态已改变，请重新登录。')
+        return
+      }
+      sessionStorage.setItem(recoveryKey, JSON.stringify({ owner: identity(user), snapshot, at: Date.now() }))
+      await beginOidc(true, ticket)
+    } catch {
+      if (ticket === generation) showLogin('无法确认当前登录状态，请重新登录。')
+    } finally {
+      recovering = false
+    }
   }
 
   async function verifyOnFocus(): Promise<void> {
     if (!monitor || loggingOut || !authSession.value?.authenticated) return
     try {
+      const previous = authSession.value
       const current = await api.getSession()
-      if (!current.authenticated || current.csrf !== authSession.value?.csrf) invalidate()
+      if (previous !== authSession.value || loggingOut) return
+      if (!current.authenticated && previous.contextProviders && previous.autoLogin) await recover(current)
+      else if (!current.authenticated || current.csrf !== previous.csrf) invalidate()
     } catch {
       showLogin('无法确认当前登录状态，请重新登录。')
     }
@@ -83,6 +123,15 @@ export function useAuthentication(options: AuthenticationOptions) {
     authView.value = 'workspace'
     statusText.value = '已连接'
     replaceHash(returnHash)
+    const saved = sessionStorage.getItem(recoveryKey)
+    sessionStorage.removeItem(recoveryKey)
+    if (saved && attempted && config.contextProviders) {
+      const recovery = JSON.parse(saved)
+      lastRecovery = Number(recovery.at) || 0
+      if (recovery.owner === identity(user) && Date.now() - lastRecovery < 60_000)
+        return options.loadWorkspace(recovery.snapshot)
+      replaceHash(WORKSPACE_HASH)
+    }
     await options.loadWorkspace()
   }
 
@@ -98,6 +147,7 @@ export function useAuthentication(options: AuthenticationOptions) {
         window.addEventListener('focus', verifyOnFocus)
         window.addEventListener('pageshow', verifyOnFocus)
       }
+      if (!config.authenticated) sessionStorage.removeItem(recoveryKey)
       if (config.authenticated) await establishSession(config)
       else if (config.mode === 'JwtBearer' && config.autoLogin && !attempted) {
         attempted = true
@@ -132,14 +182,16 @@ export function useAuthentication(options: AuthenticationOptions) {
     }
   }
 
-  async function beginOidc(silent: boolean): Promise<void> {
+  async function beginOidc(silent: boolean, ticket = generation): Promise<void> {
     authLoading.value = true
     authError.value = ''
     try {
       const { url } = await api.beginLogin(silent)
+      if (generation !== ticket || loggingOut) return
       sessionStorage.setItem(returnKey, returnHash)
       window.location.assign(url)
     } catch {
+      sessionStorage.removeItem(recoveryKey)
       if (silent) showLogin()
       authError.value = '无法启动企业登录，请检查身份提供方配置。'
       authLoading.value = false
@@ -156,9 +208,11 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
 
   function handleAuthenticationFailure(event: Event): void {
+    if (recovering) return
     const status = (event as CustomEvent<{ status: number }>).detail?.status
     if (status === 401 && (authView.value !== 'login' || authSession.value?.authenticated)) {
-      showLogin('登录已过期，请重新登录。')
+      if (loggingOut) showLogin()
+      else void recover()
     } else if (status === 403 && authView.value !== 'login') {
       authView.value = 'forbidden'
       replaceHash('#/forbidden')
@@ -167,6 +221,8 @@ export function useAuthentication(options: AuthenticationOptions) {
 
   async function logout(): Promise<void> {
     if (loggingOut) return
+    generation++
+    sessionStorage.removeItem(recoveryKey)
     loggingOut = true
     try {
       await options.cancelStreams('logout')
