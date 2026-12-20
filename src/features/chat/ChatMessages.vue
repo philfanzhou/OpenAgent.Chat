@@ -4,7 +4,7 @@ import { ElMessage, ElTooltip } from 'element-plus'
 import { computed, inject, shallowRef, onMounted, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { around, extend, locateRow } from './messageWindow'
 import { chatFilePreview } from './filePreview'
-import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../../shared/presentation/compactionPresentation'
+import CompactionMessage from './CompactionMessage.vue'
 import { isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
 import { partitionAssistantFiles } from '../../shared/presentation/inlineHtml'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
@@ -189,19 +189,6 @@ function formatTimestamp(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
-function compactionTokenText(summary: ContextSummary, side: 'before' | 'after'): string {
-  const count = buildCompactionTokenDisplay(summary)[side]
-  return count == null ? '—' : `${formatTokenCount(count)} tokens`
-}
-
-function compactionTitle(summary: ContextSummary): string {
-  return summary.status === 'Succeeded' ? '上下文已压缩' : '上下文压缩'
-}
-
-function compactionStatusClass(summary: ContextSummary): string {
-  return `is-${summary.status.toLowerCase()}`
 }
 
 const preview = shallowRef<MessageFile>()
@@ -551,26 +538,7 @@ defineExpose({ scrollToBottom, locateMessage })
       v-else
       class="message-row context-summary-row" :data-row-id="item.messageId"
     >
-      <details class="context-summary-message">
-        <summary class="context-summary-line">
-          <span class="context-summary-chevron" aria-hidden="true">›</span>
-          <span class="context-summary-icon" aria-hidden="true">↻</span>
-          <strong>{{ compactionTitle(item.contextSummary) }}</strong>
-          <span class="context-summary-brief">{{ buildCompactionDisplay(item.contextSummary).trigger }} · {{ buildCompactionDisplay(item.contextSummary).strategy }}</span>
-          <time>{{ formatTimestamp(item.contextSummary.lastCompressedAt) }}</time>
-          <span class="context-summary-status" :class="compactionStatusClass(item.contextSummary)">{{ buildCompactionDisplay(item.contextSummary).status }}</span>
-        </summary>
-        <div class="context-summary-expanded">
-          <div class="context-summary-meta">
-            <span v-if="!item.contextSummary.isRuntimeEvent">范围 <strong>{{ item.contextSummary.originalStartSequence || '—' }}–{{ item.contextSummary.originalEndSequence || '—' }}</strong></span>
-            <span>压缩前 <strong>{{ compactionTokenText(item.contextSummary, 'before') }}</strong></span>
-            <span>压缩后 <strong>{{ compactionTokenText(item.contextSummary, 'after') }}</strong></span>
-            <span>保留 <strong>{{ buildCompactionTokenDisplay(item.contextSummary).retainedPercent }}</strong></span>
-          </div>
-          <div class="context-summary-body"><MarkdownContent :content="buildCompactionDisplay(item.contextSummary).detail" /></div>
-          <small v-if="buildCompactionDisplay(item.contextSummary).recovered" class="context-summary-recovered">原始历史已恢复，本次模型上下文未丢失。</small>
-        </div>
-      </details>
+      <CompactionMessage :summary="item.contextSummary" :display-time="formatTimestamp(item.timestamp)" />
     </div>
     </template>
     <template v-if="range.end < timelineRows.length">

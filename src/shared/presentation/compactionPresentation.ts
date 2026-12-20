@@ -4,7 +4,6 @@ export interface CompactionDisplay {
   strategy: string
   trigger: string
   status: string
-  tagType: 'success' | 'warning' | 'danger'
   detail: string
   recovered: boolean
 }
@@ -49,7 +48,7 @@ function resolveTriggerLabel(trigger: string): string {
   return '自动'
 }
 
-function resolveStatusLabel(status: string): string {
+export function compactionStatusLabel(status: string): string {
   if (status === 'Succeeded') return '已完成'
   if (status === 'Skipped') return '未执行'
   if (status === 'InProgress') return '压缩中'
@@ -59,18 +58,11 @@ function resolveStatusLabel(status: string): string {
   return '状态未知'
 }
 
-function resolveStatusTagType(status: string): CompactionDisplay['tagType'] {
-  if (status === 'Succeeded') return 'success'
-  if (status === 'Failed') return 'danger'
-  return 'warning'
-}
-
 export function buildCompactionDisplay(summary: ContextSummary): CompactionDisplay {
   return {
     strategy: resolveStrategyLabel(summary.strategy),
     trigger: resolveTriggerLabel(summary.trigger),
-    status: resolveStatusLabel(summary.status),
-    tagType: resolveStatusTagType(summary.status),
+    status: compactionStatusLabel(summary.status),
     detail: summary.error || summary.summary || summary.result || (summary.isRuntimeEvent ? '运行时未提供可展示的压缩摘要' : '暂无压缩结果'),
     recovered: summary.originalHistoryRestored,
   }
