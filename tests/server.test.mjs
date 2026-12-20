@@ -62,12 +62,13 @@ async function startHost(env, dev = false) {
   return { base, advance }
 }
 
-async function setup(prefix = '', mode = 'JwtBearer') {
+async function setup(prefix = '', mode = 'JwtBearer', options = {}) {
   const provider = express()
   const router = express()
   const issuer = await listen(provider)
   const upstream = await listen(router)
   const { base, advance } = await startHost({
+    ...options,
     OPENAGENT_CHAT_AUTH_MODE: mode, OPENAGENT_CHAT_PUBLIC_ORIGIN: origin, OPENAGENT_CHAT_ROUTER_URL: upstream + prefix,
     ...(mode === 'JwtBearer' && { OPENAGENT_CHAT_OIDC_ISSUER: issuer, OPENAGENT_CHAT_OIDC_CLIENT_ID: 'chat', OPENAGENT_CHAT_OIDC_CLIENT_SECRET: 'server-secret' }),
   })
@@ -211,6 +212,21 @@ describe('server', { timeout: 15_000 }, () => {
     old.sendStatus(401)
     expect((await pending).status).toBe(409)
     expect((await call('/ready', { headers: auth })).status).toBe(200)
+  })
+
+  it('supports a provider requiring a validated hint without a client_id query parameter', async () => {
+    const { login, call } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_OIDC_LOGOUT_HINT: 'true' })
+    const response = await call('/auth/logout', { method: 'POST', headers: await login() })
+    const params = new URL((await response.json()).url).searchParams
+    expect(params.get('id_token_hint').split('.')).toHaveLength(3)
+    expect(params.has('client_id')).toBe(false)
+    expect(params.get('post_logout_redirect_uri')).toBe(origin + '/')
+  })
+
+  it('rejects missing response issuer in strict mode', async () => {
+    const { begin, grants } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER: 'true' })
+    expect((await (await begin())('alice')).headers.get('location')).toContain('loginError')
+    expect(grants).toHaveLength(0)
   })
 
   it('serializes concurrent renewals, revokes the rotated refresh token and invalidates logout immediately', async () => {

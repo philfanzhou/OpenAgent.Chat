@@ -95,6 +95,7 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
                 || (session.Subject != null && jwt.Subject != session.Subject))
                 throw new InvalidOperationException("Invalid identity");
             session.Subject = jwt.Subject;
+            if (settings.LogoutHint) session.LogoutHint = jwt.EncodedToken;
         }
         var now = clock.GetUtcNow();
         bool known = result.TryGetProperty("expires_in", out var lifetime);
@@ -117,7 +118,8 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
         return string.IsNullOrEmpty(data.EndSessionEndpoint) ? null :
             QueryHelpers.AddQueryString(data.EndSessionEndpoint, new Dictionary<string, string?>
             {
-                ["client_id"] = settings.ClientId, ["post_logout_redirect_uri"] = settings.Origin + "/"
+                [settings.LogoutHint ? "id_token_hint" : "client_id"] = settings.LogoutHint ? session.LogoutHint : settings.ClientId,
+                ["post_logout_redirect_uri"] = settings.Origin + "/"
             });
     }
 }
