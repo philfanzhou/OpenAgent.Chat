@@ -14,12 +14,37 @@ internal sealed class Session
     public string? Context;
     public DateTimeOffset Expires = DateTimeOffset.MaxValue;
     public DateTimeOffset RenewAt;
+    public DateTimeOffset? RefreshExpires;
+    public DateTimeOffset RetryAt;
+    public bool InvalidClient;
+    public long Version;
 }
 
 internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, TimeProvider clock) where T : class
 {
     private readonly Dictionary<string, (T Value, DateTimeOffset Until)> entries = new();
-    private DateTimeOffset nextSweep;
+    public void Sweep()
+    {
+        lock (entries)
+        {
+            var now = clock.GetUtcNow();
+            foreach (var key in entries.Where(e => e.Value.Until <= now).Select(e => e.Key).ToArray())
+                entries.Remove(key);
+        }
+    }
+
+    // Keep the opaque id stable for concurrent tabs. A late response cannot recreate a cleared entry.
+    public void Touch(HttpContext ctx, T value)
+    {
+        if (ctx.Request.Cookies[name] is not string id) return;
+        lock (entries)
+        {
+            var now = clock.GetUtcNow();
+            if (!entries.TryGetValue(id, out var entry) || entry.Value != value || entry.Until <= now) return;
+            entries[id] = (value, now + lifetime);
+            ctx.Response.Cookies.Append(name, id, Sessions.Cookie(now + lifetime));
+        }
+    }
 
     public T? Read(HttpContext ctx, bool remove = false)
     {
@@ -40,12 +65,7 @@ internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, 
         string id = Sessions.RandomId();
         lock (entries)
         {
-            if (now >= nextSweep)
-            {
-                foreach (var key in entries.Where(e => e.Value.Until <= now).Select(e => e.Key).ToArray())
-                    entries.Remove(key);
-                nextSweep = now.AddMinutes(1);
-            }
+            if (entries.Count >= limit) Sweep();
             if (entries.Count >= limit) throw new BadHttpRequestException("Session capacity reached", 503);
             entries.Add(id, (item, now + lifetime));
         }
@@ -64,6 +84,12 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
     private const string Reauth = "__Host-openagent-reauth";
     private readonly CookieStore<Session> sessions = new("__Host-openagent", TimeSpan.FromHours(8), 10000, clock);
     private readonly CookieStore<LoginFlow> flows = new("__Host-openagent-login", TimeSpan.FromMinutes(5), 2000, clock);
+    internal void Sweep()
+    {
+        sessions.Sweep();
+        flows.Sweep();
+    }
+
     internal static string RandomId() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
     internal static CookieOptions Cookie(DateTimeOffset? expires = null) => new()
     {
@@ -102,6 +128,18 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
         var blocked = signedOut || (generation != null && !active);
         if (path == "/auth/session" && req.Method == "GET")
         {
+            if (session != null)
+            {
+                await session.Gate.WaitAsync(ctx.RequestAborted);
+                var current = session;
+                try
+                {
+                    if (sessions.Read(ctx) != current || (current.Expires <= clock.GetUtcNow() &&
+                        (current.Refresh == null || current.RefreshExpires <= clock.GetUtcNow())))
+                        session = null;
+                }
+                finally { current.Gate.Release(); }
+            }
             if (config.Providers.Length > 0 && session?.Subject != null && active)
                 return Results.Json(new
                 {
@@ -129,41 +167,58 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
         }
 
         if (session == null || req.Headers["X-CSRF-Token"] != session.Csrf) return Results.Unauthorized();
+        if (path == "/auth/logout" && req.Method == "POST")
+        {
+            // Close admission before waiting for any in-flight rotation. Revoke its latest result.
+            sessions.Clear(ctx);
+            flows.Clear(ctx);
+            string? url = null;
+            if (!config.Basic)
+            {
+                ctx.Response.Cookies.Append(Reauth, generation ?? "1", Cookie());
+                await session.Gate.WaitAsync();
+                try
+                {
+                    using var revoke = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    url = await oidc.LogoutAsync(session, revoke.Token);
+                }
+                catch { /* Local logout succeeds even when the provider is offline. */ }
+                finally { session.Gate.Release(); }
+            }
+            return Results.Json(new { url });
+        }
+
+        bool activity = req.Path.StartsWithSegments("/api/v1") && req.Headers["X-OpenAgent-Background"] != "1";
         string authorization;
+        long version;
         await session.Gate.WaitAsync(ctx.RequestAborted);
         try
         {
             if (sessions.Read(ctx) != session) return Results.Unauthorized();
-            if (path == "/auth/logout" && req.Method == "POST")
+            if (activity && session.Refresh != null && clock.GetUtcNow() >= session.RenewAt)
             {
-                sessions.Clear(ctx);
-                flows.Clear(ctx);
-                string? url = null;
-                if (!config.Basic)
-                {
-                    ctx.Response.Cookies.Append(Reauth, generation ?? "1", Cookie());
-                    try { url = await oidc.LogoutAsync(session, timeout.Token); }
-                    catch { /* Local logout succeeds even when the provider is offline. */ }
-                }
-                return Results.Json(new { url });
+                var failure = await RenewAsync(ctx, session);
+                if (failure != null) return failure;
             }
-            if (session.Refresh != null && clock.GetUtcNow() >= session.RenewAt)
+            if (sessions.Read(ctx) != session) return Results.Unauthorized();
+            if (session.Expires <= clock.GetUtcNow())
             {
-                try { await oidc.ExchangeAsync(session, null, null, timeout.Token); }
-                catch
-                {
-                    sessions.Clear(ctx);
-                    return Results.Unauthorized();
-                }
-            }
-            if (session.Expires <= clock.GetUtcNow() || sessions.Read(ctx) != session)
-            {
-                sessions.Clear(ctx);
+                if (!activity && session.Refresh != null) return Results.StatusCode(503);
+                sessions.Read(ctx, remove: true);
                 return Results.Unauthorized();
             }
             authorization = session.Authorization;
+            version = session.Version;
         }
         finally { session.Gate.Release(); }
+        if (activity)
+        {
+            ctx.Response.OnStarting(() =>
+            {
+                if (ctx.Response.StatusCode is >= 200 and < 300) sessions.Touch(ctx, session);
+                return Task.CompletedTask;
+            });
+        }
         if (req.Path.StartsWithSegments("/api/v1/contexts"))
             return await ContextProxy.ForwardAsync(ctx, config, session, http);
         // A late 401 for an older access token must not remove a renewed session.
@@ -172,13 +227,64 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             await session.Gate.WaitAsync(CancellationToken.None);
             try
             {
-                if (session.Authorization != authorization) return false;
+                if (session.Version != version) return false;
                 sessions.Read(ctx, remove: true);
                 return true;
             }
             finally { session.Gate.Release(); }
         }
         return await router.ForwardAsync(ctx, authorization, InvalidateAsync);
+    }
+
+    // Called only while holding this session's gate. Client cancellation must not lose a rotated token.
+    private async Task<IResult?> RenewAsync(HttpContext ctx, Session session)
+    {
+        var now = clock.GetUtcNow();
+        if (session.RefreshExpires <= now)
+        {
+            session.Refresh = null;
+            return null;
+        }
+        if (now >= session.RetryAt)
+        {
+            session.InvalidClient = false;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                await oidc.ExchangeAsync(session, null, null, deadline.Token);
+                session.Version++;
+                return null;
+            }
+            catch (TokenEndpointException ex) when (ex.Error is "invalid_grant" or "access_denied")
+            {
+                sessions.Read(ctx, remove: true);
+                return Results.Unauthorized();
+            }
+            catch (TokenEndpointException ex) when (ex.Error == "invalid_client")
+            {
+                session.InvalidClient = true;
+                session.RetryAt = now.AddSeconds(30);
+                return Results.Json(new { title = "身份提供方拒绝了客户端配置，请联系管理员。" }, statusCode: 503);
+            }
+            catch (TokenEndpointException)
+            {
+                session.RetryAt = now.AddSeconds(5);
+            }
+            catch (IdentityMismatchException)
+            {
+                sessions.Read(ctx, remove: true);
+                return Results.Unauthorized();
+            }
+            catch
+            {
+                // The issuer may already have consumed this credential. Never replay it.
+                session.Refresh = null;
+                return null;
+            }
+        }
+        if (!session.InvalidClient && session.Expires > clock.GetUtcNow()) return null;
+        ctx.Response.Headers.RetryAfter = "5";
+        return Results.Json(new { title = "登录服务暂时不可用，请稍后重试。" }, statusCode: 503);
     }
 
     private async Task<IResult> CallbackAsync(HttpContext ctx, CancellationToken ct)
@@ -230,5 +336,14 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
         var session = new Session { Authorization = "Basic " + pair };
         sessions.Issue(ctx, session);
         return Results.Json(new { mode = "Basic", authenticated = true, csrf = session.Csrf, user = identity });
+    }
+}
+
+internal sealed class SessionCleanup(Sessions sessions) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        while (await timer.WaitForNextTickAsync(stoppingToken)) sessions.Sweep();
     }
 }

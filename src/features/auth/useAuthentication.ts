@@ -34,6 +34,17 @@ export function useAuthentication(options: AuthenticationOptions) {
   let monitor = false
   let attempted = false
   let channel: BroadcastChannel | undefined
+  let logoutChannel: BroadcastChannel | undefined
+
+  async function verifyLogout() {
+    const previous = authSession.value
+    if (loggingOut || !previous?.authenticated) return
+    const current = await api.getSession().catch(() => null)
+    if (previous !== authSession.value || current?.csrf === previous.csrf) return
+    generation++
+    sessionStorage.removeItem(recoveryKey)
+    showLogin()
+  }
 
   function invalidate(): void {
     if (!monitor || loggingOut) return
@@ -46,7 +57,7 @@ export function useAuthentication(options: AuthenticationOptions) {
   async function recover(current?: AuthSession) {
     if (recovering || loggingOut) return
     const user = options.currentUser.value
-    if (!user || Date.now() - lastRecovery < 60_000 || !authSession.value?.autoLogin || !authSession.value.contextProviders) {
+    if ((!user && attempted) || Date.now() - lastRecovery < 60_000 || !authSession.value?.autoLogin) {
       showLogin('登录已过期，请重新登录。')
       return
     }
@@ -62,7 +73,8 @@ export function useAuthentication(options: AuthenticationOptions) {
         showLogin('登录状态已改变，请重新登录。')
         return
       }
-      sessionStorage.setItem(recoveryKey, JSON.stringify({ owner: identity(user), snapshot, at: Date.now() }))
+      if (user) sessionStorage.setItem(recoveryKey, JSON.stringify({ owner: identity(user), snapshot, at: Date.now() }))
+      attempted = true
       await beginOidc(true, ticket)
     } catch {
       if (ticket === generation) showLogin('无法确认当前登录状态，请重新登录。')
@@ -77,7 +89,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       const previous = authSession.value
       const current = await api.getSession()
       if (previous !== authSession.value || loggingOut) return
-      if (!current.authenticated && previous.contextProviders && previous.autoLogin) await recover(current)
+      if (!current.authenticated && previous.autoLogin) await recover(current)
       else if (!current.authenticated || current.csrf !== previous.csrf) invalidate()
     } catch {
       showLogin('无法确认当前登录状态，请重新登录。')
@@ -125,7 +137,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     replaceHash(returnHash)
     const saved = sessionStorage.getItem(recoveryKey)
     sessionStorage.removeItem(recoveryKey)
-    if (saved && attempted && config.contextProviders) {
+    if (saved && attempted) {
       const recovery = JSON.parse(saved)
       lastRecovery = Number(recovery.at) || 0
       if (recovery.owner === identity(user) && Date.now() - lastRecovery < 60_000)
@@ -227,6 +239,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     try {
       await options.cancelStreams('logout')
       const { url } = await api.logout()
+      logoutChannel?.postMessage('logout')
       showLogin('已退出工作台。')
       returnHash = WORKSPACE_HASH
       if (url) window.location.assign(url)
@@ -240,6 +253,10 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
 
   async function initializeAuthentication(): Promise<void> {
+    if ('BroadcastChannel' in window) {
+      logoutChannel = new BroadcastChannel('openagent:logout')
+      logoutChannel.onmessage = verifyLogout
+    }
     window.addEventListener(AUTH_FAILURE_EVENT, handleAuthenticationFailure)
     localStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
     const failed = new URLSearchParams(window.location.search).has('loginError')
@@ -252,6 +269,7 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
 
   function disposeAuthentication(): void {
+    logoutChannel?.close()
     channel?.close()
     window.removeEventListener('focus', verifyOnFocus)
     window.removeEventListener('pageshow', verifyOnFocus)

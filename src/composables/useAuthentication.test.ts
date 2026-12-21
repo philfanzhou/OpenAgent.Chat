@@ -52,9 +52,9 @@ describe('server authentication', () => {
     expect(state.authView.value).toBe('login')
   })
 
-  it.each([true, false])('coalesces workspace 401s and respects autoLogin=%s', async allowed => {
+  it.each([[true, 2], [false, 2], [true, undefined]] as const)('coalesces workspace 401s with autoLogin=%s and providers=%s', async (allowed, contextProviders) => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(Response.json({ ...session, autoLogin: true, monitorSession: true, contextProviders: 2 }))
+      .mockResolvedValueOnce(Response.json({ ...session, autoLogin: true, monitorSession: true, contextProviders }))
       .mockResolvedValueOnce(Response.json(user))
       .mockResolvedValueOnce(Response.json({ ...config, autoLogin: allowed }))
       .mockResolvedValueOnce(Response.json({ url: 'https://sso.example/authorize' }))
