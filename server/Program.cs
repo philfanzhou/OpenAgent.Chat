@@ -48,6 +48,7 @@ public static class ChatHost
         builder.Services.AddSingleton(config);
         builder.Services.AddSingleton<OidcClient>();
         builder.Services.AddSingleton<Sessions>();
+        builder.Services.AddHostedService<SessionCleanup>();
         builder.Services.AddSingleton<RouterProxy>();
         builder.Services.AddSingleton(_ => new HttpClient(new SocketsHttpHandler
         {

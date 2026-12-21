@@ -29,12 +29,12 @@ interface ChatTaskPage { items: ChatTask[]; nextCursor?: number; pendingCount: n
 interface Approval { approvalId: string; toolName: string; previewJson: string; state: string | number }
 const root = '/api/v1/agent'
 
-export function taskPage(state: string, conversation: string, before: number | undefined, signal: AbortSignal, take = 25) {
+export function taskPage(state: string, conversation: string, before: number | undefined, signal: AbortSignal, take = 25, background = false) {
   const params = new URLSearchParams({ take: String(take) })
   if (state) params.set('state', state)
   if (conversation) params.set('conversationId', conversation)
   if (before != null) params.set('before', String(before))
-  return request<ChatTaskPage>(root + '/tasks?' + params, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) })
+  return request<ChatTaskPage>(root + '/tasks?' + params, { headers: background ? { 'X-OpenAgent-Background': '1' } : undefined, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) })
 }
 
 export function stopTask(task: ChatTask) {

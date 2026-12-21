@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { SELECTED_CONVERSATION_KEY } from './shared/sessionStorageKeys'
 import { computed, h, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useContexts } from './features/contexts/useContexts'
 import ContextBar from './features/contexts/ContextBar.vue'
@@ -91,7 +92,11 @@ async function initializeWorkspace(resume?: { selection: string, thread: string 
   currentThread.value = resume?.thread ?? ''
   await contexts.initialize(authSession.value?.contextProviders, resume?.selection)
   if (selection.value !== resume?.selection) currentThread.value = ''
-  if (!selection.value && authView.value === 'workspace') await loadWorkspace()
+  if (!selection.value && authView.value === 'workspace') {
+    if (resume && !resume.selection && /^[a-zA-Z0-9_-]{1,128}$/.test(resume.thread))
+      sessionStorage.setItem(SELECTED_CONVERSATION_KEY, resume.thread)
+    await loadWorkspace()
+  }
 }
 
 async function selectWorkspace(key: string) {
@@ -106,7 +111,7 @@ async function selectWorkspace(key: string) {
 
 const authentication = useAuthentication({
   currentUser,
-  snapshot: () => ({ selection: selection.value, thread: currentThread.value }),
+  snapshot: () => ({ selection: selection.value, thread: selection.value ? currentThread.value : selectedConversation.value?.conversationId ?? '' }),
   loadWorkspace: initializeWorkspace,
   resetWorkspace: () => resetWorkspace(),
   cancelStreams: async reason => {
