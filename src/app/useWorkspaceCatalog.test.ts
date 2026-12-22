@@ -47,6 +47,33 @@ describe('workspace model and runtime choices', () => {
     expect(options.modelId.value).toBe('chosen')
   })
 
+  it.each([false, true])('applies a fallback default unless a newer manual choice exists (%s)', async manual => {
+    const { options, catalog } = setup()
+    options.hasConversation = () => true
+    options.modelId.value = 'm'
+    options.refreshAgents.mockImplementation(async () => {
+      options.agentId.value = 'a'
+      options.agents.value = [{ ...agent, defaultLlmProfileId: 'new' }]
+      catalog.applyFallbackModel()
+      if (manual) options.modelId.value = 'manual'
+    })
+    vi.spyOn(api, 'availableModels').mockResolvedValue({ models: [model, { ...model, id: 'new' }, { ...model, id: 'manual' }] })
+    await catalog.refreshCatalog()
+    expect(options.modelId.value).toBe(manual ? 'manual' : 'new')
+  })
+
+  it('keeps the current model when the refreshed catalog excludes a cached default', async () => {
+    const { options, catalog } = setup()
+    options.agentId.value = 'a'
+    options.agents.value = [{ ...agent, defaultLlmProfileId: 'hidden' }]
+    options.modelId.value = 'm'
+    catalog.modelChoices.value = [model, { ...model, id: 'hidden' }]
+    options.refreshAgents.mockImplementation(async () => catalog.applyFallbackModel())
+    vi.spyOn(api, 'availableModels').mockResolvedValue({ models: [model] })
+    await catalog.refreshCatalog()
+    expect(options.modelId.value).toBe('m')
+  })
+
   it('ignores both replaced and signed-out requests', async () => {
     const { options, catalog } = setup()
     const read = vi.spyOn(api, 'availableModels').mockResolvedValue({ models: [model] })

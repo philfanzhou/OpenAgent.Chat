@@ -2,12 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import * as http from '../shared/api/http'
+import { api as authApi } from '../features/auth/api'
 import { api as agentsApi } from '../features/agents/api'
 import { api as mcpApi } from '../features/mcp/api'
 import { api as modelsApi } from '../features/models/api'
 import { api as ragApi } from '../features/rag/api'
 import { api as skillsApi } from '../features/skills/api'
-import type { AgentConfigEntity, AgentSummary, RagInstanceConfig } from '../shared/contracts/types'
+import type { CurrentUserContext, AgentConfigEntity, AgentSummary, RagInstanceConfig } from '../shared/contracts/types'
 import { useSettings } from './useSettings'
 
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
@@ -15,6 +16,7 @@ vi.mock('../shared/api/http', async importOriginal => ({ ...await importOriginal
 
 function settings() {
   const options = {
+    currentUser: ref<CurrentUserContext | null>(null), onAgentFallback: vi.fn(),
     agents: ref<AgentSummary[]>([]), selectedAgentId: ref('agent-1'), selectedLlmProfileId: ref(''),
     notifyError: vi.fn(),
   }
@@ -44,6 +46,35 @@ const ragInstance: RagInstanceConfig = { id: 'rag-1', name: 'K', enabled: true, 
 beforeEach(() => vi.restoreAllMocks())
 
 describe('settings composition', () => {
+  const user = { tenantId: 'tenant-1', userId: 'u', roles: [], groups: [], audience: [], isAuthenticated: true }
+
+  it('reloads the authorized catalog even if settings close before the identity response', async () => {
+    const { state, options } = settings()
+    options.currentUser.value = user
+    state.showSettings.value = true
+    vi.spyOn(authApi, 'getCurrentUser').mockResolvedValue(user)
+    const list = vi.spyOn(agentsApi, 'listAgents').mockResolvedValue([])
+    const pending = state.refreshPermissions(true)
+    state.showSettings.value = false
+    await pending
+    expect(list).toHaveBeenCalledOnce()
+    expect(options.onAgentFallback).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a forced reload across another permission check but discards it on workspace reset', async () => {
+    const { state, options } = settings()
+    options.currentUser.value = user
+    vi.spyOn(authApi, 'getCurrentUser').mockResolvedValue(user)
+    const list = vi.spyOn(agentsApi, 'listAgents').mockResolvedValue([])
+    await Promise.all([state.refreshPermissions(true), state.refreshPermissions()])
+    expect(list).toHaveBeenCalledOnce()
+    const pending = state.refreshPermissions(true)
+    state.resetSettings()
+    await pending
+    await state.refreshPermissions()
+    expect(list).toHaveBeenCalledOnce()
+  })
+
   it('clears previously visible resources when role policies change', async () => {
     const { state, options } = settings()
     state.config.value = agentConfig()

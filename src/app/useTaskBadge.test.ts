@@ -26,6 +26,7 @@ it('pauses missing task lists, retries after a center visit and resets for anoth
   const badge = scope.run(() => useTaskBadge(() => owner.value, () => open.value))!
   await vi.advanceTimersByTimeAsync(90_000)
   expect(fetch).toHaveBeenCalledTimes(1)
+  expect(fetch.mock.calls[0][1].headers.get('X-OpenAgent-Background')).toBe('1')
   expect(badge.value).toBe(0)
   open.value = true
   await vi.advanceTimersByTimeAsync(30_000)

@@ -147,6 +147,8 @@ const pendingTasks = useTaskBadge(
 )
 
 const settings = useSettings({
+  currentUser,
+  onAgentFallback: () => catalog.applyFallbackModel(),
   refreshWorkspace: async (): Promise<void> => {
     catalog.reset()
     await catalog.refreshCatalog()
@@ -195,6 +197,7 @@ const conversationState = useConversationState({
   notifyError,
   onSelectedConversationDeleted: () => newConversation(),
   onDeleted: id => drafts.forget(id),
+  onConversationRefreshed: conversation => { void chatStreaming.reconnect(conversation) },
   onConversationLoaded: conversation => {
     drafts.loaded(conversation)
     void chatStreaming.reconnect(conversation)

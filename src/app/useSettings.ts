@@ -2,6 +2,7 @@ import { createCatalogLoader } from '../shared/catalogLoader'
 import { ElMessage } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import { api } from '../features/agents/api'
+import { api as authApi } from '../features/auth/api'
 import { api as diagnostics } from '../features/diagnostics/api'
 import { createDefaultMcp, useMcpSettings } from '../features/mcp/useMcpSettings'
 import { createDefaultLlm, useModelSettings } from '../features/models/useModelSettings'
@@ -11,11 +12,13 @@ import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { useAgentSettings } from '../features/agents/useAgentSettings'
 import { shouldFallbackAgentSelection } from '../shared/agentSelection'
-import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary } from '../shared/contracts/types'
+import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type CurrentUserContext } from '../shared/contracts/types'
 
 export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'role-access' | 'rag'
 
 interface SettingsOptions {
+  currentUser: Ref<CurrentUserContext | null>
+  onAgentFallback: () => void
   refreshWorkspace?: () => Promise<void>
   agents: Ref<AgentSummary[]>
   selectedAgentId: Ref<string>
@@ -76,6 +79,7 @@ export function useSettings(options: SettingsOptions) {
     await agentCatalog.load(() => {
       if (shouldFallbackAgentSelection(options.selectedAgentId.value, options.agents.value)) {
         switchSelectedAgent(options.agents.value[0]?.agentId || '')
+        options.onAgentFallback()
       }
       if (showSuccess) ElMessage.success('Agent 列表已刷新')
     })
@@ -134,6 +138,31 @@ export function useSettings(options: SettingsOptions) {
     return loadConfig(agentId)
   }
 
+  // Permission changes outlive the dialog. Reopening it must not lose a pending reload.
+  let accessRequest = 0
+  let accessChanged = false
+  async function refreshPermissions(forceReload = false): Promise<void> {
+    const previous = options.currentUser.value
+    if (!previous) return
+    const request = ++accessRequest
+    accessChanged ||= forceReload
+    try {
+      const user = await authApi.getCurrentUser()
+      if (request !== accessRequest || options.currentUser.value !== previous ||
+          user.tenantId !== previous.tenantId || user.userId !== previous.userId) return
+      options.currentUser.value = user
+      const allowed = ['gateway', 'health'].includes(activeSettings.value) ||
+        (activeSettings.value === 'role-access' ? user.canManageAgentRoles : user.canManageSettings)
+      if (!allowed) activeSettings.value = 'gateway'
+      if (accessChanged || user.canManageSettings !== previous.canManageSettings ||
+          user.canManageAgentRoles !== previous.canManageAgentRoles) await refreshAccess()
+    } catch (error) {
+      if (request !== accessRequest || options.currentUser.value !== previous) return
+      activeSettings.value = 'gateway'
+      options.notifyError(error)
+    }
+  }
+
   async function refreshAccess(): Promise<void> {
     resetSettings()
     await (options.refreshWorkspace?.() ?? refreshAgents(false))
@@ -153,6 +182,7 @@ export function useSettings(options: SettingsOptions) {
 
   function openSettings(panel: SettingsPanel): void {
     activeSettings.value = panel
+    if (!showSettings.value) void refreshPermissions()
     showSettings.value = true
     loadPanelData(panel)
   }
@@ -182,6 +212,8 @@ export function useSettings(options: SettingsOptions) {
   }
 
   function resetSettings(): void {
+    accessRequest++
+    accessChanged = false
     agentCatalog.reset()
     runtimeSettings.reset()
     handleAgentChange()
@@ -217,7 +249,7 @@ export function useSettings(options: SettingsOptions) {
     showAgentEditor,
     isNewAgent,
     loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm,
-    refreshAgents, refreshAccess, loadConfig, switchToAgent,
+    refreshAgents, refreshAccess, refreshPermissions, loadConfig, switchToAgent,
     editAgent: editAgentWithCatalog,
     createAgent: createAgentWithCatalog,
     saveConfig, handleAgentChange, selectAgent, openSettings, handleSettingsTabChange, resetSettings,

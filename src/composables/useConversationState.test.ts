@@ -20,13 +20,14 @@ function record(status: ConversationRecord['status']): ConversationRecord {
 
 function setup() {
   const loaded = vi.fn()
+  const refreshed = vi.fn()
   const notifyError = vi.fn()
   const streams = useConversationStreams()
   const state = useConversationState({
     selectedAgentId: ref(''), selectedLlmProfileId: ref(''), streams,
-    notifyError, onSelectedConversationDeleted: vi.fn(), onConversationLoaded: loaded,
+    notifyError, onSelectedConversationDeleted: vi.fn(), onConversationLoaded: loaded, onConversationRefreshed: refreshed,
   })
-  return { state, loaded, notifyError, streams }
+  return { state, loaded, refreshed, notifyError, streams }
 }
 
 beforeEach(() => {
@@ -40,6 +41,29 @@ beforeEach(() => {
 })
 
 describe('conversation restoration', () => {
+  it('refreshes the selected thread without triggering draft restoration again', async () => {
+    const { state, loaded, refreshed } = setup()
+    state.conversations.value = [record('Completed')]
+    await state.selectConversation(state.conversations.value[0]!)
+    const latest = { ...record('Running'), version: 2 }
+    vi.mocked(api.getConversation).mockResolvedValue(latest)
+    await state.mergeConversationList([{ ...latest, messages: [] }])
+    expect(loaded).toHaveBeenCalledOnce()
+    expect(refreshed).toHaveBeenCalledWith(latest)
+  })
+
+  it('still restores the first selection when a newer directory supersedes its request', async () => {
+    const { state, loaded, refreshed } = setup()
+    state.conversations.value = [{ ...record('Completed'), messages: [] }]
+    const latest = { ...record('Completed'), version: 2 }
+    vi.mocked(api.getConversation).mockResolvedValueOnce(record('Completed')).mockResolvedValueOnce(latest)
+    const selection = state.selectConversation(state.conversations.value[0]!)
+    await state.mergeConversationList([{ ...latest, messages: [] }])
+    await selection
+    expect(loaded).toHaveBeenCalledExactlyOnceWith(latest)
+    expect(refreshed).not.toHaveBeenCalled()
+  })
+
   it('loads newer details on selection without fetching every changed directory entry', async () => {
     const { state } = setup()
     const cached = record('Completed')

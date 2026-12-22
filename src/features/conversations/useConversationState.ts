@@ -2,7 +2,6 @@ import { useConversationDirectory } from './useConversationDirectory'
 import { computed, ref, shallowReactive, type Ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { api } from './api'
-import { randomUuid } from '../../shared/browserCrypto'
 import { hasStaleDetail, mergeConversationRecords, replaceConversationRecord, selectionMatchesConversation } from './conversationCollection'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { summarizeConversationUsage } from '../../shared/presentation/tokenUsage'
@@ -21,6 +20,7 @@ export interface ConversationStateOptions {
   onSelectedConversationDeleted: () => void
   onDeleted?: (id: string) => void
   onConversationLoaded?: (conversation: ConversationRecord) => void
+  onConversationRefreshed?: (conversation: ConversationRecord) => void
 }
 
 /**
@@ -30,7 +30,7 @@ export interface ConversationStateOptions {
 export function useConversationState(options: ConversationStateOptions) {
   const conversations = ref<ConversationRecord[]>([])
   const selectedConversation = ref<ConversationRecord | null>(null)
-  const conversationDetailRequests = shallowReactive(new Map<string, string>())
+  const conversationDetailRequests = shallowReactive(new Map<string, { onLoaded: ConversationStateOptions['onConversationLoaded'] }>())
 
   const currentMessages = computed(() => selectedConversation.value?.messages || [])
   const streamingConversationIds = computed(() => options.streams.activeConversationIds())
@@ -59,7 +59,9 @@ export function useConversationState(options: ConversationStateOptions) {
     if (!selected || !hasStaleDetail(selected) || options.streams.isStreaming(selected.conversationId)) return
     if (previousVersion === selected.version && (conversationDetailRequests.has(selected.conversationId)
       || !refreshed.some(item => item.conversationId === selected.conversationId))) return
-    await loadDetail(selected)
+    // A newer directory page can also supersede the initial selection request.
+    const pending = conversationDetailRequests.get(selected.conversationId)
+    await loadDetail(selected, pending ? pending.onLoaded : options.onConversationRefreshed)
   }
 
   function replaceConversation(detail: ConversationRecord, previousConversationId = detail.conversationId): void {
@@ -132,25 +134,25 @@ export function useConversationState(options: ConversationStateOptions) {
       }
       return
     }
-    await loadDetail(item)
+    await loadDetail(item, options.onConversationLoaded)
   }
 
-  async function loadDetail(item: ConversationRecord): Promise<void> {
-    const requestId = randomUuid()
-    conversationDetailRequests.set(item.conversationId, requestId)
+  async function loadDetail(item: ConversationRecord, onLoaded: ConversationStateOptions['onConversationLoaded']): Promise<void> {
+    const request = { onLoaded }
+    conversationDetailRequests.set(item.conversationId, request)
     try {
       const detail = await api.getConversation(item.conversationId)
       await hydrateApprovals(detail)
-      if (conversationDetailRequests.get(item.conversationId) !== requestId
+      if (conversationDetailRequests.get(item.conversationId) !== request
         || options.streams.isStreaming(item.conversationId)) return
       if (detail.version < item.version) throw new Error('会话详情尚未同步，请稍后刷新。')
       replaceConversation(detail, item.conversationId)
-      if (selectedConversation.value?.conversationId === detail.conversationId) options.onConversationLoaded?.(detail)
+      if (selectedConversation.value?.conversationId === detail.conversationId) onLoaded?.(detail)
     } catch (error) {
-      if (conversationDetailRequests.get(item.conversationId) === requestId
+      if (conversationDetailRequests.get(item.conversationId) === request
         && selectedConversation.value?.conversationId === item.conversationId) options.notifyError(error)
     } finally {
-      if (conversationDetailRequests.get(item.conversationId) === requestId) {
+      if (conversationDetailRequests.get(item.conversationId) === request) {
         conversationDetailRequests.delete(item.conversationId)
       }
     }

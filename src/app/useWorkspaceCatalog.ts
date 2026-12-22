@@ -20,6 +20,15 @@ export function useWorkspaceCatalog(options: WorkspaceCatalogOptions) {
   const refreshingCatalog = ref(false)
   let modelsRequest = 0
   let refreshRequest = 0
+  let fallback: { agentId: string; modelId: string; previous: string } | undefined
+
+  function applyFallbackModel() {
+    const agent = options.agents.value.find(item => item.agentId === options.agentId.value)
+    const previous = options.modelId.value
+    options.modelId.value = resolveAgentDefaultModel(agent, modelChoices.value) ?? previous
+    // The authorized list may still be in flight. Respect any later manual choice.
+    if (refreshingCatalog.value) fallback = { agentId: options.agentId.value, modelId: options.modelId.value, previous }
+  }
 
   const noAvailableModel = computed(() => !modelChoices.value.length &&
     !options.agents.value.some(agent => (options.agentId.value === AUTO_AGENT_ID ||
@@ -32,8 +41,10 @@ export function useWorkspaceCatalog(options: WorkspaceCatalogOptions) {
       if (id !== modelsRequest) return
       if (!Array.isArray(catalog?.models)) throw new Error('模型目录响应无效')
       const selected = options.modelId
-      if (!modelChoices.value.length && !options.hasConversation() && !selected.value) {
-        const agent = options.agents.value.find(item => item.agentId === options.agentId.value)
+      const agent = options.agents.value.find(item => item.agentId === options.agentId.value)
+      if (fallback?.agentId === options.agentId.value && fallback.modelId === selected.value) {
+        selected.value = resolveAgentDefaultModel(agent, catalog.models) ?? fallback.previous
+      } else if (!modelChoices.value.length && !options.hasConversation() && !selected.value) {
         selected.value = resolveAgentDefaultModel(agent, catalog.models) ?? catalog.models[0]?.id ?? ''
       }
       modelChoices.value = catalog.models
@@ -62,17 +73,21 @@ export function useWorkspaceCatalog(options: WorkspaceCatalogOptions) {
       const agentsReady = options.refreshAgents()
       await Promise.all([agentsReady, loadModels(agentsReady), options.loadRuntimes()])
     } finally {
-      if (id === refreshRequest) refreshingCatalog.value = false
+      if (id === refreshRequest) {
+        refreshingCatalog.value = false
+        fallback = undefined
+      }
     }
   }
 
   function reset() {
     modelsRequest++
     refreshRequest++
+    fallback = undefined
     refreshingCatalog.value = false
     modelChoices.value = []
     modelError.value = ''
   }
 
-  return { modelChoices, noAvailableModel, modelError, refreshingCatalog, loadModels, refreshCatalog, reset }
+  return { applyFallbackModel, modelChoices, noAvailableModel, modelError, refreshingCatalog, loadModels, refreshCatalog, reset }
 }
