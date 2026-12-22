@@ -16,11 +16,14 @@ function render(state: string, receipt: 'pending' | 'unknown') {
   return renderToString(createSSRApp({ render: () => h(TurnDetail, { turn, turns: [turn] }) }))
 }
 
-it.each(['unknown', 'pending'] as const)('asks to verify a terminal %s receipt without claiming success', async receipt => {
-  const html = await render('interrupted', receipt)
+it.each([
+  ['interrupted', 'unknown'], ['failed', 'unknown'], ['completed', 'pending'],
+] as const)('shows the %s turn with a %s receipt and one verification prompt', async (state, receipt) => {
+  const html = await render(state, receipt)
   expect(html).toContain('有操作结果待确认')
   expect(html).toMatch(/create_a[\s\S]*已完成[\s\S]*TICKET-1/)
-  expect(html).toMatch(/create_b[\s\S]*结果待确认[\s\S]*外部系统核对/)
+  expect(html.match(/外部系统核对/g)).toHaveLength(1)
+  expect(html).toMatch(/create_b[\s\S]*?结果待确认/)
   expect(html).toMatch(/create_c[\s\S]*工具返回错误[\s\S]*DENIED/)
 })
 
