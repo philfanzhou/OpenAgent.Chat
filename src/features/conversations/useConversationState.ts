@@ -4,7 +4,6 @@ import { ElMessageBox } from 'element-plus'
 import { api } from './api'
 import { hasStaleDetail, mergeConversationRecords, replaceConversationRecord, selectionMatchesConversation } from './conversationCollection'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
-import { summarizeConversationUsage } from '../../shared/presentation/tokenUsage'
 import type { ConversationRecord } from '../../shared/contracts/types'
 import { SELECTED_CONVERSATION_KEY } from '../../shared/sessionStorageKeys'
 
@@ -41,11 +40,11 @@ export function useConversationState(options: ConversationStateOptions) {
   const conversationStatusText = computed(() => {
     if (!selectedConversation.value) return '新建'
     if (selectedConversation.value.status === 'Running' && !selectedConversationStreaming.value) {
-      return 'Running（当前页面未连接流）'
+      if (selectedConversation.value.connectionUnverified) return '连接已断开，执行结果待确认'
+      return '运行中，连接已断开'
     }
     return selectedConversation.value.status === 'Interrupted' ? '已中断' : selectedConversation.value.status
   })
-  const currentUsageSummary = computed(() => summarizeConversationUsage(currentMessages.value))
 
   async function mergeConversationList(refreshed: ConversationRecord[]): Promise<void> {
     const selected = selectedConversation.value
@@ -122,13 +121,14 @@ export function useConversationState(options: ConversationStateOptions) {
     }
   }
 
-  async function selectConversation(item: ConversationRecord): Promise<void> {
+  async function selectConversation(item: ConversationRecord, freshDetail = false): Promise<void> {
     selectedConversation.value = item
-    sessionStorage.setItem(SELECTED_CONVERSATION_KEY, item.conversationId)
+    if (freshDetail) replaceConversation(item)
+    else sessionStorage.setItem(SELECTED_CONVERSATION_KEY, item.conversationId)
     options.selectedAgentId.value = item.agentId || options.selectedAgentId.value
-    if (options.streams.isStreaming(item.conversationId)
+    if (freshDetail || item.connectionUnverified || options.streams.isStreaming(item.conversationId)
       || (item.messages?.length && item.status !== 'Running' && !hasStaleDetail(item))) {
-      if (!item.approvals) await hydrateApprovals(item)
+      if (!item.approvals) await hydrateApprovals(selectedConversation.value)
       if (selectedConversation.value?.conversationId === item.conversationId && !hasStaleDetail(item)) {
         options.onConversationLoaded?.(item)
       }
@@ -192,7 +192,6 @@ export function useConversationState(options: ConversationStateOptions) {
     loadingConversation,
     selectedConversationStreaming,
     conversationStatusText,
-    currentUsageSummary,
     directory,
     mergeConversationList,
     replaceConversation,

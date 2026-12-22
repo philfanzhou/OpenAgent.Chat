@@ -2,6 +2,7 @@ export interface TurnStep {
   kind: 'tool' | 'approval' | 'plan'
   id: string
   sequence: number
+  durationMilliseconds?: number | null
   state: string
   name?: string | null
   toolCallId?: string | null
@@ -13,6 +14,7 @@ export interface ExecutionTurn {
   traceId?: string
   input?: string
   startedAt?: string
+  endedAt?: string | null
   state: string
   errorCode?: string | null
   queueMilliseconds?: number | null

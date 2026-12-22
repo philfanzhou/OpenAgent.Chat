@@ -1,7 +1,7 @@
 import { createCatalogLoader } from '../../shared/catalogLoader'
 import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ref, type Ref } from 'vue'
+import { ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
 import type { LlmProviderProfile, LlmTestResult } from '../../shared/contracts/types'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
@@ -30,7 +30,6 @@ export function createDefaultLlm(): LlmProviderProfile {
 }
 
 interface SettingsOptions {
-  selectedLlmProfileId: Ref<string>
   notifyError: (error: unknown) => void
 }
 
@@ -103,9 +102,6 @@ export function useModelSettings(options: SettingsOptions) {
       if (request !== revision) return
       const index = llmProfiles.value.findIndex(item => item.id === profile.id)
       if (index >= 0) llmProfiles.value.splice(index, 1)
-      if (options.selectedLlmProfileId.value === profile.id) {
-        options.selectedLlmProfileId.value = llmProfiles.value[0]?.id || ''
-      }
       selectedLlmIndex.value = llmProfiles.value.length ? 0 : -1
       if (selectedLlmIndex.value >= 0) selectLlm(selectedLlmIndex.value)
       ElMessage.success('模型配置已删除')
@@ -129,7 +125,6 @@ export function useModelSettings(options: SettingsOptions) {
       const existingIndex = llmProfiles.value.findIndex(item => item.id === saved.id)
       if (existingIndex >= 0) llmProfiles.value[existingIndex] = saved
       else llmProfiles.value.push(saved)
-      if (!options.selectedLlmProfileId.value) options.selectedLlmProfileId.value = saved.id
       selectLlm(existingIndex >= 0 ? existingIndex : llmProfiles.value.length - 1)
       showLlmEditor.value = false
       ElMessage.success('模型配置已保存')

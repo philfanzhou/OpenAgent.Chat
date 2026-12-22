@@ -5,10 +5,15 @@ const UPLOAD_TIMEOUT_MS = 600_000
 const BINARY_FETCH_TIMEOUT_MS = 300_000
 export const AUTH_FAILURE_EVENT = 'openagent:auth-failure'
 
+let session = new AbortController()
 let csrf = ''
 let tenantId = ''
 
 export function setSessionContext(value = '', tenant = ''): void {
+  if (csrf !== value || tenantId !== tenant) {
+    session.abort()
+    session = new AbortController()
+  }
   csrf = value
   tenantId = tenant
 }
@@ -35,13 +40,15 @@ export async function send(url: string, init: RequestInit = {}, timeoutMs = defa
   // 调用方自带 signal（如流式/取消）时不叠加超时；fetch 失败时原始异常照常抛出。
   const signal = init.signal
   const controller = signal ? undefined : new AbortController()
+  const owner = session.signal
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined
   try {
-    const response = await fetch(url, { ...init, credentials: 'same-origin', redirect: 'error', headers: headers(init.headers), signal: signal ?? controller?.signal })
-    if (!response.ok) throw await readError(response, new Headers(init.headers).get('X-OpenAgent-Background') !== '1')
+    const response = await fetch(url, { ...init, credentials: 'same-origin', redirect: 'error', headers: headers(init.headers), signal: AbortSignal.any([owner, signal ?? controller!.signal]) })
+    owner.throwIfAborted()
+    if (!response.ok) throw await readError(response, owner, new Headers(init.headers).get('X-OpenAgent-Background') !== '1')
     return response
   } catch (error) {
-    if (controller && error instanceof DOMException && error.name === 'AbortError') {
+    if (!owner.aborted && controller && error instanceof DOMException && error.name === 'AbortError') {
       throw new ApiError('请求超时，请检查网络连接后重试。', 0)
     }
     throw error
@@ -88,9 +95,10 @@ function notifyAuthenticationFailure(status: number): void {
   }
 }
 
-async function readError(response: Response, notify: boolean): Promise<ApiError> {
+async function readError(response: Response, owner: AbortSignal, notify: boolean): Promise<ApiError> {
   const fallback = `${response.status} ${response.statusText || '请求失败'}`
   const raw = await response.text()
+  owner.throwIfAborted()
   if (notify) notifyAuthenticationFailure(response.status)
   if (!raw.trim()) return new ApiError(fallback, response.status)
 

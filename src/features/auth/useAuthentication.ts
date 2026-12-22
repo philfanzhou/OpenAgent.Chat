@@ -6,6 +6,7 @@ import { LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from './auth'
 import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
 
 export interface AuthenticationOptions {
+  navigate?: (hash: string) => Promise<void>
   currentUser: Ref<CurrentUserContext | null>
   snapshot?: () => { selection: string, thread: string }
   loadWorkspace: (resume?: { selection: string, thread: string }) => Promise<void>
@@ -97,7 +98,8 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
   let returnHash = sanitizeReturnHash(window.location.hash)
 
-  function replaceHash(hash: string): void {
+  function replaceHash(hash: string): void | Promise<void> {
+    if (options.navigate) return options.navigate(hash)
     window.history.replaceState(null, document.title, window.location.pathname + hash)
   }
 
@@ -134,7 +136,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     authReason.value = ''
     authView.value = 'workspace'
     statusText.value = '已连接'
-    replaceHash(returnHash)
+    await replaceHash(returnHash)
     const saved = sessionStorage.getItem(recoveryKey)
     sessionStorage.removeItem(recoveryKey)
     if (saved && attempted) {
@@ -142,7 +144,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       lastRecovery = Number(recovery.at) || 0
       if (recovery.owner === identity(user) && Date.now() - lastRecovery < 60_000)
         return options.loadWorkspace(recovery.snapshot)
-      replaceHash(WORKSPACE_HASH)
+      await replaceHash(WORKSPACE_HASH)
     }
     await options.loadWorkspace()
   }

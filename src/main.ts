@@ -1,3 +1,5 @@
+import { createPinia } from 'pinia'
+import { workspaceRouter } from './app/useWorkspacePage'
 import { createApp } from 'vue'
 import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElAside, ElButton, ElContainer, ElDialog, ElInput, ElLoading, ElMain, ElOption, ElScrollbar, ElSelect, ElTag } from 'element-plus'
 import 'element-plus/dist/index.css'
@@ -13,7 +15,10 @@ import './theme.css'
 import './workspace.css'
 import App from './App.vue'
 
-createApp(App)
+const router = workspaceRouter()
+const app = createApp(App)
+  .use(createPinia())
+  .use(router)
   .use(ElDropdown)
   .use(ElDropdownItem)
   .use(ElDropdownMenu)
@@ -28,4 +33,4 @@ createApp(App)
   .use(ElScrollbar)
   .use(ElSelect)
   .use(ElTag)
-  .mount('#app')
+void router.isReady().then(() => app.mount('#app'))

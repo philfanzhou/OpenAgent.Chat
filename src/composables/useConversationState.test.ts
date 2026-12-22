@@ -133,6 +133,17 @@ describe('conversation restoration', () => {
     expect(loaded).toHaveBeenCalledWith(expect.objectContaining({ status: 'Running' }))
   })
 
+  it('keeps unverified local input through a directory refresh and re-selection', async () => {
+    const { state, loaded } = setup()
+    const local = { ...record('Running'), connectionUnverified: true }
+    state.conversations.value = [local]
+    await state.mergeConversationList([{ ...record('Completed'), version: 2, messages: [] }])
+    await state.selectConversation(state.conversations.value[0]!)
+    expect(api.getConversation).not.toHaveBeenCalled()
+    expect(loaded).toHaveBeenCalledWith(expect.objectContaining({ status: 'Running', connectionUnverified: true }))
+    expect(state.selectedConversation.value?.messages).toEqual(local.messages)
+  })
+
   it('reloads a disconnected running conversation even when its cached messages are nonempty', async () => {
     const { state, loaded } = setup()
     const cached = record('Running')

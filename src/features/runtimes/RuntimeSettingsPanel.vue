@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { useEditorGuard } from '../../shared/useEditorGuard'
 import type { useRuntimeSettings } from './useRuntimeSettings'
 const props = defineProps<{ context: ReturnType<typeof useRuntimeSettings> }>()
 const { isBuiltIn, selectableProfiles, profiles, draft, editing, saving, creating, load, create, edit, save, remove } = props.context
+const guard = useEditorGuard(editing, () => draft.value)
 </script>
 
 <template>
@@ -23,13 +25,13 @@ const { isBuiltIn, selectableProfiles, profiles, draft, editing, saving, creatin
       </template></el-table-column>
     </el-table>
   </section>
-  <el-dialog v-model="editing" :title="creating ? '新增运行时' : '编辑运行时'" width="560px" append-to-body :close-on-click-modal="false">
+  <el-dialog class="editor-dialog" modal-class="editor-overlay" :before-close="guard.beforeClose" v-model="editing" :title="creating ? '新增运行时' : '编辑运行时'" width="560px" append-to-body :close-on-click-modal="false">
     <el-form label-position="top">
       <el-form-item required label="运行时 ID"><el-input v-model="draft.id" :disabled="!creating" placeholder="例如 local-opencode" /></el-form-item>
       <el-form-item required label="名称"><el-input v-model="draft.name" placeholder="例如 本机 OpenCode" /></el-form-item>
       <el-form-item required label="运行时类型"><el-select v-model="draft.provider" style="width:100%"><el-option label="OpenCode" value="OpenCode" /><el-option label="Claude Code（暂未开放）" value="ClaudeCode" disabled /><el-option label="Codex CLI（暂未开放）" value="Codex" disabled /><el-option label="Gemini CLI（暂未开放）" value="Gemini" disabled /></el-select></el-form-item>
       <el-form-item required label="单轮时限（秒）"><el-input-number v-model="draft.turnTimeoutSeconds" :min="1" :max="86400" /><small class="form-help">实际时限同时受服务器上限约束。</small></el-form-item>
     </el-form>
-    <template #footer><el-button @click="editing = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存运行时</el-button></template>
+    <template #footer><el-button @click="guard.close()">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存运行时</el-button></template>
   </el-dialog>
 </template>

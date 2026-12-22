@@ -8,12 +8,12 @@ import CompactionMessage from './CompactionMessage.vue'
 import { isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
 import { partitionAssistantFiles } from '../../shared/presentation/inlineHtml'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
-import { fileLabel, formatFileSize, toolArgumentsText, toolPresentation } from './messagePresentation'
-import type { ConversationTimeline } from './useConversationTimeline'
-import { prettyJsonText } from '../../shared/prettyJson'
+import { fileLabel, formatFileSize } from './messagePresentation'
+import MessageProcess from './MessageProcess.vue'
 import { formatContextUsage, reportedUsage, formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
 import type { BranchOperation } from '../../shared/contracts/wire'
-import type { ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity, ToolActivity } from '../../shared/contracts/types'
+import type { ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity } from '../../shared/contracts/types'
+import type { ConversationTimeline } from './useConversationTimeline'
 import MarkdownContent from '../../shared/presentation/MarkdownContent.vue'
 import ApprovalRequests from './ApprovalRequests.vue'
 import ReplyCard from './ReplyCard.vue'
@@ -106,16 +106,6 @@ function processActivities(message: ConversationMessage): ProcessActivity[] {
   ]
 }
 
-function processSummary(message: ConversationMessage): string {
-  const activities = processActivities(message)
-  const reasoningCount = activities.filter(activity => activity.kind === 'reasoning').length
-  const toolCount = activities.length - reasoningCount
-  const parts = []
-  if (reasoningCount > 1) parts.push(`${reasoningCount} 段思考`)
-  if (toolCount) parts.push(`${toolCount} 项操作`)
-  return parts.join(' · ')
-}
-
 function incompleteResponseText(message: ConversationMessage): string {
   if (message.metadata?.executionStatus === 'Cancelled') return '响应已取消'
   if (message.metadata?.executionStatus === 'Failed') return '响应失败'
@@ -149,16 +139,6 @@ const WARN_ERROR_CODES = new Set([
 
 function errorSeverity(error?: { code?: string | null }): 'warn' | 'danger' {
   return error?.code && (WARN_ERROR_CODES.has(error.code) || queueNoticeFor(error.code)) ? 'warn' : 'danger'
-}
-
-function toolResultText(tool: ToolActivity): string | undefined {
-  if (tool.result == null) return undefined
-  return prettyJsonText(tool.result)
-}
-
-function toolStatusText(tool: ToolActivity, streaming: boolean): string {
-  if (tool.result != null) return '已完成'
-  return streaming ? '运行中' : '已调用'
 }
 
 function formatTimestamp(value: string): string {
@@ -389,43 +369,7 @@ defineExpose({ scrollToBottom, locateMessage })
           <span v-if="formatTimestamp(item.timestamp)">{{ formatTimestamp(item.timestamp) }}</span>
         </div>
 
-        <details v-if="processActivities(item).length" class="reasoning" :open="isThinking(item) || undefined">
-          <summary>
-            {{ isThinking(item) ? '正在思考' : '思考过程' }}<small v-if="processSummary(item)">{{ processSummary(item) }}</small><span>›</span>
-          </summary>
-          <div class="process-bundle-body">
-            <template
-              v-for="(activity, activityIndex) in processActivities(item)"
-              :key="activity.kind === 'tool' ? activity.tool.callId || `${activity.tool.name}-${activityIndex}` : `reasoning-${activityIndex}`"
-            >
-              <pre v-if="activity.kind === 'reasoning'" class="process-reasoning">{{ activity.content }}</pre>
-              <details v-else
-                class="process-step"
-                :class="{ running: !activity.tool.result && isStreamingItem(item) }"
-              >
-                <summary class="process-step-head">
-                  <span class="process-step-index">{{ activityIndex + 1 }}</span>
-                  <span class="process-step-copy">
-                    <strong>{{ toolPresentation(activity.tool.name).displayName }}</strong>
-                    <small>{{ toolPresentation(activity.tool.name).kind }}</small>
-                  </span>
-                  <span class="process-step-status" :class="{ done: activity.tool.result != null, running: isStreamingItem(item) && activity.tool.result == null }">
-                    {{ toolStatusText(activity.tool, isStreamingItem(item)) }}
-                  </span>
-                  <span class="process-step-chevron">›</span>
-                </summary>
-                <div class="process-step-body">
-                  <div class="process-tool-body">
-                    <div v-if="toolArgumentsText(activity.tool)" class="tool-section"><span>输入</span><pre class="tool-args">{{ toolArgumentsText(activity.tool) }}</pre></div>
-                    <div v-if="toolResultText(activity.tool)" class="tool-section"><span>输出</span><pre class="tool-result">{{ toolResultText(activity.tool) }}</pre></div>
-                    <div v-else class="tool-waiting"><span class="status-spinner" />{{ isStreamingItem(item) ? '等待工具返回结果…' : '本次调用未返回可展示结果' }}</div>
-                  </div>
-                </div>
-              </details>
-            </template>
-          </div>
-        </details>
-
+        <MessageProcess :activities="processActivities(item)" :thinking="isThinking(item)" :streaming="isStreamingItem(item)" />
         <PlanChecklist
           v-if="item.plan"
           :plan="item.plan"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorGuard } from '../../shared/useEditorGuard'
 import { computed, ref, watch } from 'vue'
 import type { AgentConfigEntity, LlmProviderProfile } from '../../shared/contracts/types'
 
@@ -20,10 +21,12 @@ const defaultModelId = computed({
 // 默认模型指向已删除的模型连接时提示；保存会被服务端拒绝。
 const missingDefaultModel = computed(() =>
   Boolean(defaultModelId.value) && !props.modelOptions.some(model => model.id === defaultModelId.value))
+const guard = useEditorGuard(showAgentEditor, () => props.config)
+defineExpose({ close: guard.close })
 </script>
 
 <template>
-  <el-dialog v-model="showAgentEditor" class="editor-dialog agent-editor-dialog" modal-class="editor-overlay" width="min(920px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog :before-close="guard.beforeClose" v-model="showAgentEditor" class="editor-dialog agent-editor-dialog" modal-class="editor-overlay" width="min(920px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <template #header><div class="editor-dialog-header"><div><h3>{{ isNewAgent ? '创建 Agent' : (config?.name || 'Agent 配置') }}</h3></div><el-tag effect="plain" round>{{ config?.agentId }}</el-tag></div></template>
     <div v-if="config" class="agent-editor">
       <nav class="agent-sections" aria-label="Agent 设置">
@@ -41,11 +44,11 @@ const missingDefaultModel = computed(() =>
         </el-form>
       </section>
       <section v-show="tab === 'resources'">
-        <p class="form-help">MCP 和 Skill 的绑定立即生效。更改 RAG 后请保存 Agent 配置。</p>
+        <p class="form-help">MCP 和 Skill 的绑定立即生效。RAG 归属请在资源明细中编辑。</p>
         <slot />
       </section>
     </div>
-    <template #footer><el-button @click="showAgentEditor = false">取消</el-button><el-button type="primary" :loading="savingConfig" @click="emit('save')">保存 Agent 配置</el-button></template>
+    <template #footer><el-button @click="guard.close()">取消</el-button><el-button type="primary" :loading="savingConfig" @click="emit('save')">保存 Agent 配置</el-button></template>
   </el-dialog>
 </template>
 <style scoped>

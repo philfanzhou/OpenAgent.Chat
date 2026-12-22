@@ -264,14 +264,14 @@ describe('settings composition', () => {
     expect(state.config.value).toBeNull()
   })
 
-  it('switches to another Agent before loading its config for an inline edit', async () => {
+  it('loads another Agent for inline editing without changing the chat', async () => {
     const { state, options } = settings()
     stubCatalogs()
     vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig('agent-2'))
 
     await state.switchToAgent('agent-2')
 
-    expect(options.selectedAgentId.value).toBe('agent-2')
+    expect(options.selectedAgentId.value).toBe('agent-1')
     expect(state.config.value?.agentId).toBe('agent-2')
   })
 
@@ -303,6 +303,22 @@ describe('settings composition', () => {
 
     expect(options.notifyError).toHaveBeenCalledWith(error)
   })
+})
+
+describe('workspace boundaries', () => {
+  it.each(['edit', 'create'] as const)('keeps chat selection on %s and cancel', async action => {
+    const { state, options } = settings()
+    options.selectedLlmProfileId.value = 'chat-model'
+    stubCatalogs()
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig('agent-2'))
+    if (action === 'edit') await state.editAgent('agent-2')
+    else await state.createAgent()
+    expect(state.showAgentEditor.value).toBe(true)
+    state.showAgentEditor.value = false
+    expect(options.selectedAgentId.value).toBe('agent-1')
+    expect(options.selectedLlmProfileId.value).toBe('chat-model')
+  })
+
 })
 
 describe('settings and chat selection are independent', () => {

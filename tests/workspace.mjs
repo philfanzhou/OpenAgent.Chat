@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+import { preview } from 'vite'
+
+// Exercise the production bundle, including lazy chunks, without an IdP or live writes.
+const server = await preview({ build: { outDir: process.env.TEST_DIST || 'dist' }, preview: { host: '127.0.0.1', port: 0 } })
+const browser = await chromium.launch()
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId: 'Asia/Shanghai' })
+  page.setDefaultTimeout(12000)
+  if (process.env.DEBUG_WORKSPACE) {
+    page.on('framenavigated', frame => console.log(frame.url()))
+    page.on('console', msg => console.log(msg.text().slice(0,160)))
+    page.on('request', req => console.log(req.url()))
+  }
+  const errors = []
+  page.on('pageerror', error => { errors.push(error.message); console.error(error) })
+  let admin = true
+  const writes = []
+  let pending = true
+  let taskOnPage = true
+  let resumed = false
+  const agents = [
+    ['analysis', '数据分析助手', '分析销售数据，汇总报表与经营指标'],
+    ['support', '客户服务', '查询订单状态，整理客户反馈'],
+    ['docs', '知识库助手', '检索项目资料与技术文档'],
+    ['review', '代码审查', '检查代码变更与测试覆盖'],
+    ['office', '办公助手', '整理会议记录与待办事项'],
+  ].map(([agentId, name, description], i) => ({ agentId, name, description, status: i === 3 ? 0 : 2,
+    tenantId: 'demo', defaultLlmProfileId: 'default', currentVersion: 'v' + (5 - i) }))
+  const startedAt = '2026-12-19T01:30:00Z'
+  const turn = { id: 't1', input: '汇总本周各区域的销售情况', state: 'completed', startedAt,
+    endedAt: '2026-12-19T01:30:08Z', queueMilliseconds: 52, steps: [
+      { kind: 'tool', id: 'a', name: '读取销售明细', sequence: 1, state: 'completed', durationMilliseconds: 325 },
+      { kind: 'tool', id: 'b', name: '生成汇总报表', sequence: 2, state: 'completed', durationMilliseconds: 2400 },
+    ] }
+  const record = { conversationId: 'c1', title: '本周销售数据汇总', agentId: 'analysis', updatedAt: startedAt,
+    lastMessageAt: startedAt, status: 'Completed', turns: [turn],
+    messages: [turn.input, '本周销售额为 **128,600 元**，环比增长 8.2%。\n\n| 区域 | 销售额 | 环比 |\n| --- | ---: | ---: |\n| 华东 | 58,900 | +10.5% |\n| 华南 | 41,200 | +7.1% |\n| 西南 | 28,500 | +5.3% |'].map((content, i) => ({
+      messageId: 'm' + i, role: i ? 'assistant' : 'user', sequence: i + 1, content, timestamp: startedAt,
+      metadata: { extensions: { turnId: turn.id, runtimeProvider: 'OpenCode' } },
+    })) }
+  let detailReads = 0
+  const nextDetail = Promise.withResolvers()
+  const base = server.resolvedUrls.local[0]
+  await page.route('**/*', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (!/^\/(api|auth)\//.test(path)) return route.continue()
+    if (request.method() !== 'GET') writes.push(path)
+    if (path === '/api/v1/agent/chat/stream') {
+      assert.equal(request.postDataJSON().context.agentId, 'analysis')
+      record.status = 'Running'
+      record.messages.push({ sequence: 3, messageId: 'm2', role: 'user', content: '下周跟进', timestamp: startedAt })
+      return route.fulfill({ contentType: 'text/event-stream', body: 'event: content\ndata: {"content":"部分"}\n\n' })
+    }
+    if (path === '/api/v1/agent/conversations/c1/stream') {
+      assert.equal(request.method(), 'GET')
+      resumed = true
+      record.status = 'Completed'
+      record.messages.push({ sequence: 4, messageId: 'm3', role: 'assistant', content: '恢复成功', timestamp: startedAt })
+      return route.fulfill({ status: 204 })
+    }
+    if (path.endsWith('/approvals/ap1/approve')) pending = false
+    const approval = { approvalId: 'ap1', state: pending ? 0 : 1, toolName: 'prepare_report', previewJson: '{}',
+      createdAt: startedAt, execution: 0 }
+    if (path === '/api/v1/agent/conversations/c1') detailReads++
+    if (path === '/api/v1/agent/conversations/c2') {
+      await nextDetail.promise
+      return route.fulfill({ json: { ...record, conversationId: 'c2', title: '其他会话',
+        messages: [{ ...record.messages[0], messageId: 'other' }] } })
+    }
+    const responses = {
+      '/auth/session': { mode: 'Basic', authenticated: true, csrf: 'fixture' },
+      '/api/v1/agent/me': { tenantId: 'demo', userId: 'demo-user', username: '演示用户', isAuthenticated: true, canManageSettings: admin },
+      '/api/v1/agent/agents': agents,
+      '/api/v1/agent/models': { models: [{ id: 'default', name: '通用模型', modelId: 'general' }] },
+      '/api/v1/agent/conversation-directory': { items: [{ ...record, messages: [], turns: [] }] },
+      '/api/v1/agent/conversations/c1': record,
+      '/api/v1/agent/conversations/c1/approvals': [approval],
+      '/api/v1/agent/conversations/c1/approvals/ap1/approve': approval,
+      '/api/v1/agent/tasks': { items: taskOnPage ? [{ ...turn, conversationId: 'c1', turnId: turn.id, title: record.title }] : [], pendingCount: pending ? 1 : 0 },
+      '/api/v1/agent/files/catalog': { items: [] },
+      '/api/v1/admin/llm': [{ id: 'default', name: '通用模型', modelId: 'general', contextTokens: 128000 }],
+      '/api/v1/admin/agents/support': { ...agents[1], config: { instructions: '', skills: { instances: [] }, mcp: { servers: [] } } },
+    }
+    if (!admin && path.startsWith('/api/v1/admin/')) errors.push(path)
+    return route.fulfill({ json: responses[path] ?? [] })
+  })
+  async function capture(name) {
+    if (!process.env.SCREEN_DIR) return
+    await page.evaluate(() => document.fonts.ready)
+    await page.screenshot({ path: process.env.SCREEN_DIR + '/' + name + '.png', animations: 'disabled' })
+  }
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.goto(base)
+  await page.getByText(record.title, { exact: true }).first().click()
+  await page.locator('[data-message-id="m1"]').waitFor()
+  await page.getByRole('button', { name: '执行', exact: true }).click()
+  await page.getByText('生成汇总报表', { exact: true }).waitFor()
+  await capture('execution')
+  await page.locator('textarea').first().fill('下周跟进')
+  await page.locator('.identity-button').click()
+  await page.getByRole('tab', { name: 'Agent 配置' }).click()
+  await page.locator('.agent-overview .catalog-actions').last().waitFor()
+  await capture('agents')
+  if (!process.env.TEST_DIST) {
+    await page.waitForURL('**/#/settings/agents')
+    await page.locator('.agent-overview .catalog-row').filter({ hasText: '客户服务' }).getByText('编辑配置').click()
+    await page.locator('.agent-editor').waitFor()
+    await capture('editor')
+    await button('取消').click()
+    await button('＋ 新建 Agent').click()
+    await page.locator('.agent-editor input').nth(1).fill('未保存')
+    let prompted = false
+    page.once('dialog', async dialog => { prompted = true; await dialog.accept() })
+    await button('取消').click()
+    assert.ok(prompted)
+    await button('← 返回对话').click()
+    await page.waitForURL('**/#/chat/c1')
+    assert.equal(await page.locator('textarea').first().inputValue(), '下周跟进')
+    assert.match(await page.locator('.route-indicator').locator('..').innerText(), /数据分析助手/)
+    await page.getByText('1 待审批', { exact: true }).waitFor()
+    await button('批准执行').click()
+    await page.getByText('1 待审批', { exact: true }).waitFor({ state: 'hidden' })
+    await button('发送').click()
+    await button('恢复连接').waitFor()
+    assert.equal(await button('发送').isDisabled(), true)
+    await button('恢复连接').click()
+    await page.getByText('恢复成功', { exact: true }).first().waitFor()
+    assert.equal(resumed, true)
+    await page.getByText('文件中心', { exact: true }).first().click()
+    await page.locator('#file-title').waitFor()
+    await page.goBack()
+    await page.waitForURL('**/#/chat/c1')
+    await page.getByText('任务中心', { exact: true }).first().click()
+    await button('执行过程').click()
+    await page.waitForURL('**/#/tasks/t1?conversation=c1')
+    taskOnPage = false
+    await page.reload()
+    await page.locator('.task-center .timeline').getByText(/325 ms/).waitFor()
+    await page.goBack()
+    await page.waitForURL('**/#/tasks')
+    await page.goBack()
+    await page.waitForURL('**/#/chat/c1')
+    await page.locator('[data-message-id="m1"]').waitFor()
+    await page.locator('.new-chat-btn').click()
+    await page.waitForURL('**/#/chat')
+    await page.goBack()
+    await page.waitForURL('**/#/chat/c1')
+    await page.locator('[data-message-id="m1"]').waitFor()
+    // Cold navigation from a task must reuse the detail used to find the input.
+    taskOnPage = true
+    await page.goto(base + '#/tasks')
+    await page.evaluate(() => sessionStorage.clear())
+    await page.reload()
+    await button('原消息').waitFor()
+    const before = detailReads
+    await button('原消息').click()
+    await page.locator('[data-message-id="m0"]:focus').waitFor()
+    assert.equal(detailReads - before, 1)
+    // Direct links can point outside the cached directory. Do not leave the
+    // previous composer usable while the new detail is pending.
+    await page.goto(base + '#/chat/c2')
+    await page.getByText('正在载入会话…').waitFor()
+    assert.equal(await page.locator('textarea').first().isVisible(), false)
+    nextDetail.resolve()
+    await page.locator('[data-message-id="other"]').waitFor()
+    await page.setViewportSize({ width: 1000, height: 760 })
+    await page.goto(base + '#/settings/agents')
+    await page.locator('.agent-overview').waitFor()
+    assert.equal((await page.locator(".settings-workspace").boundingBox()).y, 0)
+    assert.equal(await page.locator(".app-shell").isVisible(), false)
+    await capture('narrow')
+    admin = false
+    await page.reload()
+    await page.waitForURL('**/#/settings/account')
+    assert.equal(await page.getByRole('tab', { name: 'Agent 配置' }).count(), 0)
+    assert.deepEqual(writes, ['/api/v1/agent/conversations/c1/approvals/ap1/approve', '/api/v1/agent/chat/stream'])
+    assert.deepEqual(errors, [])
+    console.log('Workspace browser checks passed')
+  }
+} finally {
+  await browser.close()
+  await server.close()
+}

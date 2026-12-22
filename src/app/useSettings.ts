@@ -23,7 +23,6 @@ interface SettingsOptions {
   agents: Ref<AgentSummary[]>
   selectedAgentId: Ref<string>
   selectedRuntimeId?: Ref<string>
-  selectedLlmProfileId: Ref<string>
   notifyError: (error: unknown) => void
 }
 
@@ -45,7 +44,7 @@ export function useSettings(options: SettingsOptions) {
 
   const config = ref<AgentConfigEntity | null>(null)
 
-  const { resetLlmCatalog, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ selectedLlmProfileId: options.selectedLlmProfileId, notifyError: options.notifyError })
+  const { resetLlmCatalog, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ notifyError: options.notifyError })
   const mcp = useMcpSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
   const skill = useSkillSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
   const rag = useRagSettings({
@@ -78,7 +77,7 @@ export function useSettings(options: SettingsOptions) {
   async function refreshAgents(showSuccess = true): Promise<void> {
     await agentCatalog.load(() => {
       if (shouldFallbackAgentSelection(options.selectedAgentId.value, options.agents.value)) {
-        switchSelectedAgent(options.agents.value[0]?.agentId || '')
+        options.selectedAgentId.value = options.agents.value[0]?.agentId || AUTO_AGENT_ID
         options.onAgentFallback()
       }
       if (showSuccess) ElMessage.success('Agent 列表已刷新')
@@ -120,21 +119,8 @@ export function useSettings(options: SettingsOptions) {
     rag.selectedRagIndex.value = -1
   }
 
-  /** 切换选中的 Agent，并清掉上一个 Agent 遗留的能力草稿。 */
-  function switchSelectedAgent(agentId: string): void {
-    options.selectedAgentId.value = agentId
-    handleAgentChange()
-  }
-
-  function selectAgent(agentId: string): void {
-    if (options.selectedAgentId.value === agentId) return
-    switchSelectedAgent(agentId)
-    void loadConfig()
-  }
-
-  // 切到指定 Agent 并加载它的配置；同一个 Agent 也会重新加载，保证编辑器拿到最新内容。
   async function switchToAgent(agentId: string): Promise<boolean> {
-    if (options.selectedAgentId.value !== agentId) switchSelectedAgent(agentId)
+    handleAgentChange()
     return loadConfig(agentId)
   }
 
@@ -252,6 +238,6 @@ export function useSettings(options: SettingsOptions) {
     refreshAgents, refreshAccess, refreshPermissions, loadConfig, switchToAgent,
     editAgent: editAgentWithCatalog,
     createAgent: createAgentWithCatalog,
-    saveConfig, handleAgentChange, selectAgent, openSettings, handleSettingsTabChange, resetSettings,
+    saveConfig, handleAgentChange, openSettings, handleSettingsTabChange, resetSettings,
   }
 }

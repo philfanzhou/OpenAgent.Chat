@@ -1,31 +1,19 @@
 import { replyText, type ReplySource } from '../../shared/presentation/reply'
-import { blocksRetry, finishTurn, observeTurn, turnForMessage } from './turns'
+import { blocksRetry, finishTurn, turnForMessage } from './turns'
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { api as chatApi } from './api'
+import { ApiError } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
 import { httpQueueNotice, queueNoticeFor } from './queueNotice'
-import { appendStreamingReasoning, appendStreamingTool, mergeAssistantSnapshot, parsePlanSnapshot } from './messagePresentation'
-import { PLACEHOLDER_TOOL_NAME } from '../../shared/toolPlaceholder'
-import { createStreamingAssistantContentState, enqueueAssistantContent, markAssistantPhaseBoundary } from '../../shared/streaming/streamingAssistantContent'
-import { createTypewriterQueue, type TypewriterQueue } from '../../shared/streaming/typewriterQueue'
-import { AUTO_AGENT_ID, type ToolApprovalDto, type AgentSummary, type ConversationMessage, type ConversationRecord, type MessageFile } from '../../shared/contracts/types'
+import { createTurnReducer } from './turnReducer'
+import { createConversationReconciler, lastUserMessage, type ChatServices } from './conversationReconciler'
+import { AUTO_AGENT_ID, type AgentSummary, type ConversationMessage, type ConversationRecord } from '../../shared/contracts/types'
 import type { PendingFile } from '../../shared/presentation/pendingFile'
 import type { useConversationStreams } from './useConversationStreams'
 
-interface ChatServices {
-  api: typeof chatApi & {
-    getConversation: (id: string) => Promise<ConversationRecord>
-    listApprovals: (id: string) => Promise<ToolApprovalDto[]>
-  }
-  makeLocalConversation: (agentId: string, message: string) => ConversationRecord
-  mergeOptimisticUserMessages: (persisted: ConversationMessage[], optimistic: ConversationMessage[]) => ConversationMessage[]
-  toMessageFile: (file: PendingFile) => Promise<MessageFile>
-  rememberSelection: (id: string) => void
-}
-
 export interface ChatStreamingOptions {
   selectedAgentId: Ref<string>
+  invalidateTasks?: () => void
   onMissingModel?: () => void
   noAvailableModel?: Ref<boolean>
   selectedLlmProfileId: Ref<string>
@@ -41,54 +29,20 @@ export interface ChatStreamingOptions {
   notifyError: (error: unknown) => void
 }
 
-function lastUserMessage(messages: ConversationMessage[] = []): ConversationMessage | undefined {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    if (messages[index]?.role === 'user') return messages[index]
-  }
-  return undefined
-}
-
-/** approval_resolved 事件的状态名 → ToolApprovalDto 数字枚举。 */
-const approvalStateNumbers: Record<string, ToolApprovalDto['state']> = {
-  Approved: 1, Denied: 2, Timeout: 3, Cancelled: 4,
-}
-
-function sortApprovals(list: ToolApprovalDto[]): ToolApprovalDto[] {
-  return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-}
-
-function upsertApproval(conversation: ConversationRecord, approval: ToolApprovalDto): void {
-  const approvals = conversation.approvals ||= []
-  const index = approvals.findIndex(item => item.approvalId === approval.approvalId)
-  if (index >= 0) {
-    if (approvals[index]!.state !== 0 && approval.state === 0) return
-    approvals[index] = { ...approvals[index]!, ...approval }
-  }
-  else approvals.unshift(approval)
-}
-
-/** 与后端持久化快照合并：远端为准，本地独有（如流里刚到达、尚未落库的请求）补齐。 */
-function mergePersistedApprovals(persisted: ConversationRecord, local: ToolApprovalDto[] | undefined, remote: ToolApprovalDto[]): void {
-  const merged = [...remote]
-  for (const item of local || []) {
-    if (!merged.some(entry => entry.approvalId === item.approvalId)) merged.push(item)
-  }
-  persisted.approvals = sortApprovals(merged)
-}
-
 /**
  * Chat streaming state: sends and retries turns, consumes streamed response
  * events, and exposes draft, reconnect and stop controls.
  */
 export function useChatStreaming(options: ChatStreamingOptions, services: ChatServices) {
-  const { api, makeLocalConversation, mergeOptimisticUserMessages, toMessageFile, rememberSelection } = services
+  const { api, makeLocalConversation, toMessageFile, rememberSelection } = services
+  const { reconcile, attachPersistedApprovals } = createConversationReconciler(services)
   const message = ref('')
   const reply = ref<ReplySource>()
 
   const canRetry = computed(() => {
     const conversation = options.selectedConversation.value
     const last = conversation?.messages?.at(-1)
-    if (conversation?.status === 'Interrupted' || blocksRetry(conversation?.turns?.at(-1))) return false
+    if (conversation?.status === 'Running' || conversation?.status === 'Interrupted' || blocksRetry(conversation?.turns?.at(-1))) return false
     return Boolean(conversation && !options.streams.isStreaming(conversation.conversationId)
       && (conversation.status === 'Failed' || last?.error || last?.metadata?.executionStatus === 'Failed')
       && conversation.messages?.some(item => item.role === 'user'))
@@ -117,21 +71,12 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     options.pendingFiles.value = []
   }
 
-  /** 刷新会话详情后顺带拉取 approvals 列表合并：后端已持久化，刷新页面后仍能看到待批准项。 */
-  async function attachPersistedApprovals(persisted: ConversationRecord, conversationId: string, local: ToolApprovalDto[] | undefined): Promise<void> {
-    try {
-      mergePersistedApprovals(persisted, local, await api.listApprovals(conversationId))
-    } catch {
-      // 审批列表拉取失败不阻塞会话回填：保留流内已维护的内存状态。
-      persisted.approvals = local
-    }
-  }
-
   async function runTurn(resume?: ConversationRecord, retryMessage?: ConversationMessage): Promise<void> {
     if (resume) {
       const selected = options.selectedConversation.value
       if (selected?.conversationId === resume.conversationId) resume = selected
     }
+    if (!resume && options.selectedConversation.value?.status === 'Running') return
     const content = retryMessage?.content ?? message.value.trim()
     const hasFiles = (retryMessage?.files?.length ?? options.pendingFiles.value.length) > 0
     if (!resume && options.noAvailableModel?.value && (content || hasFiles)) {
@@ -182,36 +127,38 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     const streamState = options.streams.start(conversationId)
     const requestId = streamState.requestId
     let streamError: { title?: string; detail?: string; traceId?: string; code?: string } | undefined
-    let flushStream: (() => void) | undefined
-    let contentQueue: TypewriterQueue | undefined
+    let reducer: ReturnType<typeof createTurnReducer> | undefined
     let streamedAssistant: ConversationMessage | undefined
+    const priorMessages = resume?.messages
     let receivedDone = false
     let completedAgentId = conversation.agentId
     let receivedEvent = false
-    const assistantContentState = createStreamingAssistantContentState()
     let showedEarlyRoutingNotice = false
 
     // Reload the persisted conversation and merge the streamed assistant snapshot back in.
     async function reloadPersistedConversation(
       targetConversationId: string,
       currentConversation: ConversationRecord,
-    ): Promise<void> {
-      const persisted = await api.getConversation(targetConversationId)
-      await attachPersistedApprovals(persisted, targetConversationId, currentConversation.approvals)
-      if (streamedAssistant) {
-        persisted.messages = mergeAssistantSnapshot(
-          mergeOptimisticUserMessages(persisted.messages || [], currentConversation.messages || []),
-          streamedAssistant,
-        )
+      expectedInput?: ConversationMessage,
+    ) {
+      const persisted = await reconcile(targetConversationId, currentConversation, streamedAssistant, expectedInput)
+      if (['logout', 'unload', 'delete'].includes(streamState.cancelReason ?? '')) return
+      if (persisted.status === 'Running') {
+        currentConversation.status = 'Running'
+        if (streamedAssistant) delete streamedAssistant.error
+        currentConversation.approvals = persisted.approvals
+        return 'running'
       }
-      if (persisted.messages?.length && persisted.status !== 'Running') {
+      if (persisted.messages?.length) {
         options.replaceConversation(persisted, targetConversationId)
+        return persisted.status
       }
     }
 
     try {
       conversation.messages ||= []
       conversation.status = 'Running'
+      delete conversation.connectionUnverified
       const rejectedByQueue = retryMessage && queueNoticeFor(conversation.messages.at(-1)?.error?.code)
       if (resume || rejectedByQueue) {
         // Replay or retry the same local input. Queue rejection happens before history is written.
@@ -232,8 +179,6 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
         conversation.updatedAt = new Date().toISOString()
         conversation.lastMessageAt = conversation.updatedAt
       }
-      let reasoning = ''
-      let lastFlush = 0
       conversation.messages.push({
         messageId: randomUuid(), sequence: sequence + 1,
         role: 'assistant', content: '', timestamp: new Date().toISOString(),
@@ -241,15 +186,8 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       const assistantMessage = conversation.messages[conversation.messages.length - 1]!
       streamedAssistant = assistantMessage
       conversation.messageCount = conversation.messages.length
-      contentQueue = createTypewriterQueue(content => {
-        assistantMessage.content += content
-      }, { intervalMs: 48 })
-      flushStream = (): void => {
-        contentQueue?.flush()
-        assistantMessage.reasoning = reasoning || undefined
-        lastFlush = performance.now()
-      }
-      // Keep content paced by the typewriter queue and throttle reasoning renders.
+      reducer = createTurnReducer(conversation, lastUserMessage(conversation.messages), assistantMessage,
+        model, Boolean(resume), options.invalidateTasks)
       const events = resume
         ? api.resumeChat(conversationId, streamState.controller.signal)
         : api.streamChat(
@@ -262,7 +200,6 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
             streamState.controller.signal,
             runtimeId,
           )
-      const userInput = lastUserMessage(conversation.messages)
       for await (const event of events) {
         receivedEvent = true
         if (event.conversationId && event.conversationId !== conversationId) {
@@ -285,7 +222,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
             if (selectionMatches) rememberSelection(conversationId)
           }
         }
-        observeTurn(conversation, userInput, assistantMessage, event)
+        reducer.apply(event)
         if (event.type === 'agent_selected') {
           // 仅当本流仍对应当前选中会话时才回填全局选择器，避免切换会话/新对话后被迟到的路由结果串台。
           const selectionMatches = options.selectedConversation.value === conversation
@@ -298,100 +235,10 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
             ElMessage.info(`已由意图识别路由到 Agent「${routed?.name || event.agentId}」`)
             showedEarlyRoutingNotice = true
           }
-        } else if (event.type === 'execution_status') {
-          if (event.status === 'queued' || event.status === 'started') assistantMessage.executionStatus = event.status
-        } else if (event.type === 'content') {
-          enqueueAssistantContent(assistantContentState, content => contentQueue?.enqueue(content), event.content || '')
-        } else if (event.type === 'reasoning') {
-          const reasoningContent = event.content || ''
-          reasoning += reasoningContent
-          appendStreamingReasoning(assistantMessage, reasoningContent)
-          if (performance.now() - lastFlush > 100) {
-            assistantMessage.reasoning = reasoning
-            lastFlush = performance.now()
-          }
-        } else if (event.type === 'tool_call') {
-          markAssistantPhaseBoundary(assistantContentState)
-          appendStreamingTool(assistantMessage, {
-            name: event.toolName || PLACEHOLDER_TOOL_NAME,
-            callId: event.toolCallId,
-            arguments: event.toolArguments,
-          })
-        } else if (event.type === 'tool_result') {
-          // 工具结果随流即时回填到对应调用行，无需等整轮结束重载历史。
-          const tool = assistantMessage.toolActivities?.find(item => item.callId === event.toolCallId)
-          appendStreamingTool(assistantMessage, {
-            // 并非所有提供方都会先下发调用事件；结果事件自带的工具名兜底，
-            // 避免调用行退化成占位的“工具”。调用行已带占位名时同样让位给真实名。
-            name: (tool?.name && tool.name !== PLACEHOLDER_TOOL_NAME ? tool.name : undefined)
-              || event.toolName
-              || tool?.name
-              || PLACEHOLDER_TOOL_NAME,
-            callId: event.toolCallId,
-            result: event.content ?? '',
-          })
-        } else if (event.type === 'plan_updated') {
-          // 每次事件携带完整计划快照，直接整体替换即可就位更新。
-          const snapshot = parsePlanSnapshot(event.content)
-          if (snapshot) assistantMessage.plan = snapshot
-        } else if (event.type === 'approval_requested') {
-          // 工具审批请求：落为 Pending 记录，等待用户在审批卡片上批准/拒绝。
-          upsertApproval(conversation, {
-            approvalId: event.approvalId || event.toolCallId || '',
-            conversationId,
-            tenantId: conversation.tenantId,
-            userId: conversation.userId,
-            toolName: event.toolName || '工具',
-            callId: event.toolCallId || '',
-            previewJson: event.content || '',
-            state: 0,
-            execution: 0,
-            createdAt: new Date().toISOString(),
-            expiresAt: event.expiresAt ?? null,
-          })
-        } else if (event.type === 'approval_resolved' && event.approvalId) {
-          const resolved = conversation.approvals?.find(item => item.approvalId === event.approvalId
-            || (event.toolCallId ? item.callId === event.toolCallId : false))
-          const state = approvalStateNumbers[event.approvalState ?? '']
-          if (resolved && state != null) {
-            upsertApproval(conversation, { ...resolved, state, decidedAt: new Date().toISOString() })
-          }
-        } else if (event.type === 'compaction' && event.compaction) {
-          const summaries = conversation.contextSummaries ||= []
-          const index = summaries.findIndex(item => item.compressionId === event.compaction!.compressionId)
-          if (index >= 0) summaries[index] = event.compaction
-          else summaries.push(event.compaction)
-        } else if (event.type === 'runtime' && event.runtime) {
-          const runtime = event.runtime
-          assistantMessage.metadata = {
-            ...assistantMessage.metadata,
-            extensions: {
-              ...assistantMessage.metadata?.extensions,
-              runtimeProvider: runtime.provider,
-              runtimeProfileId: runtime.profileId || '',
-              runtimeProfileName: runtime.profileName || '',
-              runtimeAgentName: runtime.agentName || '',
-              runtimeAgentVersion: runtime.agentVersion || '',
-            },
-          }
         } else if (event.type === 'done') {
-          delete assistantMessage.executionStatus
-          flushStream?.()
           receivedDone = true
-          // 后端流式失败帧携带 status:"error"，映射为持久化的 Failed 状态，
-          // 不能把非法字面量直接写进会话状态。
-          const doneStatus = event.status === 'error' ? 'Failed' : (event.status || 'Completed')
-          conversation.status = doneStatus as ConversationRecord['status']
-          assistantMessage.traceId = event.traceId || assistantMessage.traceId
-          assistantMessage.tokenUsage = event.usage ?? undefined
-          assistantMessage.metadata = {
-            ...assistantMessage.metadata,
-            contextWindow: event.contextWindow,
-            ...(!resume && { llmProfileId: model }),
-          }
-          assistantMessage.modelId = event.modelId ?? undefined
         } else if (event.type === 'error') {
-          flushStream?.()
+          reducer?.flush()
           streamError = {
             title: event.error?.title,
             detail: event.error?.detail || 'Agent 执行失败',
@@ -401,20 +248,17 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
           throw new Error(streamError.detail)
         }
       }
-      flushStream?.()
+      reducer?.flush()
       if (!receivedDone && (!resume || receivedEvent)) throw new Error('流连接在完成事件前意外结束')
       try {
-        const persisted = await api.getConversation(conversationId)
+        const persisted = await reconcile(conversationId, conversation, assistantMessage,
+          receivedDone ? undefined : lastUserMessage(conversation.messages))
+        if (streamState.controller.signal.aborted) throw streamState.controller.signal.reason
         if (resume && !receivedEvent && persisted.status === 'Running') throw new Error('当前会话没有可重连的执行，请重试')
-        await attachPersistedApprovals(persisted, conversationId, conversation.approvals)
-        persisted.messages = mergeAssistantSnapshot(
-          mergeOptimisticUserMessages(persisted.messages || [], conversation.messages || []),
-          assistantMessage,
-        )
         completedAgentId = persisted.agentId
         options.replaceConversation(persisted, conversationId)
       } catch (error) {
-        if (resume) throw error
+        if ((resume && !receivedDone) || streamState.controller.signal.aborted) throw error
         if (options.selectedConversation.value?.conversationId === conversationId) options.notifyError(error)
       }
       await options.refreshConversations(false)
@@ -426,11 +270,11 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       }
     } catch (error) {
       if (streamedAssistant) delete streamedAssistant.executionStatus
-      flushStream?.()
+      reducer?.flush()
       const cancelReason = options.streams.getByRequest(requestId)?.cancelReason
       if (cancelReason && cancelReason !== 'network') {
         // Logout and refresh detach the subscriber, not the server execution.
-        if (cancelReason === 'logout' || cancelReason === 'unload') return
+        if (cancelReason === 'logout' || cancelReason === 'unload' || cancelReason === 'delete') return
         if (streamedAssistant) finishTurn(turnForMessage(conversation.turns ?? [], streamedAssistant), 'cancelled')
         conversation.status = 'Cancelled'
         conversation.updatedAt = new Date().toISOString()
@@ -445,9 +289,16 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
         // 排队已满（HTTP 429）与排队超时不是执行故障：换成面向用户的提示，用提示条而不是错误弹出。
         const queueNotice = streamError ? queueNoticeFor(streamError.code) : httpQueueNotice(error)
         if (!streamError) options.streams.cancelRequest(requestId, 'network')
-        conversation.status = 'Failed'
+        // A network failure alone says nothing about execution. Reconcile before
+        // exposing retry. Never offer another POST while the server is still live.
+        // The POST may already be accepted when the connection dies before
+        // the first frame. Explicit HTTP rejections and local file errors differ.
+        const interrupted = !streamError && !queueNotice && !!streamedAssistant
+          && (!!resume || receivedEvent || !(error instanceof ApiError && error.status > 0))
+        if (priorMessages && !receivedEvent) conversation.messages = priorMessages
+        if (!interrupted) conversation.status = 'Failed'
         const lastMessage = conversation.messages?.at(-1)
-        if (lastMessage?.role === 'assistant') {
+        if (!interrupted && lastMessage?.role === 'assistant') {
           lastMessage.error = {
             title: queueNotice?.title ?? streamError?.title ?? 'Agent 执行失败',
             detail: queueNotice?.detail ?? streamError?.detail ?? (error instanceof Error ? error.message : '执行失败'),
@@ -456,9 +307,15 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
           }
         }
         try {
-          await reloadPersistedConversation(conversationId, conversation)
+          const recovered = await reloadPersistedConversation(conversationId, conversation,
+            interrupted ? lastUserMessage(conversation.messages) : undefined)
+          if (recovered === 'running' || (interrupted && (recovered === 'Completed' || recovered === 'Cancelled'))) return
         } catch {
-          // Reconnect and conversation detail loading will recover persisted messages later.
+          if (interrupted && !receivedDone) {
+            conversation.status = 'Running'
+            conversation.connectionUnverified = true
+            return
+          }
         }
         if (options.selectedConversation.value?.conversationId === conversationId) {
           if (queueNotice) ElMessage.warning(queueNotice.detail)
@@ -467,7 +324,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       }
     } finally {
       if (streamedAssistant) delete streamedAssistant.executionStatus
-      contentQueue?.clear()
+      reducer?.dispose()
       options.streams.finish(requestId)
     }
   }

@@ -1,10 +1,10 @@
-import { ref, watch } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { taskPage } from '../features/chat/tasks'
 import { ApiError } from '../shared/api/http'
 
-export function useTaskBadge(identity: () => string | undefined, inCenter: () => boolean) {
+export function useTaskBadge(identity: () => string | undefined, inCenter: () => boolean, revision: Ref<number>) {
   const pending = ref(0)
-  watch([identity, inCenter], ([owner, open], previous, onCleanup) => {
+  watch([identity, inCenter, revision], ([owner, open], previous, onCleanup) => {
     if (!owner || previous?.[0] !== owner) pending.value = 0
     if (!owner || open) return
     const controller = new AbortController()

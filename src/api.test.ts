@@ -183,7 +183,7 @@ describe('workspace API', () => {
     controller.abort()
 
     await expect(nextEvent).rejects.toMatchObject({ name: 'AbortError' })
-    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+    expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
   })
 
   it('uploads chat files as multipart data', async () => {
@@ -551,12 +551,15 @@ describe('file catalog contracts', () => {
   it('pages metadata only and uses an explicit target for existing and new conversations', async () => {
     const calls = vi.fn().mockImplementation(async () => Response.json({ items: [], nextSkip: null }))
     vi.stubGlobal('fetch', calls)
-    const signal = new AbortController().signal
+    const controller = new AbortController()
+    const signal = controller.signal
     await fileCatalog.list('outputs', 'a & b', 20, signal)
     expect(calls).toHaveBeenCalledExactlyOnceWith(
       '/api/v1/agent/files/catalog?source=outputs&keyword=a+%26+b&skip=20&take=20',
-      expect.objectContaining({ signal }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
+    controller.abort()
+    expect(calls.mock.calls[0][1].signal.aborted).toBe(true)
     await fileCatalog.reference('file/1', 'b')
     await fileCatalog.reference('file/1')
     expect(calls.mock.calls[1][0]).toBe('/api/v1/agent/files/file%2F1/reference')
@@ -585,4 +588,17 @@ describe('file catalog contracts', () => {
     expect(calls.mock.calls[1][0]).toBe('/api/v1/agent/files/shares/share%2F1')
     expect(calls.mock.calls[1][1].method).toBe('DELETE')
   })
+})
+
+it('rejects stale responses even if the transport ignored session cancellation', async () => {
+  setSessionContext('first', 'tenant-1')
+  let release!: (value: Response) => void
+  const old = new Promise<Response>(resolve => { release = resolve })
+  const fetchMock = vi.fn((_url: string, _init: RequestInit) => old)
+  vi.stubGlobal('fetch', fetchMock)
+  const pending = agentsApi.listAgents()
+  setSessionContext('second', 'tenant-2')
+  expect(fetchMock.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+  release(Response.json([{ agentId: 'old' }]))
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
 })

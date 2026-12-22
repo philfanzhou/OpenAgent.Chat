@@ -21,16 +21,23 @@ export function mergeOptimisticUserMessages(
   optimistic: ConversationMessage[] = [],
 ): ConversationMessage[] {
   const merged = [...persisted]
-  for (const message of optimistic.filter(item => item.role === 'user')) {
-    const existing = merged.find(item =>
-      item.role === 'user'
-      && (item.messageId === message.messageId
-        || (item.sequence === message.sequence && item.content === message.content)))
+  const byId = new Map<string, ConversationMessage>()
+  const bySequence = new Map<number, ConversationMessage>()
+  function index(message: ConversationMessage) {
+    byId.set(message.messageId, message)
+    bySequence.set(message.sequence, message)
+  }
+  for (const message of persisted) if (message.role === 'user') index(message)
+  for (const message of optimistic) {
+    if (message.role !== 'user') continue
+    const sameSequence = bySequence.get(message.sequence)
+    const existing = byId.get(message.messageId) ?? (sameSequence?.content === message.content ? sameSequence : undefined)
     if (existing) {
       if (!existing.files?.length && message.files?.length) existing.files = message.files
       continue
     }
 
+    index(message)
     const insertAt = merged.findIndex(item => (item.sequence || 0) > (message.sequence || 0))
     if (insertAt < 0) merged.push(message)
     else merged.splice(insertAt, 0, message)
@@ -50,7 +57,7 @@ export function mergeConversationRecords(
     if (!existing) return summary
     existingById.delete(summary.conversationId)
     if (summary.version < existing.version || existing === summary) return existing
-    if (streamingConversationIds.has(summary.conversationId)) {
+    if (streamingConversationIds.has(summary.conversationId) || existing.connectionUnverified) {
       existing.tenantId = summary.tenantId
       existing.userId = summary.userId
       existing.agentId = summary.agentId || existing.agentId

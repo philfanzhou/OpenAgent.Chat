@@ -23,7 +23,7 @@ it('pauses missing task lists, retries after a center visit and resets for anoth
   const owner = ref<string | undefined>('tenant/one')
   const open = ref(false)
   const scope = effectScope()
-  const badge = scope.run(() => useTaskBadge(() => owner.value, () => open.value))!
+  const badge = scope.run(() => useTaskBadge(() => owner.value, () => open.value, ref(0)))!
   await vi.advanceTimersByTimeAsync(90_000)
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(fetch.mock.calls[0][1].headers.get('X-OpenAgent-Background')).toBe('1')
@@ -57,7 +57,7 @@ it('continues polling after a temporary failure and ignores a previous user’s 
   vi.stubGlobal('fetch', fetch)
   const owner = ref('tenant/one')
   const scope = effectScope()
-  const badge = scope.run(() => useTaskBadge(() => owner.value, () => false))!
+  const badge = scope.run(() => useTaskBadge(() => owner.value, () => false, ref(0)))!
   owner.value = 'tenant/two'
   await vi.advanceTimersByTimeAsync(30_000)
   expect(badge.value).toBe(4)

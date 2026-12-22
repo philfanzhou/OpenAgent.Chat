@@ -7,6 +7,13 @@ Vue 3 工作台与 ASP.NET Core 10 服务同源部署。生产镜像只运行 .N
 - [src/features](src/features) 按业务域组织 API、状态和界面。各域只依赖本域和 [shared](src/shared)，跨域协作由 [app](src/app) 组合或通过回调传入。依赖规则见 [边界测试](src/moduleBoundaries.test.ts)。
 - [浏览器请求](src/shared/api/http.ts) 访问同源服务。[服务入口](server/Program.cs) 处理登录路由，[OIDC 客户端](server/OidcClient.cs) 对接身份提供方，[会话管理](server/Sessions.cs) 保存凭据，[代理](server/RouterProxy.cs) 转发到 Router。
 
+## 工作台导航和状态
+
+- Vue Router 使用 Hash 路由。支持 `#/chat/:conversationId`、`#/files`、`#/tasks/:turnId?conversation=会话ID`、`#/settings/agents`、`#/settings/models`、`#/settings/mcp` 和 `#/diagnostics`。任务链接保留会话 ID，任务离开列表首页后仍可回读轮次。资源权限由服务端校验。
+- Pinia 的 [工作台状态](src/app/workspace.ts) 管理身份、Agent 列表、聊天选择和任务刷新。[授权目录](src/app/useWorkspaceCatalog.ts) 负责刷新模型和运行时。编辑器草稿留在各功能域，切换设置、取消或保存不主动切换聊天 Agent。MCP 与 Skill 的即时绑定操作独立生效，取消编辑不撤销已保存的绑定。
+- [流式控制器](src/features/chat/useChatStreaming.ts) 管理请求、重试和订阅。[事件处理](src/features/chat/turnReducer.ts) 更新当前轮次，[历史合并](src/features/chat/conversationReconciler.ts) 负责回读。已开始的轮次断流后，可恢复订阅。服务端确认仍在运行时禁止重复发送。步骤耗时只展示接口返回的值。
+- 任务中心和执行步骤依赖支持对应接口的 OpenAgent 版本。旧版本缺少任务接口时保留页面加载错误及重试入口。
+
 ## 本地开发
 
 使用 .NET 10 SDK、Node.js 22.14+ 和 package.json 指定的 pnpm。先准备一个可访问的 Development Router，然后运行
@@ -55,6 +62,8 @@ pnpm dev
 
 ```bash
 pnpm check       # .NET 集成测试、Vitest、vue-tsc 和 Vite 生产构建
+pnpm exec playwright install --only-shell chromium  # 首次运行浏览器验证前安装
+pnpm e2e         # 使用上一步 check 构建的 dist，模拟 API 和登录会话
 pnpm preview     # 从 .env.local 读取 SSO 配置，运行生产服务
 # 已通过环境变量配置时也可直接 pnpm start
 docker build -t openagent-chat:local .
