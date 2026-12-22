@@ -18,7 +18,7 @@ import MarkdownContent from '../../shared/presentation/MarkdownContent.vue'
 import ApprovalRequests from './ApprovalRequests.vue'
 import ReplyCard from './ReplyCard.vue'
 import type { ReplySource } from '../../shared/presentation/reply'
-import { pendingResult } from './turns'
+import { isLive, pendingResult } from './turns'
 import type { ConversationTurnDto, ToolApprovalDto } from '../../shared/contracts/wire'
 import PlanChecklist from './PlanChecklist.vue'
 
@@ -65,7 +65,7 @@ const messagesScrollbar = ref<MessagesScrollbar | null>(null)
 const stickToBottom = ref(true)
 const timelineRows = computed(() => props.timeline.rows)
 const attention = computed(() => props.turns?.filter(turn => turn.state === 'interrupted'
-  || (!['queued', 'running', 'waiting_approval'].includes(turn.state) && pendingResult(turn))) ?? [])
+  || (!isLive(turn) && pendingResult(turn))) ?? [])
 function usageLabel(item: ConversationMessage) {
   const usage = reportedUsage(item)
   if (!usage) {

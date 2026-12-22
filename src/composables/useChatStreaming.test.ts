@@ -564,6 +564,21 @@ describe('useChatStreaming', () => {
     expect(streaming.message.value).toBe('尚未发送的草稿')
   })
 
+  it.each(['unknown', 'pending'] as const)('blocks retry when the saved operation is %s', async state => {
+    const { streaming, selectedConversation } = await setup()
+    const failed = makeRecord([row({ sequence: 1, role: 'user', content: '创建工单' })], 'Failed')
+    selectedConversation.value = failed
+    vi.mocked(conversations.getConversation).mockResolvedValue({
+      ...failed, turns: [{ id: 't', state: 'failed', operations: [{ id: 'a', name: 'create', state }] }],
+    })
+
+    expect(streaming.canRetry.value).toBe(true)
+    await streaming.retry()
+    expect(api.streamChat).not.toHaveBeenCalled()
+    expect(selectedConversation.value?.turns?.[0]?.operations?.[0]?.state).toBe(state)
+    expect(streaming.canRetry.value).toBe(false)
+  })
+
   it('reattaches instead of resubmitting when a connection error hid a running turn', async () => {
     const { streaming, selectedConversation } = await setup()
     selectedConversation.value = makeRecord([

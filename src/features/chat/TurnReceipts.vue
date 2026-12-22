@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ConversationTurnDto } from '../../shared/contracts/wire'
+import { hasToolResult, isLive } from './turns'
 
 defineProps<{ turns: ConversationTurnDto[] }>()
 </script>
@@ -11,13 +12,12 @@ defineProps<{ turns: ConversationTurnDto[] }>()
       <ul v-if="turn.operations?.length">
         <li v-for="operation in turn.operations" :key="operation.id">
           <b>{{ operation.name }}</b> ·
-          <template v-if="operation.state === 'pending'">
-            {{ turn.state === 'running' ? '等待返回结果' : '结果待确认。请先到外部系统核对该操作。' }}
-          </template>
-          <template v-else>
+          <template v-if="hasToolResult(operation.state)">
             {{ operation.state === 'error' ? '工具返回错误' : '已完成' }}
             <pre v-if="operation.result">{{ operation.result }}</pre>
           </template>
+          <template v-else-if="operation.state === 'pending' && isLive(turn)">等待返回结果</template>
+          <template v-else>结果待确认。请先到外部系统核对该操作。</template>
         </li>
       </ul>
     </details>

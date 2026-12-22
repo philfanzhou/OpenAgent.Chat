@@ -3,7 +3,7 @@ import TurnReceipts from './TurnReceipts.vue'
 import { computed } from 'vue'
 import type { ExecutionTurn } from '../../shared/contracts/turns'
 import type { ConversationMessageDto } from '../../shared/contracts/wire'
-import { errorLabel, pendingResult, stateLabel, turnForMessage } from './turns'
+import { errorLabel, isLive, pendingResult, stateLabel, turnForMessage } from './turns'
 
 const props = defineProps<{ turn: ExecutionTurn; turns: ExecutionTurn[]; messages?: ConversationMessageDto[] }>()
 const artifacts = computed(() => props.messages?.filter(message => message.role === 'assistant'
@@ -33,7 +33,7 @@ const steps = computed(() => [...(props.turn.steps ?? [])].sort((a, b) => a.sequ
     </header>
     <div v-if="turn.input" class="question" :title="turn.input">{{ turn.input }}</div>
     <p v-if="turn.errorCode" role="alert">{{ errorLabel(turn.errorCode) }}</p>
-    <p v-if="pendingResult(turn)" role="status">有操作结果待确认，请核对外部状态，避免重复执行。</p>
+    <p v-if="!isLive(turn) && pendingResult(turn)" role="status">有操作结果待确认，请核对外部状态，避免重复执行。</p>
     <small v-if="turn.queueMilliseconds != null">排队 {{ formatDuration(turn.queueMilliseconds) }}</small>
     <ol v-if="steps.length" class="timeline" aria-label="执行步骤">
       <li v-for="(step, index) in steps" :key="step.kind + step.id" :class="step.state">

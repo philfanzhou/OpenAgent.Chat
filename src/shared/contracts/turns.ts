@@ -19,5 +19,5 @@ export interface ExecutionTurn {
   errorCode?: string | null
   queueMilliseconds?: number | null
   steps?: TurnStep[]
-  operations?: { id: string; name: string; state: 'pending' | 'completed' | 'error'; result?: string | null }[]
+  operations?: { id: string; name: string; state: 'pending' | 'unknown' | 'completed' | 'error'; result?: string | null }[]
 }
