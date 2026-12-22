@@ -80,7 +80,10 @@ let workspaceVersion = 0
 const workspaceLoading = ref(false)
 const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
 const conversationStreams = useConversationStreams()
-const { sidebarCollapsed, contextCollapsed, toggleSidebar, toggleContext, startSidebarResize, startContextResize } = usePanelLayout()
+const {
+  sidebarCollapsed, toggleSidebar, closeSidebarOverlay, startSidebarResize,
+  contextCollapsed, toggleContext, startContextResize,
+} = usePanelLayout()
 
 const ContextChat = defineAsyncComponent(() => import('./features/contexts/ContextChat.vue'))
 const contexts = useContexts()
@@ -284,6 +287,7 @@ const conversationFiles = computed(() => {
 })
 
 function openFiles(picking = false) {
+  closeSidebarOverlay()
   locating++
   pickingFile.value = picking
   openPage('files')
@@ -316,10 +320,12 @@ async function locateFile(item: CatalogItem) {
 
 
 function showChat() {
+  closeSidebarOverlay()
   locating++
   returnToChat()
 }
 function showTasks() {
+  closeSidebarOverlay()
   locating++
   openPage('tasks')
 }
@@ -571,10 +577,6 @@ onBeforeUnmount(() => {
       <ChatHeader :no-available-model="noAvailableModel" :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" allow-auto :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
         <template v-if="sidebarCollapsed" #leading>
           <button class="panel-toggle open-sidebar" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar"><WorkspaceIcon name="leftPanel" /></button>
-        </template>
-        <template v-if="sidebarCollapsed" #shortcuts>
-          <el-dropdown-item @click="showTasks">任务中心{{ pendingTasks ? ' · ' + pendingTasks : '' }}</el-dropdown-item>
-          <el-dropdown-item @click="openFiles()">文件中心</el-dropdown-item>
         </template>
         <template #trailing>
           <button class="panel-toggle open-details" :class="{ collapsed: contextCollapsed }" type="button"
