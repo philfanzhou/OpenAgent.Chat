@@ -98,12 +98,15 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     const conversationId = options.selectedConversation.value?.conversationId
     if (!conversationId) return
     const stream = options.streams.getByConversation(conversationId)
-    if (stream) stream.cancelReason = 'user'
+    if (!stream || stream.cancelReason) return
+    stream.cancelReason = 'user'
     try {
       await api.cancelChat(conversationId)
-      options.streams.cancelConversation(conversationId, 'user')
+      // The producer can finish and a new turn can start before this reply arrives.
+      options.streams.cancelRequest(stream.requestId, 'user')
     } catch (error) {
-      if (stream && !stream.controller.signal.aborted) stream.cancelReason = undefined
+      if (stream.controller.signal.aborted || !options.streams.getByRequest(stream.requestId)) return
+      stream.cancelReason = undefined
       options.notifyError(error)
     }
   }

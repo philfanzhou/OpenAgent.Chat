@@ -6,7 +6,7 @@ import type { ConversationRecord } from '../../shared/contracts/types'
 
 export function useConversationDirectory(
   conversations: Ref<ConversationRecord[]>,
-  merge: (items: ConversationRecord[]) => void,
+  merge: (items: ConversationRecord[]) => void | Promise<void>,
   remove: (id: string) => void,
   notifyError: (error: unknown) => void,
   api = defaultApi,
@@ -53,9 +53,9 @@ export function useConversationDirectory(
       }
       for (const item of page.items) items.set(item.conversationId, item)
       ids.value = Array.from(items.keys())
-      merge(Array.from(items.values()))
       next.value = page.next
       legacy.value = page.legacy
+      await merge(Array.from(items.values()))
     } catch (error) {
       if (id !== generation) return
       failed.value = true

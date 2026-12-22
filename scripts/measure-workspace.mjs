@@ -4,6 +4,7 @@ import { chromium } from 'playwright'
 const browser = await chromium.launch({ channel: 'chromium' })
 try {
   const timestamp = '2026-12-01T12:00:00Z'
+  const messageCount = Number(process.argv[3] || 600)
   const c = {
     conversationId: 'sample',
     title: 'Demo',
@@ -12,9 +13,10 @@ try {
     updatedAt: timestamp,
     lastMessageAt: timestamp,
     status: 'Completed',
-    messageCount: 600,
+    messageCount,
+    version: 1,
   }
-  const messages = Array.from({ length: 600 }, (_, i) => ({
+  const messages = Array.from({ length: messageCount }, (_, i) => ({
     messageId: 'm' + i,
     sequence: i + 1,
     timestamp,
@@ -35,8 +37,6 @@ try {
     await cdp.send('Network.enable')
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
     await page.addInitScript(() => {
-      localStorage.setItem('openagent.router.base-url', location.origin)
-      sessionStorage.setItem('openagent.auth.access-token', 'demo')
       sessionStorage.setItem('openagent.chat.selected-conversation-id', 'sample')
     })
     let req = [],
@@ -45,6 +45,9 @@ try {
       bytes += encodedDataLength
     })
     page.on('pageerror', (e) => console.log(e.message))
+    await page.route('**/auth/session', route => route.fulfill({
+      json: { authenticated: true, mode: 'Basic', csrf: 'sample-csrf' },
+    }))
     await page.route('**/api/**', async (r) => {
       const u = new URL(r.request().url()).pathname
       req.push(u)
@@ -60,7 +63,7 @@ try {
             : u.endsWith('/conversation-directory')
               ? { items: [c] }
             : u.endsWith('/models')
-              ? { models: [] }
+              ? { models: [{ id: 'model', name: 'Demo', modelId: 'sample', contextTokens: 128000 }] }
             : u.endsWith('/tasks')
               ? { items: [], pendingCount: 0 }
             : u.endsWith('conversations')
@@ -74,7 +77,7 @@ try {
     })
     try {
       await page.goto('http://127.0.0.1:' + process.argv[2], { waitUntil: 'domcontentloaded' })
-      await page.getByText('Message 599', { exact: false }).first().waitFor({ timeout: 12000 })
+      await page.getByText('Message ' + (messageCount - 1), { exact: false }).first().waitFor({ timeout: 12000 })
       const ms = await page.evaluate(() => performance.now())
       await page.waitForTimeout(1200)
       await cdp.send('HeapProfiler.collectGarbage')
