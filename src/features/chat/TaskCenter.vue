@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import ApprovalPreview from './ApprovalPreview.vue'
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { request, ApiError } from '../../shared/api/http'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
@@ -123,8 +124,13 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
         ElMessage.info('审批已结束，请刷新')
         return
       }
-      await ElMessageBox.confirm(approval.previewJson || '没有提供参数预览',
-        (action === 'approve' ? '批准执行 ' : '拒绝执行 ') + approval.toolName, { type: 'warning' })
+      const email = approval.toolName === 'send_email'
+      const label = (action === 'approve' ? '批准' : '拒绝') + (email ? '发送' : '执行')
+      await ElMessageBox.confirm(
+        h(ApprovalPreview, { toolName: approval.toolName, previewJson: approval.previewJson }),
+        label + (email ? '邮件' : ' ' + approval.toolName),
+        { confirmButtonText: label, cancelButtonText: '返回', customClass: 'approval-confirm' },
+      )
       if (!alive) return
       const result = await taskApproval(task, action)
       const state = typeof result.state === 'number' ? ['Pending', 'Approved', 'Denied', 'Timeout', 'Cancelled'][result.state] : result.state
@@ -197,6 +203,14 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
 </template>
 
 <style scoped>
+:global(.el-message-box.approval-confirm) {
+  --el-messagebox-width: min(540px, 92vw);
+  border-radius: var(--r-lg); padding: 18px;
+}
+:global(.approval-confirm .el-message-box__title) { font-size: 16px; font-weight: 600; }
+:global(.approval-confirm .el-message-box__message) { width: 100%; min-width: 0; }
+:global(.approval-confirm .el-message-box__content) { padding: 14px 0; border-block: 1px solid var(--border); }
+
 .task-center { margin: 0 auto; max-width: 900px; padding: clamp(14px, 3vw, 40px); color: var(--text); font-size: 14px }
 header, .filters, .task-row, .actions, footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
 .hint { color: var(--text-muted); font-size: 13px; }

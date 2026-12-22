@@ -28,6 +28,7 @@ const props = defineProps<{
   messages: ConversationMessage[]
   turns?: ConversationTurnDto[]
   approvals?: ToolApprovalDto[]
+  deciding?: ReadonlyMap<string, 'approve' | 'deny'>
   timeline: ConversationTimeline
   loading: boolean
   currentUser: CurrentUserContext | null
@@ -530,7 +531,7 @@ defineExpose({ scrollToBottom, locateMessage })
       {{ turn.state === 'interrupted' ? '执行中断' : '操作结果待确认' }} · {{ turn.input }}
       <span v-if="pendingResult(turn)">请先核对外部系统中的操作结果，避免重复执行。</span>
     </div>
-    <ApprovalRequests v-if="props.approvals?.length" :approvals="props.approvals" :turns="props.turns" @approve="emit('approve', $event)" @deny="emit('deny', $event)" />
+    <ApprovalRequests v-if="props.approvals?.length" :approvals="props.approvals" :deciding="props.deciding" :turns="props.turns" @approve="emit('approve', $event)" @deny="emit('deny', $event)" />
   </el-scrollbar>
 
   <FilePreviewDialog v-if="preview && conversationId" :key="preview.fileId" :file="preview"

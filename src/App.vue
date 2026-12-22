@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { SELECTED_CONVERSATION_KEY } from './shared/sessionStorageKeys'
-import { computed, h, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, shallowReactive, h, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useContexts } from './features/contexts/useContexts'
 import ContextBar from './features/contexts/ContextBar.vue'
 import { ElMessage } from 'element-plus'
@@ -390,11 +390,11 @@ function handleSend(): void {
 }
 
 // 审批卡片只渲染 + emit；决策调用由容器层执行（后端幂等：已终态直接返回既有记录）。
-const deciding = new Set<string>()
+const deciding = shallowReactive(new Map<string, 'approve' | 'deny'>())
 async function decideApproval(approval: ToolApprovalDto, decision: 'approve' | 'deny'): Promise<void> {
   const conversation = selectedConversation.value
   if (!conversation || approval.state !== 0 || deciding.has(approval.approvalId)) return
-  deciding.add(approval.approvalId)
+  deciding.set(approval.approvalId, decision)
   try {
     const updated = await conversationsApi.decideApproval(conversation.conversationId, approval.approvalId, decision)
     const index = conversation.approvals?.findIndex(item => item.approvalId === updated.approvalId) ?? -1
@@ -569,7 +569,7 @@ onBeforeUnmount(() => {
           <el-button v-if="selectedConversation?.branchSource" text :disabled="branchBusy" @click="returnToSource">
             {{ actionNames[selectedConversation.branchSource.operation] }} · 返回原消息 ↗
           </el-button>
-          <ChatMessages :can-branch="available" @branch="begin" @quote="reply = $event" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :timeline="timeline" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
+          <ChatMessages :can-branch="available" @branch="begin" @quote="reply = $event" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :timeline="timeline" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" :deciding="deciding" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="handleApprove" @deny="handleDeny" />
           <MessageComposer :missing-model="showModelWarning && noAvailableModel" :can-configure="currentUser?.canManageSettings"
             @dismiss-warning="showModelWarning = false" @configure-model="openSettings('llm')" :reply="reply" @cancel-reply="reply = undefined"
             @locate-reply="selectedConversation && chatMessagesRef?.locateMessage($event, selectedConversation.conversationId)"
