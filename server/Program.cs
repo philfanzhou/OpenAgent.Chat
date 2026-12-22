@@ -48,6 +48,7 @@ public static class ChatHost
         builder.Services.AddSingleton(config);
         builder.Services.AddSingleton<OidcClient>();
         builder.Services.AddSingleton<Sessions>();
+        builder.Services.AddHostedService<SessionCleanup>();
         builder.Services.AddSingleton<RouterProxy>();
         builder.Services.AddSingleton(_ => new HttpClient(new SocketsHttpHandler
         {
@@ -106,8 +107,10 @@ public static class ChatHost
     }
 }
 
-internal sealed record Settings(string Origin, string Router, bool Basic, string Issuer, string ClientId, string? Secret, string Scope)
+internal sealed record Settings(string Origin, string Router, bool Basic, string Issuer, string ClientId, string? Secret, string Scope, bool LogoutHint = false, bool RequireIssuer = false, bool AutoLogin = false)
 {
+    public string[] Providers { get; init; } = [];
+
     public static Settings Read(IConfiguration env, bool dev)
     {
         Uri Endpoint(string name, string? fallback = null)
@@ -133,6 +136,12 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
         if (!basic && (string.IsNullOrWhiteSpace(client) || !scope.Split(' ').Contains("openid")
             || issuer.Contains("/.well-known/"))) throw new InvalidOperationException("Invalid OIDC settings");
         return new(origin.GetLeftPart(UriPartial.Authority), router.AbsoluteUri.TrimEnd('/'), basic,
-            issuer, client, env["OPENAGENT_CHAT_OIDC_CLIENT_SECRET"], scope);
+            issuer, client, env["OPENAGENT_CHAT_OIDC_CLIENT_SECRET"], scope,
+            env.GetValue<bool>("OPENAGENT_CHAT_OIDC_LOGOUT_HINT"),
+            env.GetValue<bool>("OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER"),
+            !basic && env.GetValue<bool>("OPENAGENT_CHAT_OIDC_AUTO_LOGIN"))
+        {
+            Providers = basic ? [] : ContextProxy.Parse(env["OPENAGENT_CHAT_CONTEXT_PROVIDER"])
+        };
     }
 }

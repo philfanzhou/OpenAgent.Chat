@@ -3,25 +3,6 @@ import { prettyJsonText } from '../../shared/prettyJson'
 import { LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME, READ_SKILL_RESOURCE_TOOL_NAME } from '../../shared/skillToolNames'
 import type { LlmInteractionRecord } from '../../shared/contracts/types'
 
-// Default pagination window for collectAllInteractions.
-const DEFAULT_INTERACTION_PAGE_SIZE = 200
-const MAX_INTERACTION_PAGES = 50
-
-/** 分页拉取全量交互记录：按 (StartedAt, CallIndex) 升序，短页即止。 */
-export async function collectAllInteractions(
-  fetchPage: (skip: number, take: number) => Promise<LlmInteractionRecord[]>,
-  pageSize = DEFAULT_INTERACTION_PAGE_SIZE,
-  maxPages = MAX_INTERACTION_PAGES,
-): Promise<LlmInteractionRecord[]> {
-  const records: LlmInteractionRecord[] = []
-  for (let page = 0; page < maxPages; page += 1) {
-    const batch = await fetchPage(page * pageSize, pageSize)
-    records.push(...batch)
-    if (batch.length < pageSize) break
-  }
-  return records
-}
-
 export function interactionStatusLabel(status: number): string {
   if (status === 1) return '失败'
   if (status === 2) return '已取消'

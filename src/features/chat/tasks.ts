@@ -29,13 +29,13 @@ interface ChatTaskPage { items: ChatTask[]; nextCursor?: number; pendingCount: n
 interface Approval { approvalId: string; toolName: string; previewJson: string; state: string | number }
 const root = '/api/v1/agent'
 
-export async function taskPage(state: string, conversation: string, before: number | undefined, signal: AbortSignal, take = 25) {
+export async function taskPage(state: string, conversation: string, before: number | undefined, signal: AbortSignal, take = 25, background = false) {
   const params = new URLSearchParams({ take: String(take) })
   if (state) params.set('state', state)
   if (conversation) params.set('conversationId', conversation)
   if (before != null) params.set('before', String(before))
   try {
-    const page = await request<ChatTaskPage>(root + '/tasks?' + params, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) })
+    const page = await request<ChatTaskPage>(root + '/tasks?' + params, { headers: background ? { 'X-OpenAgent-Background': '1' } : undefined, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) })
     if (!Array.isArray(page?.items)) throw new Error('任务列表响应无效，请刷新后重试。')
     return page
   } catch (error) {

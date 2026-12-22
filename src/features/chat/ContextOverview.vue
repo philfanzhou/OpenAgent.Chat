@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ContextSummary, ConversationMessage } from '../../shared/contracts/types'
-import { buildCompactionDisplay, buildCompactionTokenDisplay, observed } from '../../shared/presentation/compactionPresentation'
+import { compactionStatusLabel, buildCompactionTokenDisplay, observed } from '../../shared/presentation/compactionPresentation'
 import { formatTokenCount } from '../../shared/presentation/tokenUsage'
 
 const props = defineProps<{ messages: ConversationMessage[]; summaries?: ContextSummary[]; selectedModel?: string }>()
@@ -41,7 +41,7 @@ const percent = computed(() => {
       <div><dt>当前选择</dt><dd>{{ selectedModel || 'Agent 默认' }}</dd></div>
     </dl>
     <template v-if="latest && change">
-      <p>最近压缩 · {{ buildCompactionDisplay(latest).status }} · {{ new Date(latest.lastCompressedAt).toLocaleString() }}</p>
+      <p>最近压缩 · {{ compactionStatusLabel(latest.status) }} · {{ new Date(latest.lastCompressedAt).toLocaleString() }}</p>
       <strong>{{ change.before == null ? '未知' : formatTokenCount(change.before) }} → {{ change.after == null ? '未知' : formatTokenCount(change.after) }}</strong>
       <small v-if="change.retainedPercent !== '—'"> · 保留 {{ change.retainedPercent }}</small>
     </template>

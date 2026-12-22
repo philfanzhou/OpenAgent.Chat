@@ -34,7 +34,7 @@ async function refresh(silent = false) {
   const current = listRequest = new AbortController()
   if (!silent) loading.value = true
   try {
-    const page = await taskPage(filter.value, conversation.value, cursors.value.at(-1), current.signal)
+    const page = await taskPage(filter.value, conversation.value, cursors.value.at(-1), current.signal, 25, silent)
     if (current.signal.aborted) return
     const previous = selected.value
     items.value = page.items
@@ -43,7 +43,7 @@ async function refresh(silent = false) {
     emit('pending', page.pendingCount)
     failure.value = ''
     if (opened.value && !selected.value) opened.value = ''
-    else if (needsFinalDetail(previous, selected.value)) reloadDetail()
+    else if (needsFinalDetail(previous, selected.value)) reloadDetail(silent)
   } catch (error) {
     if (current.signal.aborted) return
     if (error instanceof ApiError && error.status === 404) {
@@ -58,7 +58,7 @@ async function refresh(silent = false) {
   }
 }
 
-async function loadDetail() {
+async function loadDetail(background: boolean) {
   detailRequest?.abort()
   detailRequest = undefined
   const task = selected.value
@@ -66,7 +66,7 @@ async function loadDetail() {
   const current = detailRequest = new AbortController()
   try {
     const result = await request<ConversationRecordDto>('/api/v1/agent/conversations/' + encodeURIComponent(task.conversationId),
-      { signal: AbortSignal.any([current.signal, AbortSignal.timeout(15000)]) })
+      { headers: background ? { 'X-OpenAgent-Background': '1' } : undefined, signal: AbortSignal.any([current.signal, AbortSignal.timeout(15000)]) })
     if (current.signal.aborted || task.turnId !== opened.value) return
     const snapshot = result.turns?.find(item => item.id === task.turnId)
     if (snapshot && !isActiveTask(task.state) && isActiveTask(snapshot.state)) {
@@ -83,12 +83,12 @@ async function loadDetail() {
   }
 }
 
-function reloadDetail() {
+function reloadDetail(background = false) {
   detail.value = undefined
   detailError.value = ''
-  void loadDetail()
+  void loadDetail(background)
 }
-watch(opened, reloadDetail)
+watch(opened, () => reloadDetail())
 watch([filter, conversation], () => { cursors.value = [] })
 watch([filter, conversation, () => cursors.value.length], () => {
   items.value = []
@@ -180,9 +180,9 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
         </div>
       </div>
       <div v-if="opened === task.turnId" class="detail">
-        <p v-if="detailError">{{ detailError }} <el-button size="small" @click="loadDetail">重试</el-button></p>
+        <p v-if="detailError">{{ detailError }} <el-button size="small" @click="loadDetail(false)">重试</el-button></p>
         <template v-else-if="turn">
-          <el-button v-if="task.canStop" text size="small" @click="loadDetail">刷新步骤</el-button>
+          <el-button v-if="task.canStop" text size="small" @click="loadDetail(false)">刷新步骤</el-button>
           <TurnDetail :turn="turn" :turns="detail?.turns || []" :messages="detail?.messages" />
         </template>
         <p v-else>正在读取执行过程…</p>

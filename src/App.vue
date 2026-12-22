@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { SELECTED_CONVERSATION_KEY } from './shared/sessionStorageKeys'
 import { computed, h, getCurrentInstance, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { useContexts } from './features/contexts/useContexts'
+import ContextBar from './features/contexts/ContextBar.vue'
 import { ElMessage } from 'element-plus'
 import { useWorkspaceCatalog } from './app/useWorkspaceCatalog'
 import { api as conversationsApi } from './features/conversations/api'
@@ -74,11 +77,42 @@ let workspaceVersion = 0
 const workspaceLoading = ref(false)
 const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
 const conversationStreams = useConversationStreams()
-const { sidebarCollapsed, contextCollapsed, toggleSidebar, toggleContext, startSidebarResize, startContextResize } = usePanelLayout()
+const {
+  sidebarCollapsed, toggleSidebar, closeSidebarOverlay, startSidebarResize,
+  contextCollapsed, toggleContext, startContextResize,
+} = usePanelLayout()
+
+const ContextChat = defineAsyncComponent(() => import('./features/contexts/ContextChat.vue'))
+const contexts = useContexts()
+const { active: context, selection, pending: contextLoading } = contexts
+const showContexts = computed(() => authView.value === 'workspace' && !!authSession.value?.contextProviders)
+
+const currentThread = ref('')
+async function initializeWorkspace(resume?: { selection: string, thread: string }) {
+  currentThread.value = resume?.thread ?? ''
+  await contexts.initialize(authSession.value?.contextProviders, resume?.selection)
+  if (selection.value !== resume?.selection) currentThread.value = ''
+  if (!selection.value && authView.value === 'workspace') {
+    if (resume && !resume.selection && /^[a-zA-Z0-9_-]{1,128}$/.test(resume.thread))
+      sessionStorage.setItem(SELECTED_CONVERSATION_KEY, resume.thread)
+    await loadWorkspace()
+  }
+}
+
+async function selectWorkspace(key: string) {
+  if (key === selection.value) return
+  if (!selection.value) {
+    void Promise.allSettled(conversationStreams.cancelAll('unload'))
+    resetPersonal()
+  }
+  await contexts.choose(key)
+  if (!selection.value && authView.value === 'workspace') await loadWorkspace()
+}
 
 const authentication = useAuthentication({
   currentUser,
-  loadWorkspace: () => loadWorkspace(),
+  snapshot: () => ({ selection: selection.value, thread: selection.value ? currentThread.value : selectedConversation.value?.conversationId ?? '' }),
+  loadWorkspace: initializeWorkspace,
   resetWorkspace: () => resetWorkspace(),
   cancelStreams: async reason => {
     await Promise.allSettled(conversationStreams.cancelAll(reason))
@@ -262,6 +296,7 @@ const conversationFiles = computed(() => {
 })
 
 function openFiles(picking = false) {
+  closeSidebarOverlay()
   locating++
   pickingFile.value = picking
   openPage('files')
@@ -294,10 +329,12 @@ async function locateFile(item: CatalogItem) {
 
 
 function showChat() {
+  closeSidebarOverlay()
   locating++
   returnToChat()
 }
 function showTasks() {
+  closeSidebarOverlay()
   locating++
   openPage('tasks')
 }
@@ -428,11 +465,18 @@ function newConversation(): void {
 }
 
 function resetWorkspace(): void {
+  contexts.clear()
+  currentUser.value = null
+  resetPersonal()
+}
+
+function resetPersonal(): void {
   showChat()
   workspaceVersion++
   workspaceLoading.value = false
-  currentUser.value = null
   selectedAgentId.value = AUTO_AGENT_ID
+  showSettings.value = false
+  pending.value = undefined
   selectedLlmProfileId.value = ''
   selectedRuntimeId.value = ''
   resetConversations()
@@ -486,9 +530,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <ContextBar v-if="showContexts" :items="contexts.items.value" :selected="selection" :preferred="contexts.preferred.value"
+    :busy="contextLoading" :offline="contexts.unavailable.value" @select="selectWorkspace" @refresh="contexts.refresh" @logout="logout" />
   <LoginPage v-if="authView === 'login'" :auth-session="authSession" :loading="authLoading" :error="authError" :reason="authReason" @basic-login="loginWithPassword" @oidc-login="loginWithOidc" @retry="detectAuthentication" />
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
+  <main v-else-if="contextLoading || (selection && !context)" class="context-state" role="status">
+    {{ contextLoading ? '正在加载工作区…' : '请在上方选择可用工作区，或返回来源应用重新登录。' }}
+  </main>
+  <ContextChat v-else-if="context" :key="selection" :workspace="context" v-model:thread="currentThread" @expired="contexts.expired" />
   <el-container v-else class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
       :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change" @retry-failed="directory.retryFailed"
@@ -504,10 +554,6 @@ onBeforeUnmount(() => {
       <ChatHeader :no-available-model="noAvailableModel" :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" allow-auto :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="handleAgentChange" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
         <template v-if="sidebarCollapsed" #leading>
           <button class="panel-toggle open-sidebar" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar"><WorkspaceIcon name="leftPanel" /></button>
-        </template>
-        <template v-if="sidebarCollapsed" #shortcuts>
-          <el-dropdown-item @click="showTasks">任务中心{{ pendingTasks ? ' · ' + pendingTasks : '' }}</el-dropdown-item>
-          <el-dropdown-item @click="openFiles()">文件中心</el-dropdown-item>
         </template>
         <template #trailing>
           <button class="panel-toggle open-details" :class="{ collapsed: contextCollapsed }" type="button"
@@ -583,7 +629,7 @@ onBeforeUnmount(() => {
             <section><span class="context-label">当前账号</span><dl><div><dt>用户名</dt><dd>{{ currentUser?.username || '未设置' }}</dd></div><div><dt>邮箱</dt><dd :title="currentUser?.email">{{ currentUser?.email || '未设置' }}</dd></div><div><dt>ID</dt><dd :title="currentUser?.userId">{{ currentUser?.userId || 'Guest' }}</dd></div><div><dt>租户</dt><dd>{{ currentUser?.tenantId || '—' }}</dd></div><div><dt>Chat 服务端</dt><dd :title="endpoint">{{ endpoint }}</dd></div></dl></section>
             <section><span class="context-label">当前会话</span><dl><div><dt>消息</dt><dd>{{ visibleMessageCount }}</dd></div><div><dt>状态</dt><dd>{{ conversationStatusText }}</dd></div><div><dt>ID</dt><dd class="conversation-id" :title="selectedConversation?.conversationId">{{ selectedConversation?.conversationId || '尚未创建' }}</dd></div></dl>
             </section>
-            <section class="inspector-actions"><span class="context-label">操作</span><div class="inspector-action-grid"><el-button class="inspector-action" size="small" @click="openSettings('health')"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 4 10 2-5h6" /></svg></span><span>健康检查</span></el-button><el-button class="inspector-action" size="small" :disabled="!selectedConversation" :title="selectedConversation ? '查看本次会话的全部 LLM 交互记录' : '发送首条消息创建会话后可用'" @click="showInteractionDebug = true"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7" /></svg></span><span>会话记录</span></el-button></div></section>
+            <section class="inspector-actions"><span class="context-label">操作</span><div class="inspector-action-grid"><el-button class="inspector-action" size="small" @click="openSettings('health')"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 4 10 2-5h6" /></svg></span><span>健康检查</span></el-button><el-button class="inspector-action" size="small" :disabled="!selectedConversation" :title="selectedConversation ? '查看本会话已保存的历史模型交互记录' : '发送首条消息创建会话后可用'" @click="showInteractionDebug = true"><span class="inspector-action-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7" /></svg></span><span>会话记录</span></el-button></div></section>
           </template>
           <div class="context-resize" @pointerdown="startContextResize" />
         </aside>
@@ -615,6 +661,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.context-state { padding: 20vh 20px; text-align: center; color: var(--text-muted); }
+.context-bar + .app-shell :deep(.sidebar), .context-bar + .app-shell :deep(.main-panel) { height: 100%; }
+.context-bar + .app-shell { height: calc(100dvh - 48px); }
 .inspector-tabs { flex: 1; display: flex; gap: clamp(4px, 4cqi, 12px); white-space: nowrap; }
 .context-panel { container-type: inline-size; }
 @container (max-width: 212px) {

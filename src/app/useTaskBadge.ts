@@ -11,7 +11,7 @@ export function useTaskBadge(identity: () => string | undefined, inCenter: () =>
     async function refresh() {
       if (document.hidden) return
       try {
-        const page = await taskPage('waiting_approval', '', undefined, controller.signal, 1)
+        const page = await taskPage('waiting_approval', '', undefined, controller.signal, 1, true)
         if (!controller.signal.aborted) pending.value = page.pendingCount || 0
       } catch (error) {
         if (controller.signal.aborted) return

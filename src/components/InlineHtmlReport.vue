@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { api } from '../features/files/api'
+import { useInlinePreview } from '../features/files/useInlinePreview'
 import { INLINE_HTML_DEFAULT_HEIGHT, parseInlineHtmlHeight } from '../shared/presentation/inlineHtml'
 import type { MessageFile } from '../shared/contracts/types'
 
@@ -17,27 +17,8 @@ const props = defineProps<{
 const emit = defineEmits<{ download: [file: MessageFile] }>()
 
 const frame = ref<HTMLIFrameElement | null>(null)
-const url = ref(props.file.previewUrl || '')
-const failed = ref(false)
+const { url, failed, openInNewTab } = useInlinePreview(props)
 const height = ref(INLINE_HTML_DEFAULT_HEIGHT)
-
-function load(): void {
-  const fileId = props.file.fileId
-  if (url.value || failed.value || !fileId || !props.conversationId) return
-  void api.loadFilePreview(fileId, props.conversationId)
-    .then((blobUrl) => { url.value = blobUrl })
-    .catch(() => { failed.value = true })
-}
-
-// 首次渲染即触发加载；无 fileId/会话时保持失败态而不是空白。
-if (!url.value) {
-  if (props.file.fileId && props.conversationId) load()
-  else failed.value = true
-}
-
-function openInNewTab(): void {
-  if (url.value) window.open(url.value, '_blank', 'noopener')
-}
 
 function onMessage(event: MessageEvent): void {
   if (!frame.value || frame.value.contentWindow !== event.source) return
@@ -46,10 +27,7 @@ function onMessage(event: MessageEvent): void {
 }
 
 onMounted(() => window.addEventListener('message', onMessage))
-onBeforeUnmount(() => {
-  window.removeEventListener('message', onMessage)
-  if (url.value && !props.file.previewUrl) URL.revokeObjectURL(url.value)
-})
+onBeforeUnmount(() => window.removeEventListener('message', onMessage))
 </script>
 
 <template>

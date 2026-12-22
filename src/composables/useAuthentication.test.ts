@@ -38,6 +38,53 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('server authentication', () => {
+  it('tries silent login once and stops on the provider return', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ ...config, autoLogin: true }))
+      .mockResolvedValueOnce(Response.json({ url: 'https://sso.example/authorize' }))
+      .mockResolvedValueOnce(Response.json({ ...config, autoLogin: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    await authentication().state.initializeAuthentication()
+    expect(fetchMock.mock.calls[1][0]).toBe('/auth/login?silent=1')
+    window.location.search = '?silentDone=1'
+    const { state } = authentication()
+    await state.initializeAuthentication()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(state.authView.value).toBe('login')
+  })
+
+  it.each([[true, 2], [false, 2], [true, undefined]] as const)('coalesces workspace 401s with autoLogin=%s and providers=%s', async (allowed, contextProviders) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...session, autoLogin: true, monitorSession: true, contextProviders }))
+      .mockResolvedValueOnce(Response.json(user))
+      .mockResolvedValueOnce(Response.json({ ...config, autoLogin: allowed }))
+      .mockResolvedValueOnce(Response.json({ url: 'https://sso.example/authorize' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { state } = authentication()
+    await state.initializeAuthentication()
+    for (let i = 0; i < 3; i++)
+      window.dispatchEvent(new CustomEvent(AUTH_FAILURE_EVENT, { detail: { status: 401 } }))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(allowed ? 4 : 3))
+    if (allowed) expect(fetchMock.mock.calls[3][0]).toBe('/auth/login?silent=1')
+    else await vi.waitFor(() => expect(state.authView.value).toBe('login'))
+    state.disposeAuthentication()
+  })
+
+  it.each(['admin', 'other'])('restores only verified matching workspace owners (%s)', async userId => {
+    const snapshot = { selection: '0.item.revision', thread: 'conversation-1' }
+    sessionStorage.setItem('openagent.login.return', '#/workspace')
+    sessionStorage.setItem('openagent.login.recovery', JSON.stringify({
+      owner: JSON.stringify(['tenant-1', 'admin']), snapshot, at: Date.now(),
+    }))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ ...session, contextProviders: 2 }))
+      .mockResolvedValueOnce(Response.json({ ...user, userId })))
+    const { state, options } = authentication()
+    await state.initializeAuthentication()
+    if (userId === 'admin') expect(options.loadWorkspace).toHaveBeenCalledWith(snapshot)
+    else expect(options.loadWorkspace).toHaveBeenCalledWith()
+    expect(sessionStorage.getItem('openagent.login.recovery')).toBeNull()
+    state.disposeAuthentication()
+  })
+
   it('starts SSO via the server', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(config))
       .mockResolvedValueOnce(Response.json({ url: 'https://sso.example/authorize' }))
