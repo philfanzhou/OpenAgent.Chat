@@ -2,12 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import * as http from '../shared/api/http'
+import { api as authApi } from '../features/auth/api'
 import { api as agentsApi } from '../features/agents/api'
 import { api as mcpApi } from '../features/mcp/api'
 import { api as modelsApi } from '../features/models/api'
 import { api as ragApi } from '../features/rag/api'
 import { api as skillsApi } from '../features/skills/api'
-import type { AgentConfigEntity, AgentSummary, RagInstanceConfig } from '../shared/contracts/types'
+import type { CurrentUserContext, AgentConfigEntity, AgentSummary, RagInstanceConfig } from '../shared/contracts/types'
 import { useSettings } from './useSettings'
 
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
@@ -15,6 +16,7 @@ vi.mock('../shared/api/http', async importOriginal => ({ ...await importOriginal
 
 function settings() {
   const options = {
+    currentUser: ref<CurrentUserContext | null>(null), onAgentFallback: vi.fn(),
     agents: ref<AgentSummary[]>([]), selectedAgentId: ref('agent-1'), selectedLlmProfileId: ref(''),
     notifyError: vi.fn(),
   }
@@ -44,6 +46,35 @@ const ragInstance: RagInstanceConfig = { id: 'rag-1', name: 'K', enabled: true, 
 beforeEach(() => vi.restoreAllMocks())
 
 describe('settings composition', () => {
+  const user = { tenantId: 'tenant-1', userId: 'u', roles: [], groups: [], audience: [], isAuthenticated: true }
+
+  it('reloads the authorized catalog even if settings close before the identity response', async () => {
+    const { state, options } = settings()
+    options.currentUser.value = user
+    state.showSettings.value = true
+    vi.spyOn(authApi, 'getCurrentUser').mockResolvedValue(user)
+    const list = vi.spyOn(agentsApi, 'listAgents').mockResolvedValue([])
+    const pending = state.refreshPermissions(true)
+    state.showSettings.value = false
+    await pending
+    expect(list).toHaveBeenCalledOnce()
+    expect(options.onAgentFallback).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a forced reload across another permission check but discards it on workspace reset', async () => {
+    const { state, options } = settings()
+    options.currentUser.value = user
+    vi.spyOn(authApi, 'getCurrentUser').mockResolvedValue(user)
+    const list = vi.spyOn(agentsApi, 'listAgents').mockResolvedValue([])
+    await Promise.all([state.refreshPermissions(true), state.refreshPermissions()])
+    expect(list).toHaveBeenCalledOnce()
+    const pending = state.refreshPermissions(true)
+    state.resetSettings()
+    await pending
+    await state.refreshPermissions()
+    expect(list).toHaveBeenCalledOnce()
+  })
+
   it('clears previously visible resources when role policies change', async () => {
     const { state, options } = settings()
     state.config.value = agentConfig()
@@ -233,7 +264,7 @@ describe('settings composition', () => {
     expect(state.config.value).toBeNull()
   })
 
-  it('switches to another Agent before loading its config for an inline edit', async () => {
+  it('loads another Agent for inline editing without changing the chat', async () => {
     const { state, options } = settings()
     stubCatalogs()
     vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig('agent-2'))
@@ -288,17 +319,54 @@ describe('workspace boundaries', () => {
     expect(options.selectedLlmProfileId.value).toBe('chat-model')
   })
 
-  it('discards old agents after a permission refresh', async () => {
+})
+
+describe('settings and chat selection are independent', () => {
+  it('discards a new draft and edits a different agent without switching the chat', async () => {
     const { state, options } = settings()
+    stubCatalogs()
+    await state.createAgent()
+    expect(state.config.value?.agentId).not.toBe('agent-1')
+    state.showAgentEditor.value = false
+    expect(state.config.value).toBeNull()
+    expect(options.selectedAgentId.value).toBe('agent-1')
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig('agent-2'))
+    vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(agentConfig('agent-2'))
+    await state.editAgent('agent-2')
+    expect(state.config.value?.agentId).toBe('agent-2')
+    expect(options.selectedAgentId.value).toBe('agent-1')
+    await state.saveConfig()
+    expect(options.selectedAgentId.value).toBe('agent-1')
+  })
+
+  it('ignores a delayed Agent list after refreshing permissions', async () => {
+    const { state, options } = settings()
+    const summary = { tenantId: 't', agentId: 'agent-1', status: 2, name: 'current', currentVersion: '', description: '' }
     let release!: () => void
-    const gate = new Promise<void>(resolve => { release = resolve })
-    vi.spyOn(agentsApi, 'listAgents')
-      .mockImplementationOnce(async () => { await gate; return [{ ...agentConfig(), tenantId: 'tenant-1' }] })
-      .mockResolvedValueOnce([])
-    const slow = state.refreshAgents(false)
+    const wait = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(agentsApi, 'listAgents').mockImplementationOnce(async () => {
+      await wait
+      return [{ ...summary, name: 'old' }]
+    }).mockResolvedValue([summary])
+    const pending = state.refreshAgents(false)
     await state.refreshAccess()
+    expect(state.refreshingAgents.value).toBe(false)
     release()
-    await slow
-    expect(options.agents.value).toEqual([])
+    await pending
+    expect(options.agents.value).toEqual([summary])
+  })
+
+  it('does not restore a late model list or a late save after resetting the workspace', async () => {
+    const { state, options } = settings()
+    const profile = { ...state.llmDraft.value, id: 'm', name: 'model', endpoint: 'https://example.org', modelId: 'm' }
+    vi.spyOn(modelsApi, 'listLlmProfiles').mockResolvedValue([profile])
+    vi.spyOn(modelsApi, 'saveLlmProfile').mockResolvedValue(profile)
+    state.llmDraft.value = profile
+    const pending = Promise.all([state.loadLlmProfiles(), state.saveLlm()])
+    state.resetSettings()
+    await pending
+    expect(state.llmProfiles.value).toEqual([])
+    expect(state.selectedLlmIndex.value).toBe(-1)
+    expect(options.selectedLlmProfileId.value).toBe('')
   })
 })

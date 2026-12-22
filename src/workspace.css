@@ -338,15 +338,15 @@ html[data-theme='dark'] .identity-button:hover { background: #2f2f2f; }
 .topbar-actions { display: flex; gap: 8px; align-items: center; flex: none; }
 .topbar-actions .agent-select { width: clamp(150px, 18cqi, 248px); min-width: 0; }
 .topbar-actions .el-button { margin-left: 0; flex-shrink: 0; }
+.topbar-actions .runtime-select { width: clamp(110px, 13cqi, 160px); }
 @container header (max-width: 950px) {
-  .topbar-actions .secondary-action { display: none; }
-  .topbar-actions .el-dropdown { display: inline-flex; }
-  .topbar-actions .agent-select { width: clamp(130px, 25cqi, 210px); }
+  .topbar-kicker { display: none; }
+  .topbar-actions .agent-select { width: clamp(110px, 18cqi, 170px); }
   .topbar-actions .connection-pill { font-size: 0; padding: 0; gap: 0; border: none; background: transparent; }
 }
 @container header (max-width: 620px) {
   .topbar-copy { display: none; }
-  .topbar-actions { width: 100%; gap: 6px; }
+  .topbar-actions { min-width: 0; flex: 1; gap: 6px; }
   .topbar-actions .agent-select { flex: 1 1 0; }
 }
 @container header (max-width: 430px) {
@@ -1202,12 +1202,12 @@ html[data-theme='dark'] .context-panel { background: var(--bg-sink); }
 }
 
 @media (max-width: 640px) {
-  :root { --workspace-sidebar: 0px !important; }
-  .sidebar { display: none; }
+  .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 10; }
+  .sidebar-resize { display: none; }
   .main-panel { width: 100%; }
   .topbar-copy { display: none; }
-  .topbar-actions { width: 100%; }
-  .topbar-actions .agent-select { min-width: 0; flex: 1; }
+  .topbar-actions { flex: 1; min-width: 0; }
+
   .route-strip { padding: 0 10px; }
   .settings-tabs > .el-tabs__header { width: 112px; }
   .settings-section { padding: 16px 12px 28px; }

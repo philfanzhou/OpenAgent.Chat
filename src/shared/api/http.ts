@@ -45,7 +45,7 @@ export async function send(url: string, init: RequestInit = {}, timeoutMs = defa
   try {
     const response = await fetch(url, { ...init, credentials: 'same-origin', redirect: 'error', headers: headers(init.headers), signal: AbortSignal.any([owner, signal ?? controller!.signal]) })
     owner.throwIfAborted()
-    if (!response.ok) throw await readError(response, owner)
+    if (!response.ok) throw await readError(response, owner, new Headers(init.headers).get('X-OpenAgent-Background') !== '1')
     return response
   } catch (error) {
     if (!owner.aborted && controller && error instanceof DOMException && error.name === 'AbortError') {
@@ -95,11 +95,11 @@ function notifyAuthenticationFailure(status: number): void {
   }
 }
 
-async function readError(response: Response, owner: AbortSignal): Promise<ApiError> {
+async function readError(response: Response, owner: AbortSignal, notify: boolean): Promise<ApiError> {
   const fallback = `${response.status} ${response.statusText || '请求失败'}`
   const raw = await response.text()
   owner.throwIfAborted()
-  notifyAuthenticationFailure(response.status)
+  if (notify) notifyAuthenticationFailure(response.status)
   if (!raw.trim()) return new ApiError(fallback, response.status)
 
   try {

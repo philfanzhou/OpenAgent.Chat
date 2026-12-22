@@ -1,4 +1,4 @@
-import type { Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 
 /** A reset or a newer request invalidates both the result and any pending picker action. */
 export function createCatalogLoader<T>(
@@ -7,9 +7,11 @@ export function createCatalogLoader<T>(
   notifyError: (error: unknown) => void,
 ) {
   let sequence = 0
+  const loading = ref(false)
 
   async function load(onLoaded?: () => void): Promise<boolean> {
     const request = ++sequence
+    loading.value = true
     try {
       const result = await fetchItems()
       if (request !== sequence) return false
@@ -19,13 +21,16 @@ export function createCatalogLoader<T>(
     } catch (error) {
       if (request === sequence) notifyError(error)
       return false
+    } finally {
+      if (request === sequence) loading.value = false
     }
   }
 
   function reset(): void {
     sequence++
+    loading.value = false
     items.value = []
   }
 
-  return { load, reset }
+  return { load, reset, loading }
 }

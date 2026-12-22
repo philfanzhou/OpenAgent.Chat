@@ -4,19 +4,20 @@ import { ElMessage, ElTooltip } from 'element-plus'
 import { computed, inject, shallowRef, onMounted, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { around, extend, locateRow } from './messageWindow'
 import { chatFilePreview } from './filePreview'
-import { buildCompactionDisplay, buildCompactionTokenDisplay } from '../../shared/presentation/compactionPresentation'
+import CompactionMessage from './CompactionMessage.vue'
 import { isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
 import { partitionAssistantFiles } from '../../shared/presentation/inlineHtml'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
-import { buildConversationTimeline, fileLabel, formatFileSize } from './messagePresentation'
+import { fileLabel, formatFileSize } from './messagePresentation'
 import MessageProcess from './MessageProcess.vue'
 import { formatContextUsage, reportedUsage, formatTokenBreakdown, formatTokenCount, formatTokenUsage } from '../../shared/presentation/tokenUsage'
 import type { BranchOperation } from '../../shared/contracts/wire'
-import type { ContextSummary, ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity } from '../../shared/contracts/types'
+import type { ConversationMessage, CurrentUserContext, MessageFile, ProcessActivity } from '../../shared/contracts/types'
+import type { ConversationTimeline } from './useConversationTimeline'
 import MarkdownContent from '../../shared/presentation/MarkdownContent.vue'
 import ApprovalRequests from './ApprovalRequests.vue'
 import ReplyCard from './ReplyCard.vue'
-import { resolveReplies, type ReplySource } from '../../shared/presentation/reply'
+import type { ReplySource } from '../../shared/presentation/reply'
 import { pendingResult } from './turns'
 import type { ConversationTurnDto, ToolApprovalDto } from '../../shared/contracts/wire'
 import PlanChecklist from './PlanChecklist.vue'
@@ -27,7 +28,8 @@ const props = defineProps<{
   messages: ConversationMessage[]
   turns?: ConversationTurnDto[]
   approvals?: ToolApprovalDto[]
-  contextSummaries?: ContextSummary[]
+  deciding?: ReadonlyMap<string, 'approve' | 'deny'>
+  timeline: ConversationTimeline
   loading: boolean
   currentUser: CurrentUserContext | null
   streaming: boolean
@@ -61,22 +63,7 @@ interface MessagesScrollbar {
 const BOTTOM_STICK_THRESHOLD = 48
 const messagesScrollbar = ref<MessagesScrollbar | null>(null)
 const stickToBottom = ref(true)
-const timelineItems = computed(() => buildConversationTimeline(
-  props.messages,
-  [...new Map(props.contextSummaries?.map(item => [item.compressionId, item])).values()],
-  props.streaming,
-))
-type MessageRow = ConversationMessage & {
-  timelineKind: 'message'
-  attachments?: ReturnType<typeof partitionAssistantFiles<MessageFile>>
-}
-type TimelineRow =
-  | MessageRow
-  | { timelineKind: 'summary'; messageId: string; role: 'summary'; timestamp: string; contextSummary: ContextSummary }
-const timelineRows = computed(() => timelineItems.value.map(item => item.kind === 'message'
-  ? { timelineKind: 'message' as const, messageId: item.message.messageId, role: item.message.role,
-      branchAnchorId: item.message.branchAnchorId, sequence: item.message.sequence }
-  : { timelineKind: 'summary' as const, messageId: `context-summary-${item.summary.compressionId}`, role: 'summary' }))
+const timelineRows = computed(() => props.timeline.rows)
 const attention = computed(() => props.turns?.filter(turn => turn.state === 'interrupted'
   || (!['queued', 'running', 'waiting_approval'].includes(turn.state) && pendingResult(turn))) ?? [])
 function usageLabel(item: ConversationMessage) {
@@ -87,11 +74,8 @@ function usageLabel(item: ConversationMessage) {
   }
   return formatTokenCount(usage.totalTokens || usage.promptTokens + usage.completionTokens) + ' tokens'
 }
-const displayMessages = computed(() => timelineItems.value.flatMap(item => item.kind === 'message' ? [item.message] : []))
-const messageCount = computed(() => displayMessages.value.filter(row => row.role === 'assistant' || row.role === 'user').length)
-// No subsequent message can reference the active assistant.
-const replies = computed(() => resolveReplies(props.streaming && displayMessages.value.at(-1)?.role === 'assistant'
-  ? displayMessages.value.slice(0, -1) : displayMessages.value))
+const displayMessages = computed(() => props.timeline.displayMessages)
+const replies = computed(() => props.timeline.replies)
 function bodyOf(item: ConversationMessage) {
   return replies.value.get(item.messageId)?.body ?? item.content
 }
@@ -163,19 +147,6 @@ function formatTimestamp(value: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-function compactionTokenText(summary: ContextSummary, side: 'before' | 'after'): string {
-  const count = buildCompactionTokenDisplay(summary)[side]
-  return count == null ? '—' : `${formatTokenCount(count)} tokens`
-}
-
-function compactionTitle(summary: ContextSummary): string {
-  return summary.status === 'Succeeded' ? '上下文已压缩' : '上下文压缩'
-}
-
-function compactionStatusClass(summary: ContextSummary): string {
-  return `is-${summary.status.toLowerCase()}`
-}
-
 const preview = shallowRef<MessageFile>()
 const previewMessageId = ref('')
 const images = shallowRef(new AbortController())
@@ -232,20 +203,13 @@ async function copyTraceId(traceId: string): Promise<void> {
 }
 
 const range = ref(around(0))
-const visibleRows = computed<TimelineRow[]>(() => timelineItems.value.slice(range.value.start, range.value.end).map(item => item.kind === 'message'
-  ? {
-      ...item.message,
-      timelineKind: 'message',
-      attachments: item.message.role === 'assistant' && item.message.files?.length
-        ? partitionAssistantFiles(item.message.files) : undefined,
-    }
-  : {
-      timelineKind: 'summary',
-      messageId: `context-summary-${item.summary.compressionId}`,
-      role: 'summary',
-      timestamp: item.summary.lastCompressedAt,
-      contextSummary: item.summary,
-    }))
+const visibleRows = computed(() => timelineRows.value.slice(range.value.start, range.value.end)
+  .map(row => row.timelineKind === 'summary' ? row : {
+    ...row.message,
+    timelineKind: 'message' as const,
+    attachments: row.role === 'assistant' && row.message.files?.length
+      ? partitionAssistantFiles(row.message.files) : undefined,
+  }))
 const positions = new Map<string, { id: string; offset: number }>()
 let revision = 0
 let lastTop = 0
@@ -369,7 +333,7 @@ async function locateMessage(id: string, conversationId: string): Promise<boolea
   return true
 }
 
-defineExpose({ scrollToBottom, locateMessage, messageCount })
+defineExpose({ scrollToBottom, locateMessage })
 </script>
 
 <template>
@@ -500,26 +464,7 @@ defineExpose({ scrollToBottom, locateMessage, messageCount })
       v-else
       class="message-row context-summary-row" :data-row-id="item.messageId"
     >
-      <details class="context-summary-message">
-        <summary class="context-summary-line">
-          <span class="context-summary-chevron" aria-hidden="true">›</span>
-          <span class="context-summary-icon" aria-hidden="true">↻</span>
-          <strong>{{ compactionTitle(item.contextSummary) }}</strong>
-          <span class="context-summary-brief">{{ buildCompactionDisplay(item.contextSummary).trigger }} · {{ buildCompactionDisplay(item.contextSummary).strategy }}</span>
-          <time>{{ formatTimestamp(item.contextSummary.lastCompressedAt) }}</time>
-          <span class="context-summary-status" :class="compactionStatusClass(item.contextSummary)">{{ buildCompactionDisplay(item.contextSummary).status }}</span>
-        </summary>
-        <div class="context-summary-expanded">
-          <div class="context-summary-meta">
-            <span v-if="!item.contextSummary.isRuntimeEvent">范围 <strong>{{ item.contextSummary.originalStartSequence || '—' }}–{{ item.contextSummary.originalEndSequence || '—' }}</strong></span>
-            <span>压缩前 <strong>{{ compactionTokenText(item.contextSummary, 'before') }}</strong></span>
-            <span>压缩后 <strong>{{ compactionTokenText(item.contextSummary, 'after') }}</strong></span>
-            <span>保留 <strong>{{ buildCompactionTokenDisplay(item.contextSummary).retainedPercent }}</strong></span>
-          </div>
-          <div class="context-summary-body"><MarkdownContent :content="buildCompactionDisplay(item.contextSummary).detail" /></div>
-          <small v-if="buildCompactionDisplay(item.contextSummary).recovered" class="context-summary-recovered">原始历史已恢复，本次模型上下文未丢失。</small>
-        </div>
-      </details>
+      <CompactionMessage :summary="item.contextSummary" :display-time="formatTimestamp(item.contextSummary.lastCompressedAt)" />
     </div>
     </template>
     <template v-if="range.end < timelineRows.length">
@@ -530,7 +475,7 @@ defineExpose({ scrollToBottom, locateMessage, messageCount })
       {{ turn.state === 'interrupted' ? '执行中断' : '操作结果待确认' }} · {{ turn.input }}
       <span v-if="pendingResult(turn)">请先核对外部系统中的操作结果，避免重复执行。</span>
     </div>
-    <ApprovalRequests v-if="props.approvals?.length" :approvals="props.approvals" :turns="props.turns" @approve="emit('approve', $event)" @deny="emit('deny', $event)" />
+    <ApprovalRequests v-if="props.approvals?.length" :approvals="props.approvals" :deciding="props.deciding" :turns="props.turns" @approve="emit('approve', $event)" @deny="emit('deny', $event)" />
   </el-scrollbar>
 
   <FilePreviewDialog v-if="preview && conversationId" :key="preview.fileId" :file="preview"

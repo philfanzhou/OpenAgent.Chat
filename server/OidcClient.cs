@@ -8,7 +8,14 @@ using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
-internal sealed record LoginFlow(string State, string Nonce, string Verifier);
+internal sealed record LoginFlow(string State, string Nonce, string Verifier, string? Context, bool Silent);
+
+internal sealed class TokenEndpointException(string error) : Exception
+{
+    public string Error { get; } = error;
+}
+
+internal sealed class IdentityMismatchException : Exception { }
 
 internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvider clock)
 {
@@ -44,6 +51,7 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
             ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(flow.Verifier)))
         };
         if (reauthenticate) fields["prompt"] = "login";
+        else if (flow.Silent) fields["prompt"] = "none";
         return QueryHelpers.AddQueryString(data.AuthorizationEndpoint, fields);
     }
 
@@ -62,14 +70,22 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
 
     public async Task ExchangeAsync(Session session, LoginFlow? flow, string? code, CancellationToken ct)
     {
-        var data = await Metadata(ct);
+        OpenIdConnectConfiguration data;
+        try { data = await Metadata(ct); }
+        catch { throw new TokenEndpointException("discovery"); }
         var fields = flow == null
             ? new Dictionary<string, string> { ["grant_type"] = "refresh_token", ["refresh_token"] = session.Refresh! }
             : new Dictionary<string, string> { ["grant_type"] = "authorization_code", ["code"] = code!,
                 ["code_verifier"] = flow.Verifier, ["redirect_uri"] = Callback };
-        using var response = await PostAsync(data.TokenEndpoint, fields, ct);
-        response.EnsureSuccessStatusCode();
+        using var response = await SendTokenAsync(data.TokenEndpoint, fields, ct);
         var result = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            if (result.TryGetProperty("error", out var error) && error.GetString() is string reason &&
+                reason is "invalid_grant" or "access_denied" or "invalid_client" or "temporarily_unavailable" or "server_error")
+                throw new TokenEndpointException(reason);
+            throw new InvalidOperationException("Unknown token response");
+        }
         string? access = result.GetProperty("access_token").GetString();
         if (string.IsNullOrEmpty(access) || !string.Equals(result.GetProperty("token_type").GetString(),
             "Bearer", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Invalid access token");
@@ -85,7 +101,7 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
             if (!validation.IsValid)
             {
                 if (validation.Exception is SecurityTokenSignatureKeyNotFoundException) discovery!.RequestRefresh();
-                throw new InvalidOperationException("Invalid ID token");
+                throw new IdentityMismatchException();
             }
             var jwt = (JsonWebToken)validation.SecurityToken;
             string? azp = validation.ClaimsIdentity.FindFirst("azp")?.Value;
@@ -93,17 +109,35 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
                 || (flow != null && validation.ClaimsIdentity.FindFirst("nonce")?.Value != flow.Nonce)
                 || ((azp != null || jwt.Audiences.Count() > 1) && azp != settings.ClientId)
                 || (session.Subject != null && jwt.Subject != session.Subject))
-                throw new InvalidOperationException("Invalid identity");
+                throw new IdentityMismatchException();
             session.Subject = jwt.Subject;
+            if (settings.LogoutHint) session.LogoutHint = jwt.EncodedToken;
         }
         var now = clock.GetUtcNow();
         bool known = result.TryGetProperty("expires_in", out var lifetime);
-        int seconds = known ? lifetime.GetInt32() : 28800;
-        if (seconds <= 0) throw new InvalidOperationException("Expired access token");
-        session.Expires = now.AddSeconds(seconds);
+        int seconds = known ? lifetime.GetInt32() : 0;
+        if (known && seconds <= 0) throw new InvalidOperationException("Expired access token");
+        var replacement = result.TryGetProperty("refresh_token", out var refresh) ? refresh.GetString() : null;
+        if (replacement == "") throw new InvalidOperationException("Empty refresh token");
+        if (result.TryGetProperty("refresh_expires_in", out var ttl))
+            session.RefreshExpires = ttl.GetInt32() > 0 ? now.AddSeconds(ttl.GetInt32()) : null;
+        else if (replacement != null && replacement != session.Refresh)
+            session.RefreshExpires = null;
+        session.Refresh = replacement ?? session.Refresh;
+        session.Expires = known ? now.AddSeconds(seconds) : DateTimeOffset.MaxValue;
         session.RenewAt = known ? session.Expires.AddSeconds(-Math.Min(60, seconds / 5.0)) : now.AddMinutes(5);
         session.Authorization = "Bearer " + access;
-        if (result.TryGetProperty("refresh_token", out var refresh)) session.Refresh = refresh.GetString();
+    }
+
+    private async Task<HttpResponseMessage> SendTokenAsync(string endpoint, Dictionary<string, string> fields, CancellationToken ct)
+    {
+        try { return await PostAsync(endpoint, fields, ct); }
+        catch (HttpRequestException ex) when (ex.HttpRequestError is HttpRequestError.NameResolutionError
+            or HttpRequestError.SecureConnectionError || ex.InnerException is System.Net.Sockets.SocketException
+            { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused })
+        {
+            throw new TokenEndpointException("unreachable");
+        }
     }
 
     public async Task<string?> LogoutAsync(Session session, CancellationToken ct)
@@ -114,10 +148,13 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
             using var response = await PostAsync(data.RevocationEndpoint,
                 new() { ["token"] = session.Refresh, ["token_type_hint"] = "refresh_token" }, ct);
         }
-        return string.IsNullOrEmpty(data.EndSessionEndpoint) ? null :
+        // A workspace shared with a host application owns only its own grant.
+        return (settings.Providers.Length > 0 && session.Context?.StartsWith("active-", StringComparison.Ordinal) == true)
+            || string.IsNullOrEmpty(data.EndSessionEndpoint) ? null :
             QueryHelpers.AddQueryString(data.EndSessionEndpoint, new Dictionary<string, string?>
             {
-                ["client_id"] = settings.ClientId, ["post_logout_redirect_uri"] = settings.Origin + "/"
+                [settings.LogoutHint ? "id_token_hint" : "client_id"] = settings.LogoutHint ? session.LogoutHint : settings.ClientId,
+                ["post_logout_redirect_uri"] = settings.Origin + "/"
             });
     }
 }

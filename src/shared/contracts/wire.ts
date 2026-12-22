@@ -356,6 +356,9 @@ export interface AgentRagInstance {
 export interface AuthSession {
   mode: 'Basic' | 'JwtBearer'
   authenticated: boolean
+  autoLogin?: boolean
+  monitorSession?: boolean
+  contextProviders?: number
   csrf?: string
 }
 

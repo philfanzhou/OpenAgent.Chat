@@ -1,5 +1,5 @@
 import { decideApproval, getApproval } from '../../shared/api/approvals'
-import { request } from '../../shared/api/http'
+import { ApiError, request } from '../../shared/api/http'
 import type { ConversationRecordDto } from '../../shared/contracts/wire'
 
 export const states = ['queued', 'running', 'waiting_approval', 'completed', 'failed', 'cancelled', 'interrupted'] as const
@@ -29,12 +29,21 @@ interface ChatTaskPage { items: ChatTask[]; nextCursor?: number; pendingCount: n
 interface Approval { approvalId: string; toolName: string; previewJson: string; state: string | number }
 const root = '/api/v1/agent'
 
-export function taskPage(state: string, conversation: string, before: number | undefined, signal: AbortSignal, take = 25) {
+export async function taskPage(state: string, conversation: string, before: number | undefined, signal: AbortSignal, take = 25, background = false) {
   const params = new URLSearchParams({ take: String(take) })
   if (state) params.set('state', state)
   if (conversation) params.set('conversationId', conversation)
   if (before != null) params.set('before', String(before))
-  return request<ChatTaskPage>(root + '/tasks?' + params, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) })
+  try {
+    const page = await request<ChatTaskPage>(root + '/tasks?' + params, { headers: background ? { 'X-OpenAgent-Background': '1' } : undefined, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) })
+    if (!Array.isArray(page?.items)) throw new Error('任务列表响应无效，请刷新后重试。')
+    return page
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      throw new ApiError('当前服务未提供任务列表，可返回对话查看消息。', error.status, error.code)
+    }
+    throw error
+  }
 }
 
 export function stopTask(task: ChatTask) {

@@ -54,6 +54,17 @@ describe('conversation collection', () => {
     expect(mergeOptimisticUserMessages([persistedUser], [optimisticUser])).toEqual([persistedUser])
   })
 
+  it('matches user IDs across sequence changes and preserves distinct repeated inputs and attachments', () => {
+    const first = { ...message('same'), role: 'user', sequence: 1, messageId: 'first' }
+    const second = { ...first, sequence: 3, messageId: 'second' }
+    const files = [{ fileId: 'local', fileName: 'a.txt', mediaType: 'text/plain', length: 1 }]
+    const merged = mergeOptimisticUserMessages([first], [
+      { ...first, sequence: 2, files }, second, { ...second, messageId: 'optimistic' },
+    ])
+    expect(merged.map(item => item.messageId)).toEqual(['first', 'second'])
+    expect(merged[0]?.files).toEqual(files)
+  })
+
   it('preserves live messages and status when a stale list refresh arrives', () => {
     const live = conversation('conversation-a', 'Running', [message('latest streamed text')])
     live.messageCount = 2

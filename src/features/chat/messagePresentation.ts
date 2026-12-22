@@ -17,17 +17,23 @@ export function buildConversationTimeline(
 ): ConversationTimelineItem[] {
   // 序号缺失时按 0 处理：NaN 比较结果会让整个排序顺序错乱。
   const orderedMessages = [...messages].sort((left, right) => (left.sequence || 0) - (right.sequence || 0))
-  // The controller appends one reactive assistant after the last input. Keep its
-  // identity so typing and tools update only the visible row, never the history.
-  const last = orderedMessages.at(-1)
-  const live = streaming && last?.role === 'assistant' && orderedMessages.at(-2)?.role === 'user'
-    ? last : undefined
   const orderedSummaries = summaries
     .map(summary => ({ summary, boundary: summaryBoundary(summary, orderedMessages) }))
     .sort((left, right) => left.boundary - right.boundary
       || Date.parse(left.summary.lastCompressedAt) - Date.parse(right.summary.lastCompressedAt))
   const result: ConversationTimelineItem[] = []
   let messageIndex = 0
+
+  // The live assistant already receives ordered tool/reasoning events in place.
+  // Keep that row reactive without reading its text while folding the history.
+  const live = streaming ? orderedMessages.at(-1) : undefined
+  function appendSegment(segment: ConversationMessage[]) {
+    const keepLive = live?.role === 'assistant' && !live.toolName && segment.at(-1) === live
+      && (segment.length === 1 || segment.at(-2)?.role === 'user')
+    if (keepLive) segment.pop()
+    for (const message of buildDisplayMessages(segment)) result.push({ kind: 'message', message })
+    if (keepLive) result.push({ kind: 'message', message: live })
+  }
 
   for (const entry of orderedSummaries) {
     const segment: ConversationMessage[] = []
@@ -36,16 +42,15 @@ export function buildConversationTimeline(
       segment.push(orderedMessages[messageIndex]!)
       messageIndex += 1
     }
-    result.push(...buildDisplayMessages(segment, live).map(message => ({ kind: 'message' as const, message })))
+    appendSegment(segment)
     result.push({ kind: 'summary', summary: entry.summary })
   }
 
-  result.push(...buildDisplayMessages(orderedMessages.slice(messageIndex), live)
-    .map(message => ({ kind: 'message' as const, message })))
+  appendSegment(orderedMessages.slice(messageIndex))
   return result
 }
 
-export function buildDisplayMessages(messages: ConversationMessage[], live?: ConversationMessage): ConversationMessage[] {
+export function buildDisplayMessages(messages: ConversationMessage[]): ConversationMessage[] {
   const result: ConversationMessage[] = []
   let assistant: ConversationMessage | undefined
 
@@ -55,7 +60,7 @@ export function buildDisplayMessages(messages: ConversationMessage[], live?: Con
     if (message.role === 'summary') continue
 
     if (message.role === 'assistant') {
-      assistant = message === live && !assistant ? message : mergeAssistantMessage(assistant, message)
+      assistant = mergeAssistantMessage(assistant, message)
       continue
     }
 

@@ -4,6 +4,10 @@ import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { useWorkspace } from './app/workspace'
 import { ElMessage } from 'element-plus'
+import { SELECTED_CONVERSATION_KEY } from './shared/sessionStorageKeys'
+import { useContexts } from './features/contexts/useContexts'
+import ContextBar from './features/contexts/ContextBar.vue'
+import { useWorkspaceCatalog } from './app/useWorkspaceCatalog'
 import { api as conversationsApi } from './features/conversations/api'
 import { chatFilePreview } from './features/chat/filePreview'
 import ChatHeader from './components/ChatHeader.vue'
@@ -29,6 +33,7 @@ import { useConversationStreams } from './features/chat/useConversationStreams'
 import { useFileHandling } from './features/files/useFileHandling'
 import { usePanelLayout } from './app/usePanelLayout'
 import { useSettings } from './app/useSettings'
+import { useConversationTimeline } from './features/chat/useConversationTimeline'
 import { errorMessage } from './shared/errorMessage'
 import { AUTO_AGENT_ID } from './shared/contracts/types'
 
@@ -66,13 +71,43 @@ const TaskCenter = defineAsyncComponent(() => import('./features/chat/TaskCenter
 const router = useRouter()
 const workspace = useWorkspace()
 const { agents, currentUser, selectedAgentId, selectedAgent, selectedLlmProfileId, selectedRuntimeId,
-  modelChoices, taskRevision } = storeToRefs(workspace)
+  taskRevision } = storeToRefs(workspace)
 const ready = ref(false)
 let workspaceVersion = 0
 const workspaceLoading = ref(false)
 const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
 const conversationStreams = useConversationStreams()
-const { sidebarCollapsed, contextCollapsed, toggleSidebar, toggleContext, startSidebarResize, startContextResize } = usePanelLayout()
+const {
+  sidebarCollapsed, toggleSidebar, closeSidebarOverlay, startSidebarResize,
+  contextCollapsed, toggleContext, startContextResize,
+} = usePanelLayout()
+
+const ContextChat = defineAsyncComponent(() => import('./features/contexts/ContextChat.vue'))
+const contexts = useContexts()
+const { active: context, selection, pending: contextLoading } = contexts
+const showContexts = computed(() => authView.value === 'workspace' && !!authSession.value?.contextProviders)
+
+const currentThread = ref('')
+async function initializeWorkspace(resume?: { selection: string, thread: string }) {
+  currentThread.value = resume?.thread ?? ''
+  await contexts.initialize(authSession.value?.contextProviders, resume?.selection)
+  if (selection.value !== resume?.selection) currentThread.value = ''
+  if (!selection.value && authView.value === 'workspace') {
+    if (resume && !resume.selection && /^[a-zA-Z0-9_-]{1,128}$/.test(resume.thread))
+      sessionStorage.setItem(SELECTED_CONVERSATION_KEY, resume.thread)
+    await loadWorkspace()
+  }
+}
+
+async function selectWorkspace(key: string) {
+  if (key === selection.value) return
+  if (!selection.value) {
+    void Promise.allSettled(conversationStreams.cancelAll('unload'))
+    resetPersonal()
+  }
+  await contexts.choose(key)
+  if (!selection.value && authView.value === 'workspace') await loadWorkspace()
+}
 
 const authentication = useAuthentication({
   navigate: async hash => {
@@ -80,7 +115,8 @@ const authentication = useAuthentication({
     await router.replace(path.startsWith('/') && !path.startsWith('//') ? path : '/workspace')
   },
   currentUser,
-  loadWorkspace: () => loadWorkspace(),
+  snapshot: () => ({ selection: selection.value, thread: selection.value ? currentThread.value : selectedConversation.value?.conversationId ?? '' }),
+  loadWorkspace: initializeWorkspace,
   resetWorkspace: () => resetWorkspace(),
   cancelStreams: async reason => {
     await Promise.allSettled(conversationStreams.cancelAll(reason))
@@ -109,14 +145,15 @@ const {
 const endpoint = window.location.origin
 
 const settings = useSettings({
+  currentUser,
+  onAgentFallback: () => catalog.applyFallbackModel(),
+  refreshWorkspace: async (): Promise<void> => {
+    catalog.reset()
+    await catalog.refreshCatalog()
+  },
   agents,
   selectedAgentId,
   selectedRuntimeId,
-  onFallback: workspace.chooseDefault,
-  onAccessChanged: async () => {
-    workspace.clearCatalog()
-    await loadChoices()
-  },
   notifyError,
 })
 const {
@@ -156,6 +193,7 @@ const conversationState = useConversationState({
   notifyError,
   onSelectedConversationDeleted: () => newConversation(),
   onDeleted: id => drafts.forget(id),
+  onConversationRefreshed: conversation => { void chatStreaming.reconnect(conversation) },
   onConversationLoaded: conversation => {
     drafts.loaded(conversation)
     void chatStreaming.reconnect(conversation)
@@ -179,7 +217,7 @@ const {
   resetConversations,
 } = conversationState
 
-const { page, taskId, taskConversation, openPage, returnToChat, openSettings, showTask } = useWorkspacePage({
+const { page, switchingConversation, taskId, taskConversation, openPage, returnToChat, openSettings, showTask } = useWorkspacePage({
   user: currentUser, ready, showSettings, activeSettings: settings.activeSettings,
   openSettings: activatePanel, notify: notifyError,
   selection: () => selectedConversation.value?.conversationId,
@@ -188,24 +226,34 @@ const { page, taskId, taskConversation, openPage, returnToChat, openSettings, sh
     selectedAgentId.value = AUTO_AGENT_ID
   },
   select: async (id, current) => {
-    const record = conversations.value.find(item => item.conversationId === id) ?? await conversationsApi.getConversation(id)
-    if (current()) await selectConversation(record)
+    const cached = conversations.value.find(item => item.conversationId === id)
+    const record = cached ?? await conversationsApi.getConversation(id)
+    if (current()) await selectConversation(record, !cached)
   },
 })
 const pendingTasks = useTaskBadge(
-  () => authView.value === 'workspace' && currentUser.value
+  () => authView.value === 'workspace' && !selection.value && currentUser.value
     ? JSON.stringify([endpoint, currentUser.value.tenantId, currentUser.value.userId]) : undefined,
   () => page.value === 'tasks', taskRevision,
 )
 
 watch(page, value => { if (value !== 'files') pickingFile.value = false })
 const showModelWarning = ref(false)
-const noAvailableModel = computed(() => !modelChoices.value.length &&
-  !agents.value.some(agent => (selectedAgentId.value === AUTO_AGENT_ID || agent.agentId === selectedAgentId.value) && agent.hasEmbeddedModel))
+const catalog = useWorkspaceCatalog({
+  agents, agentId: selectedAgentId, modelId: selectedLlmProfileId,
+  hasConversation: () => !!selectedConversation.value,
+  refreshAgents: () => refreshAgents(false),
+  loadRuntimes: () => settings.runtimeSettings.load(currentUser.value?.canManageSettings === true),
+  notifyError,
+})
+const { modelChoices, noAvailableModel, modelError, refreshCatalog, refreshingCatalog } = catalog
 watch([selectedAgentId, selectedConversation, noAvailableModel], () => { showModelWarning.value = false })
 const chatStreaming = useChatStreaming({
   invalidateTasks: workspace.invalidateTasks,
-  onMissingModel: () => { showModelWarning.value = true },
+  onMissingModel: () => {
+    if (modelError.value) notifyError(new Error(modelError.value))
+    else showModelWarning.value = true
+  },
   noAvailableModel,
   selectedAgentId,
   selectedLlmProfileId,
@@ -228,8 +276,9 @@ const drafts = useConversationDrafts({
   models: modelChoices, runtimes: settings.runtimeSettings.selectableProfiles,
 })
 // Refresh selectable models through the authorized chat catalog after changes.
-watch(llmProfiles, () => {
-  if (ready.value && currentUser.value?.canManageSettings) void loadChoices().catch(notifyError)
+watch(llmProfiles, (next, previous) => {
+  // 增删改更新原数组。加载和重置整张管理列表时无需重复读取聊天目录。
+  if (next === previous && authView.value === 'workspace' && currentUser.value) void catalog.loadModels()
 }, { deep: true })
 
 const chatMessagesRef = ref<InstanceType<typeof ChatMessages> | null>(null)
@@ -257,6 +306,7 @@ const showInteractionDebug = ref(false)
 
 let locating = 0
 function openFiles(picking = false) {
+  closeSidebarOverlay()
   locating++
   pickingFile.value = picking
   openPage('files')
@@ -270,6 +320,19 @@ function attachReference(item: CatalogItem, target?: string) {
   } catch (error) { notifyError(error) }
 }
 
+// Select while still on the source page. The route watcher then sees a fully
+// loaded selection instead of starting a second request for a directory row.
+async function openOrigin(request: number, record: ConversationRecordDto, messageId: string, fresh: boolean) {
+  const source = router.currentRoute.value
+  const { conversationId } = record
+  await selectConversation(record, fresh)
+  if (request !== locating || router.currentRoute.value !== source || selectedConversation.value?.conversationId !== conversationId) return
+  if (await returnToChat(conversationId)) return
+  if (request !== locating || selectedConversation.value?.conversationId !== conversationId) return
+  const located = await chatMessagesRef.value?.locateMessage(messageId, conversationId)
+  if (!located && request === locating && page.value === 'chat') ElMessage.info('原消息已不可见')
+}
+
 async function locateFile(item: CatalogItem) {
   if (!item.conversationId || !item.messageId) {
     ElMessage.info('该文件没有可定位的原消息')
@@ -277,26 +340,26 @@ async function locateFile(item: CatalogItem) {
   }
   const request = ++locating
   try {
-    const record = conversations.value.find(c => c.conversationId === item.conversationId)
-      ?? await conversationsApi.getConversation(item.conversationId)
+    const cached = conversations.value.find(c => c.conversationId === item.conversationId)
+    const record = cached ?? await conversationsApi.getConversation(item.conversationId)
     if (request !== locating || page.value !== 'files') return
-    await returnToChat(item.conversationId)
-    if (selectedConversation.value?.conversationId !== item.conversationId) await selectConversation(record)
-    if (request !== locating || selectedConversation.value?.conversationId !== item.conversationId) return
-    if (!await chatMessagesRef.value?.locateMessage(item.messageId, item.conversationId)) ElMessage.info('原消息已不可见')
+    await openOrigin(request, record, item.messageId, !cached)
   } catch (error) { notifyError(error) }
 }
 
 
 function showChat() {
+  closeSidebarOverlay()
   locating++
   returnToChat()
 }
 function showTasks() {
+  closeSidebarOverlay()
   locating++
   openPage('tasks')
 }
 async function selectChat(record: ConversationRecordDto) {
+  closeSidebarOverlay()
   locating++
   const reselect = selectedConversation.value?.conversationId === record.conversationId
   await returnToChat(record.conversationId)
@@ -307,22 +370,18 @@ async function locateTask(task: ChatTask) {
   const request = ++locating
   try {
     const active = conversations.value.find(record => record.conversationId === task.conversationId)
-    const record = active && conversationStreams.isStreaming(task.conversationId)
+    const record = active && (active.connectionUnverified || conversationStreams.isStreaming(task.conversationId))
       ? active : await conversationsApi.getConversation(task.conversationId)
     if (page.value !== 'tasks' || locating !== request) return
     const input = taskOrigin(task, record)
     if (!input) return ElMessage.info('该轮次还没有可定位的原消息')
-    await returnToChat(task.conversationId)
-    if (selectedConversation.value?.conversationId !== task.conversationId) await selectConversation(record)
-    if (locating !== request || selectedConversation.value?.conversationId !== task.conversationId) return
-    const located = await chatMessagesRef.value?.locateMessage(input.messageId, task.conversationId)
-    if (!located && locating === request) ElMessage.info('原消息已不可见')
+    await openOrigin(request, record, input.messageId, record !== active)
   } catch (error) {
     if (locating === request) notifyError(error)
   }
 }
 
-const { syncTask, decideApproval } = useExecutionActions(
+const { syncTask, decideApproval, deciding } = useExecutionActions(
   conversationState, conversationStreams, workspace.invalidateTasks, notifyError,
 )
 
@@ -334,12 +393,12 @@ function openDetails() {
 watch(() => selectedConversation.value?.conversationId, () => { panelOpen.value = false })
 
 function handleSend(): void {
+  if (switchingConversation.value || loadingConversation.value) return
   // 发送后强制回到底部并恢复自动跟随；流式期间用户上滑阅读不会被拉回。
   chatMessagesRef.value?.scrollToBottom(true)
   void send()
 }
 
-const visibleMessageCount = computed(() => chatMessagesRef.value?.messageCount ?? 0)
 const disconnected = computed(() => selectedConversation.value?.status === 'Running'
   && !selectedConversationStreaming.value && !loadingConversation.value)
 
@@ -347,6 +406,9 @@ function resumeSelected() {
   if (disconnected.value && selectedConversation.value) void chatStreaming.reconnect(selectedConversation.value)
 }
 
+const { timeline, visibleMessageCount } = useConversationTimeline(
+  currentMessages, () => selectedConversation.value?.contextSummaries, selectedConversationStreaming,
+)
 
 
 let errorToast: ReturnType<typeof ElMessage> | undefined
@@ -379,38 +441,34 @@ function toggleTheme(): void {
 }
 
 function newConversation(): void {
+  closeSidebarOverlay()
   locating++
-  if (page.value === 'chat' && !selectedConversation.value) selectedAgentId.value = AUTO_AGENT_ID
+  if (page.value === 'chat' && !switchingConversation.value && !selectedConversation.value) selectedAgentId.value = AUTO_AGENT_ID
   else void returnToChat('')
 }
 
 function resetWorkspace(): void {
+  contexts.clear()
+  currentUser.value = null
+  resetPersonal()
+}
+
+function resetPersonal(): void {
   ready.value = false
   pickingFile.value = false
   locating++
+  workspace.resetSelection()
   workspaceVersion++
-  workspace.reset()
+  workspaceLoading.value = false
+  showSettings.value = false
+  pending.value = undefined
   resetConversations()
   drafts.reset()
+  catalog.reset()
   clearPendingFiles()
   showInteractionDebug.value = false
   clearImagePreviewCache()
   resetSettings()
-}
-
-async function loadChoices(): Promise<void> {
-  if (await workspace.loadModels(() => !!selectedConversation.value)) {
-    await settings.runtimeSettings.load(currentUser.value?.canManageSettings === true)
-  }
-}
-
-const refreshingCatalog = ref(false)
-async function refreshCatalog(): Promise<void> {
-  refreshingCatalog.value = true
-  try {
-    await Promise.all([refreshAgents(false), loadChoices()])
-  } catch (error) { notifyError(error) }
-  finally { refreshingCatalog.value = false }
 }
 
 async function loadWorkspace(): Promise<void> {
@@ -458,9 +516,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <ContextBar v-if="showContexts" :items="contexts.items.value" :selected="selection" :preferred="contexts.preferred.value"
+    :busy="contextLoading" :offline="contexts.unavailable.value" @select="selectWorkspace" @refresh="contexts.refresh" @logout="logout" />
   <LoginPage v-if="authView === 'login'" :auth-session="authSession" :loading="authLoading" :error="authError" :reason="authReason" @basic-login="loginWithPassword" @oidc-login="loginWithOidc" @retry="detectAuthentication" />
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
+  <main v-else-if="contextLoading || (selection && !context)" class="context-state" role="status">
+    {{ contextLoading ? '正在加载工作区…' : '请在上方选择可用工作区，或返回来源应用重新登录。' }}
+  </main>
+  <ContextChat v-else-if="context" :key="selection" :workspace="context" v-model:thread="currentThread" @expired="contexts.expired" />
   <el-container v-else v-show="!showSettings" class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
       :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change" @retry-failed="directory.retryFailed"
@@ -472,14 +536,11 @@ onBeforeUnmount(() => {
     <el-main v-if="page === 'tasks'" class="task-panel">
       <TaskCenter :target-conversation="taskConversation" :turn-id="taskId" :revision="taskRevision" @inspect="showTask" @changed="syncTask" :conversations="conversations" @back="showChat" @locate="locateTask" @pending="pendingTasks = $event" />
     </el-main>
-    <el-main v-show="page === 'chat'" class="main-panel">
-      <ChatHeader :no-available-model="noAvailableModel" :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" allow-auto :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="workspace.chooseDefault" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
+    <el-main v-if="switchingConversation" role="status" class="context-state">正在载入会话…</el-main>
+    <el-main v-show="page === 'chat' && !switchingConversation" class="main-panel">
+      <ChatHeader :no-available-model="noAvailableModel" :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" allow-auto :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="catalog.applyFallbackModel" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
         <template v-if="sidebarCollapsed" #leading>
           <button class="panel-toggle open-sidebar" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar"><WorkspaceIcon name="leftPanel" /></button>
-        </template>
-        <template v-if="sidebarCollapsed" #shortcuts>
-          <el-dropdown-item @click="showTasks">任务中心{{ pendingTasks ? ' · ' + pendingTasks : '' }}</el-dropdown-item>
-          <el-dropdown-item @click="openFiles()">文件中心</el-dropdown-item>
         </template>
         <template #trailing>
           <button class="panel-toggle open-details" :class="{ collapsed: contextCollapsed }" type="button"
@@ -492,7 +553,7 @@ onBeforeUnmount(() => {
           <el-button v-if="selectedConversation?.branchSource" text :disabled="branchBusy" @click="returnToSource">
             {{ actionNames[selectedConversation.branchSource.operation] }} · 返回原消息 ↗
           </el-button>
-          <ChatMessages :can-branch="available" @branch="begin" @quote="reply = $event" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :context-summaries="selectedConversation?.contextSummaries" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="decideApproval($event, 'approve')" @deny="decideApproval($event, 'deny')"  />
+          <ChatMessages :can-branch="available" @branch="begin" @quote="reply = $event" ref="chatMessagesRef" :messages="currentMessages" :turns="selectedConversation?.turns" :timeline="timeline" :deciding="deciding" :loading="loadingConversation" :current-user="currentUser" :streaming="selectedConversationStreaming" :can-retry="canRetry" :conversation-id="selectedConversation?.conversationId" :approvals="selectedConversation?.approvals" @suggest="message = $event" @download="downloadFile" @retry="retry" @approve="decideApproval($event, 'approve')" @deny="decideApproval($event, 'deny')"  />
           <MessageComposer :disconnected="disconnected" :unverified="selectedConversation?.connectionUnverified" @resume="resumeSelected" :missing-model="showModelWarning && noAvailableModel" :can-configure="currentUser?.canManageSettings"
             @dismiss-warning="showModelWarning = false" @configure-model="openSettings('llm')" :reply="reply" @cancel-reply="reply = undefined"
             @locate-reply="selectedConversation && chatMessagesRef?.locateMessage($event, selectedConversation.conversationId)"
@@ -532,6 +593,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.context-state { padding: 20vh 20px; text-align: center; color: var(--text-muted); }
+.context-bar + .app-shell :deep(.sidebar), .context-bar + .app-shell :deep(.main-panel) { height: 100%; }
+.context-bar + .app-shell { height: calc(100dvh - 48px); }
 .open-details:not(.collapsed) { display: none }
 .open-sidebar { margin-right: 10px }
 @media (max-width: 860px) {

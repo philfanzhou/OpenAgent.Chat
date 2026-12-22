@@ -73,7 +73,7 @@ async function setup(modelProfileId = 'profile-1', runtimeId = 'saved-runtime',
     agents: ref([]),
     conversations,
     selectedConversation,
-    selectedConversationStreaming: computed(() => false),
+    selectedConversationStreaming: computed(() => streams.isStreaming(selectedConversation.value?.conversationId)),
     pendingFiles: ref([]),
     streams,
     replaceConversation: (detail, previous) => {
@@ -628,6 +628,44 @@ describe('useChatStreaming', () => {
     expect(api.streamChat).not.toHaveBeenCalled()
   })
 
+  it('blocks a second POST when the stream ends before its first event and the status check fails', async () => {
+    const { streaming, selectedConversation } = await setup()
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () {})())
+    vi.mocked(conversations.getConversation).mockRejectedValue(new TypeError('offline'))
+    streaming.message.value = '执行一次'
+    await streaming.send()
+    expect(selectedConversation.value).toMatchObject({ status: 'Running', connectionUnverified: true })
+    expect(streaming.canRetry.value).toBe(false)
+    streaming.message.value = '草稿'
+    await streaming.send()
+    expect(api.streamChat).toHaveBeenCalledTimes(1)
+    expect(streaming.message.value).toBe('草稿')
+  })
+
+  it('rejects a previous terminal snapshot until the disconnected input is persisted', async () => {
+    const { streaming, selectedConversation } = await setup()
+    const previous = makeRecord([...selectedConversation.value!.messages!], 'Completed')
+    vi.mocked(conversations.getConversation).mockResolvedValue(previous)
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () {
+      yield { type: 'content', content: '部分' }
+    })())
+    streaming.message.value = '第二轮问题'
+    await streaming.send()
+    expect(selectedConversation.value).toMatchObject({ status: 'Running', connectionUnverified: true })
+    vi.mocked(api.resumeChat).mockImplementation(() => (async function* () {})())
+    await streaming.reconnect(selectedConversation.value!)
+    expect(selectedConversation.value?.messages?.at(-1)?.content).toBe('部分')
+    expect(selectedConversation.value?.status).toBe('Running')
+    vi.mocked(conversations.getConversation).mockResolvedValue(makeRecord([
+      ...previous.messages!, row({ sequence: 5, role: 'user', content: '第二轮问题' }),
+      row({ sequence: 6, role: 'assistant', content: '部分和其余结果' }),
+    ], 'Completed'))
+    await streaming.reconnect(selectedConversation.value!)
+    expect(selectedConversation.value?.messages?.at(-1)?.content).toBe('部分和其余结果')
+    expect(selectedConversation.value?.status).toBe('Completed')
+    expect(api.streamChat).toHaveBeenCalledTimes(1)
+  })
+
   it('offers reconnect rather than resubmission when a live subscription and status check both fail', async () => {
     const { streaming, selectedConversation } = await setup()
     selectedConversation.value!.status = 'Running'
@@ -678,6 +716,39 @@ describe('useChatStreaming', () => {
     expect(state.controller.signal.aborted).toBe(true)
     expect(state.cancelReason).toBe('user')
     streams.finish(state.requestId)
+  })
+
+  it('does not detach a later turn when the previous stop response arrives late', async () => {
+    const { streaming, streams } = await setup()
+    const first = streams.start('conv-1')
+    let acknowledge!: () => void
+    vi.mocked(api.cancelChat).mockImplementationOnce(() => new Promise<void>(resolve => { acknowledge = resolve }))
+
+    const stopping = streaming.stopStreaming()
+    void streaming.stopStreaming()
+    streams.finish(first.requestId)
+    const second = streams.start('conv-1')
+    acknowledge()
+    await stopping
+
+    expect(api.cancelChat).toHaveBeenCalledTimes(1)
+    expect(second.controller.signal.aborted).toBe(false)
+    expect(second.cancelReason).toBeUndefined()
+    streams.finish(second.requestId)
+  })
+
+  it('allows another stop after the first cancellation failed', async () => {
+    const { streaming, streams, notifyError } = await setup()
+    const current = streams.start('conv-1')
+    const failure = new Error('取消请求未送达')
+    vi.mocked(api.cancelChat).mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined)
+    await streaming.stopStreaming()
+    expect(notifyError).toHaveBeenCalledWith(failure)
+    expect(current.cancelReason).toBeUndefined()
+    expect(current.controller.signal.aborted).toBe(false)
+    await streaming.stopStreaming()
+    expect(current.controller.signal.aborted).toBe(true)
+    streams.finish(current.requestId)
   })
 
   it('treats a producer cancellation arriving before the cancel HTTP reply as an intentional stop', async () => {

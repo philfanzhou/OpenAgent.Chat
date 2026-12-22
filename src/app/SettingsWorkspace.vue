@@ -3,7 +3,7 @@ import { api as agentsApi } from '../features/agents/api'
 import { api as authApi } from '../features/auth/api'
 import { api as conversationsApi } from '../features/conversations/api'
 import WorkspaceIcon from '../shared/WorkspaceIcon.vue'
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref } from 'vue'
 import AgentEditor from '../features/agents/AgentEditor.vue'
 import RuntimeSettingsPanel from '../features/runtimes/RuntimeSettingsPanel.vue'
 import ModelSettingsPanel from '../features/models/ModelSettingsPanel.vue'
@@ -24,23 +24,6 @@ defineEmits<{ back: [] }>()
 const editor = ref<InstanceType<typeof AgentEditor>>()
 const props = defineProps<{ context: SettingsWorkspaceContext }>()
 const { endpoint, statusText, authSession, currentUser, agents, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, config, showAgentEditor, isNewAgent, llmProfiles, ownedMcpServers, genericServers, ownedSkills, genericSkills, legacyInlineMcpServers, legacyInlineSkills, availableRag, currentAgentId, openMcpPicker, openSkillPicker, addMcpToAgent, removeMcpFromAgent, addSkillToAgent, removeSkillFromAgent, newMcp, openSkillTextEditor, removeLegacySkill, refreshAgents, editAgent, createAgent, saveConfig, openSettings, handleSettingsTabChange } = props.context
-let accessRequest = 0
-async function refreshPermissions() {
-  const request = ++accessRequest
-  const previous = currentUser.value
-  if (!previous) return
-  const user = await authApi.getCurrentUser()
-  if (request !== accessRequest || currentUser.value !== previous ||
-      user.tenantId !== previous.tenantId || user.userId !== previous.userId) return
-  currentUser.value = user
-}
-onMounted(() => {
-  void refreshPermissions().catch(() => { activeSettings.value = 'gateway' })
-})
-async function refreshAccess() {
-  await refreshPermissions()
-  await props.context.refreshAccess()
-}
 const agentQuery = ref('')
 const agentStatus = ref('all')
 const agentSort = ref('default')
@@ -165,7 +148,7 @@ function modelName(id?: string | null) {
           <template #label><WorkspaceIcon name="roles" />角色配置</template>
           <RoleAccessPanel v-if="showSettings && activeSettings === 'role-access'"
             :key="JSON.stringify([endpoint, currentUser.tenantId, currentUser.userId])"
-            @access-changed="refreshAccess" />
+            @access-changed="props.context.refreshPermissions(true)" />
         </el-tab-pane>
       </el-tabs>
     </div>

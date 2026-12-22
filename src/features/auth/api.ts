@@ -10,8 +10,8 @@ export const api = {
     return request('/auth/login/password', jsonInit('POST', { username, password }))
   },
 
-  beginLogin(): Promise<{ url: string }> {
-    return request('/auth/login', { method: 'POST' })
+  beginLogin(silent = false): Promise<{ url: string }> {
+    return request(silent ? '/auth/login?silent=1' : '/auth/login', { method: 'POST' })
   },
 
   logout(): Promise<{ url?: string }> {

@@ -34,6 +34,8 @@ export function useWorkspacePage(options: {
   const router = useRouter()
   const route = useRoute()
   const page = computed(() => String(route.name))
+  const switchingConversation = computed(() => page.value === 'chat' &&
+    (!options.ready.value || (route.params.conversationId || '') !== (options.selection() || '')))
   const taskConversation = computed(() => typeof route.query.conversation === 'string' ? route.query.conversation : '')
   const taskId = computed(() => String(route.params.turnId || ''))
   const chatPath = (id = options.selection()) => id ? '/chat/' + encodeURIComponent(id) : '/chat'
@@ -89,5 +91,5 @@ export function useWorkspacePage(options: {
   watch(options.activeSettings, panel => {
     if (options.ready.value && options.showSettings.value && route.path !== settingsPath(panel)) openSettings(panel)
   })
-  return { page, taskId, taskConversation, openPage, returnToChat, openSettings, showTask }
+  return { page, switchingConversation, taskId, taskConversation, openPage, returnToChat, openSettings, showTask }
 }

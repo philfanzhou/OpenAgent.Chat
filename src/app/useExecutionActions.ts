@@ -1,3 +1,4 @@
+import { shallowReactive } from 'vue'
 import type { useConversationState } from '../features/conversations/useConversationState'
 import { api as conversationsApi } from '../features/conversations/api'
 import type { useConversationStreams } from '../features/chat/useConversationStreams'
@@ -24,7 +25,7 @@ export function useExecutionActions(
       const approvals = await conversationsApi.listApprovals(task.conversationId)
       if (!valid()) return
       current.approvals = approvals
-      if (streams.isStreaming(task.conversationId)) return
+      if (current.connectionUnverified || streams.isStreaming(task.conversationId)) return
       const record = await conversationsApi.getConversation(task.conversationId)
       if (!valid() || streams.isStreaming(task.conversationId)) return
       replaceConversation({ ...record, approvals })
@@ -33,11 +34,11 @@ export function useExecutionActions(
     }
   }
 
-  const deciding = new Set<string>()
+  const deciding = shallowReactive(new Map<string, 'approve' | 'deny'>())
   async function decideApproval(approval: ToolApprovalDto, decision: 'approve' | 'deny') {
     const conversation = selectedConversation.value
     if (!conversation || approval.state !== 0 || deciding.has(approval.approvalId)) return
-    deciding.add(approval.approvalId)
+    deciding.set(approval.approvalId, decision)
     try {
       const updated = await conversationsApi.decideApproval(conversation.conversationId, approval.approvalId, decision)
       const current = conversations.value.find(item => item.conversationId === conversation.conversationId) ?? conversation
@@ -52,5 +53,5 @@ export function useExecutionActions(
     }
   }
 
-  return { syncTask, decideApproval }
+  return { syncTask, decideApproval, deciding }
 }

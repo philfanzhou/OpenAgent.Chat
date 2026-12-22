@@ -1,5 +1,15 @@
 import type { ConversationRecord, ConversationMessage } from '../../shared/contracts/types'
 
+// The directory can advance independently of the messages already on screen.
+// Replacing the record with a fresh detail also drops this local cache marker.
+interface CachedConversation extends ConversationRecord {
+  detailVersion?: number
+}
+
+export function hasStaleDetail(record: CachedConversation): boolean {
+  return record.detailVersion != null && record.detailVersion < record.version
+}
+
 /**
  * The server can return a stale first-turn snapshot while a cancelled stream
  * is still being finalized. Keep optimistic user messages until the durable
@@ -11,16 +21,23 @@ export function mergeOptimisticUserMessages(
   optimistic: ConversationMessage[] = [],
 ): ConversationMessage[] {
   const merged = [...persisted]
-  for (const message of optimistic.filter(item => item.role === 'user')) {
-    const existing = merged.find(item =>
-      item.role === 'user'
-      && (item.messageId === message.messageId
-        || (item.sequence === message.sequence && item.content === message.content)))
+  const byId = new Map<string, ConversationMessage>()
+  const bySequence = new Map<number, ConversationMessage>()
+  function index(message: ConversationMessage) {
+    byId.set(message.messageId, message)
+    bySequence.set(message.sequence, message)
+  }
+  for (const message of persisted) if (message.role === 'user') index(message)
+  for (const message of optimistic) {
+    if (message.role !== 'user') continue
+    const sameSequence = bySequence.get(message.sequence)
+    const existing = byId.get(message.messageId) ?? (sameSequence?.content === message.content ? sameSequence : undefined)
     if (existing) {
       if (!existing.files?.length && message.files?.length) existing.files = message.files
       continue
     }
 
+    index(message)
     const insertAt = merged.findIndex(item => (item.sequence || 0) > (message.sequence || 0))
     if (insertAt < 0) merged.push(message)
     else merged.splice(insertAt, 0, message)
@@ -29,7 +46,7 @@ export function mergeOptimisticUserMessages(
 }
 
 export function mergeConversationRecords(
-  current: ConversationRecord[],
+  current: CachedConversation[],
   refreshed: ConversationRecord[],
   streamingConversationIds: ReadonlySet<string>,
   selectedConversationId?: string,
@@ -39,19 +56,21 @@ export function mergeConversationRecords(
     const existing = existingById.get(summary.conversationId)
     if (!existing) return summary
     existingById.delete(summary.conversationId)
-    const messages = existing.messages
-    const contextSummaries = existing.contextSummaries
-    if (streamingConversationIds.has(summary.conversationId)) {
+    if (summary.version < existing.version || existing === summary) return existing
+    if (streamingConversationIds.has(summary.conversationId) || existing.connectionUnverified) {
       existing.tenantId = summary.tenantId
       existing.userId = summary.userId
       existing.agentId = summary.agentId || existing.agentId
       existing.title = summary.title || existing.title
       existing.createdAt = summary.createdAt
-    } else {
-      Object.assign(existing, summary)
+      return existing
     }
+    const { messages, contextSummaries, turns } = existing
+    if (summary.version > existing.version) existing.detailVersion ??= existing.version
+    Object.assign(existing, summary)
     if (messages?.length) existing.messages = messages
     if (contextSummaries?.length) existing.contextSummaries = contextSummaries
+    if (turns?.length) existing.turns = turns
     return existing
   })
   const retained = Array.from(existingById.values()).filter(item =>

@@ -1,6 +1,8 @@
+import { createCatalogLoader } from '../shared/catalogLoader'
 import { ElMessage } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import { api } from '../features/agents/api'
+import { api as authApi } from '../features/auth/api'
 import { api as diagnostics } from '../features/diagnostics/api'
 import { createDefaultMcp, useMcpSettings } from '../features/mcp/useMcpSettings'
 import { createDefaultLlm, useModelSettings } from '../features/models/useModelSettings'
@@ -10,16 +12,17 @@ import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { useAgentSettings } from '../features/agents/useAgentSettings'
 import { shouldFallbackAgentSelection } from '../shared/agentSelection'
-import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary } from '../shared/contracts/types'
+import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type CurrentUserContext } from '../shared/contracts/types'
 
 export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'role-access' | 'rag'
 
 interface SettingsOptions {
+  currentUser: Ref<CurrentUserContext | null>
+  onAgentFallback: () => void
+  refreshWorkspace?: () => Promise<void>
   agents: Ref<AgentSummary[]>
   selectedAgentId: Ref<string>
   selectedRuntimeId?: Ref<string>
-  onFallback?: () => void
-  onAccessChanged?: () => Promise<void>
   notifyError: (error: unknown) => void
 }
 
@@ -31,30 +34,27 @@ interface SettingsOptions {
  * Agent 配置。Agent 配置里的旧绑定列表原样回传，保证尚未归类的资源继续按旧绑定生效。
  */
 export function useSettings(options: SettingsOptions) {
-  // Editor identity is independent of the active conversation, even before save.
-  const editingAgentId = ref(options.selectedAgentId.value)
-  let agentRequest = 0
   const runtimeSettings = useRuntimeSettings(options.selectedRuntimeId ?? ref(''), options.notifyError)
   const showSettings = ref(false)
 
   const activeSettings = ref<SettingsPanel>('gateway')
 
-  const refreshingAgents = ref(false)
-
+  const agentCatalog = createCatalogLoader(options.agents, () => api.listAgents(), options.notifyError)
+  const refreshingAgents = agentCatalog.loading
 
   const config = ref<AgentConfigEntity | null>(null)
 
-  const { llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, resetModels, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ notifyError: options.notifyError })
+  const { resetLlmCatalog, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ notifyError: options.notifyError })
   const mcp = useMcpSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
   const skill = useSkillSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
   const rag = useRagSettings({
-    selectedAgentId: editingAgentId, config, agents: options.agents,
+    selectedAgentId: options.selectedAgentId, config, agents: options.agents,
     notifyError: options.notifyError,
   })
 
   const { savingConfig, showAgentEditor, isNewAgent, createAgent, editAgent, saveConfig } = useAgentSettings({
-    config, agents: options.agents, selectedAgentId: editingAgentId, notifyError: options.notifyError,
-    switchSelectedAgent, loadConfig,
+    config, agents: options.agents, notifyError: options.notifyError,
+    clearEditor: handleAgentChange, loadConfig,
   })
 
   // 归属功能之前内嵌在 Agent 配置里的 MCP/Skill 定义：只能原样保留（Skill 可移除），不能调整归属。
@@ -75,29 +75,20 @@ export function useSettings(options: SettingsOptions) {
   }
 
   async function refreshAgents(showSuccess = true): Promise<void> {
-    const request = ++agentRequest
-    refreshingAgents.value = true
-    try {
-      const refreshed = await api.listAgents()
-      if (request !== agentRequest) return
-      options.agents.value = refreshed
-      if (shouldFallbackAgentSelection(options.selectedAgentId.value, refreshed)) {
-        options.selectedAgentId.value = refreshed[0]?.agentId || AUTO_AGENT_ID
-        options.onFallback?.()
+    await agentCatalog.load(() => {
+      if (shouldFallbackAgentSelection(options.selectedAgentId.value, options.agents.value)) {
+        options.selectedAgentId.value = options.agents.value[0]?.agentId || AUTO_AGENT_ID
+        options.onAgentFallback()
       }
       if (showSuccess) ElMessage.success('Agent 列表已刷新')
-    } catch (error) {
-      if (request === agentRequest) options.notifyError(error)
-    } finally {
-      if (request === agentRequest) refreshingAgents.value = false
-    }
+    })
   }
 
   // 并发加载守卫：快速切换 Agent/打开设置时，迟到的旧响应不得覆盖新选择，
   // 否则编辑器会显示旧 Agent 的配置并可能把旧配置保存到错误的 agentId 上。
   let loadConfigRequestSeq = 0
 
-  async function loadConfig(agentId = editingAgentId.value): Promise<boolean> {
+  async function loadConfig(agentId = options.selectedAgentId.value): Promise<boolean> {
     if (!agentId || agentId === AUTO_AGENT_ID) return false
     const requestId = ++loadConfigRequestSeq
     try {
@@ -128,27 +119,43 @@ export function useSettings(options: SettingsOptions) {
     rag.selectedRagIndex.value = -1
   }
 
-  /** 切换选中的 Agent，并清掉上一个 Agent 遗留的能力草稿。 */
-  function switchSelectedAgent(agentId: string): void {
-    editingAgentId.value = agentId
+  async function switchToAgent(agentId: string): Promise<boolean> {
     handleAgentChange()
+    return loadConfig(agentId)
   }
 
-  // 切到指定 Agent 并加载它的配置；同一个 Agent 也会重新加载，保证编辑器拿到最新内容。
-  async function switchToAgent(agentId: string): Promise<boolean> {
-    if (editingAgentId.value !== agentId) switchSelectedAgent(agentId)
-    return loadConfig(agentId)
+  // Permission changes outlive the dialog. Reopening it must not lose a pending reload.
+  let accessRequest = 0
+  let accessChanged = false
+  async function refreshPermissions(forceReload = false): Promise<void> {
+    const previous = options.currentUser.value
+    if (!previous) return
+    const request = ++accessRequest
+    accessChanged ||= forceReload
+    try {
+      const user = await authApi.getCurrentUser()
+      if (request !== accessRequest || options.currentUser.value !== previous ||
+          user.tenantId !== previous.tenantId || user.userId !== previous.userId) return
+      options.currentUser.value = user
+      const allowed = ['gateway', 'health'].includes(activeSettings.value) ||
+        (activeSettings.value === 'role-access' ? user.canManageAgentRoles : user.canManageSettings)
+      if (!allowed) activeSettings.value = 'gateway'
+      if (accessChanged || user.canManageSettings !== previous.canManageSettings ||
+          user.canManageAgentRoles !== previous.canManageAgentRoles) await refreshAccess()
+    } catch (error) {
+      if (request !== accessRequest || options.currentUser.value !== previous) return
+      activeSettings.value = 'gateway'
+      options.notifyError(error)
+    }
   }
 
   async function refreshAccess(): Promise<void> {
     resetSettings()
-    options.agents.value = []
-    await Promise.all([refreshAgents(false), options.onAccessChanged?.()])
+    await (options.refreshWorkspace?.() ?? refreshAgents(false))
   }
 
   // Panel lazy load: fetch the data a panel needs when it is opened or selected.
   function loadPanelData(panel: string | number): void {
-    if (panel === 'runtime') void runtimeSettings.load()
     if (panel === 'llm') void loadLlmProfiles()
     if (panel === 'mcp') void mcp.loadMcpProfiles()
     if (panel === 'skill') void skill.loadSkillCatalog()
@@ -161,11 +168,13 @@ export function useSettings(options: SettingsOptions) {
 
   function openSettings(panel: SettingsPanel): void {
     activeSettings.value = panel
+    if (!showSettings.value) void refreshPermissions()
     showSettings.value = true
     loadPanelData(panel)
   }
 
   function handleSettingsTabChange(name: string | number): void {
+    if (name === 'runtime') void runtimeSettings.load()
     loadPanelData(name)
   }
 
@@ -189,23 +198,23 @@ export function useSettings(options: SettingsOptions) {
   }
 
   function resetSettings(): void {
-    agentRequest++
-    refreshingAgents.value = false
-    editingAgentId.value = AUTO_AGENT_ID
-    resetModels()
+    accessRequest++
+    accessChanged = false
+    agentCatalog.reset()
     runtimeSettings.reset()
     handleAgentChange()
     llmDraft.value = createDefaultLlm()
+    resetLlmCatalog()
     mcp.mcpDraft.value = createDefaultMcp()
     rag.ragDraft.value = createDefaultRag()
     llmResult.value = null
     rag.ragResult.value = null
     showAgentEditor.value = false
     showLlmEditor.value = false
-    skill.showSkillTextEditor.value = false
     mcp.showMcpEditor.value = false
     mcp.clearMcpTest()
     rag.showRagEditor.value = false
+    skill.showSkillTextEditor.value = false
   }
 
   return {
@@ -215,7 +224,7 @@ export function useSettings(options: SettingsOptions) {
     activeSettings,
     refreshingAgents,
     config,
-    llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm,
+    resetLlmCatalog, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm,
     ...mcp,
     ...skill,
     ...rag,
@@ -225,8 +234,8 @@ export function useSettings(options: SettingsOptions) {
     savingConfig,
     showAgentEditor,
     isNewAgent,
-    resetModels, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm,
-    refreshAgents, refreshAccess, loadConfig, switchToAgent,
+    loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm,
+    refreshAgents, refreshAccess, refreshPermissions, loadConfig, switchToAgent,
     editAgent: editAgentWithCatalog,
     createAgent: createAgentWithCatalog,
     saveConfig, handleAgentChange, openSettings, handleSettingsTabChange, resetSettings,

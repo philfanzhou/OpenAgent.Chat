@@ -40,6 +40,8 @@ try {
       messageId: 'm' + i, role: i ? 'assistant' : 'user', sequence: i + 1, content, timestamp: startedAt,
       metadata: { extensions: { turnId: turn.id, runtimeProvider: 'OpenCode' } },
     })) }
+  let detailReads = 0
+  const nextDetail = Promise.withResolvers()
   const base = server.resolvedUrls.local[0]
   await page.route('**/*', async route => {
     const request = route.request()
@@ -62,12 +64,18 @@ try {
     if (path.endsWith('/approvals/ap1/approve')) pending = false
     const approval = { approvalId: 'ap1', state: pending ? 0 : 1, toolName: 'prepare_report', previewJson: '{}',
       createdAt: startedAt, execution: 0 }
+    if (path === '/api/v1/agent/conversations/c1') detailReads++
+    if (path === '/api/v1/agent/conversations/c2') {
+      await nextDetail.promise
+      return route.fulfill({ json: { ...record, conversationId: 'c2', title: '其他会话',
+        messages: [{ ...record.messages[0], messageId: 'other' }] } })
+    }
     const responses = {
       '/auth/session': { mode: 'Basic', authenticated: true, csrf: 'fixture' },
       '/api/v1/agent/me': { tenantId: 'demo', userId: 'demo-user', username: '演示用户', isAuthenticated: true, canManageSettings: admin },
       '/api/v1/agent/agents': agents,
       '/api/v1/agent/models': { models: [{ id: 'default', name: '通用模型', modelId: 'general' }] },
-      '/api/v1/agent/conversation-directory': { items: [record] },
+      '/api/v1/agent/conversation-directory': { items: [{ ...record, messages: [], turns: [] }] },
       '/api/v1/agent/conversations/c1': record,
       '/api/v1/agent/conversations/c1/approvals': [approval],
       '/api/v1/agent/conversations/c1/approvals/ap1/approve': approval,
@@ -113,7 +121,7 @@ try {
     assert.equal(await page.locator('textarea').first().inputValue(), '下周跟进')
     assert.match(await page.locator('.route-indicator').locator('..').innerText(), /数据分析助手/)
     await page.getByText('1 待审批', { exact: true }).waitFor()
-    await button('批准').click()
+    await button('批准执行').click()
     await page.getByText('1 待审批', { exact: true }).waitFor({ state: 'hidden' })
     await button('发送').click()
     await button('恢复连接').waitFor()
@@ -141,6 +149,23 @@ try {
     await page.goBack()
     await page.waitForURL('**/#/chat/c1')
     await page.locator('[data-message-id="m1"]').waitFor()
+    // Cold navigation from a task must reuse the detail used to find the input.
+    taskOnPage = true
+    await page.goto(base + '#/tasks')
+    await page.evaluate(() => sessionStorage.clear())
+    await page.reload()
+    await button('原消息').waitFor()
+    const before = detailReads
+    await button('原消息').click()
+    await page.locator('[data-message-id="m0"]:focus').waitFor()
+    assert.equal(detailReads - before, 1)
+    // Direct links can point outside the cached directory. Do not leave the
+    // previous composer usable while the new detail is pending.
+    await page.goto(base + '#/chat/c2')
+    await page.getByText('正在载入会话…').waitFor()
+    assert.equal(await page.locator('textarea').first().isVisible(), false)
+    nextDetail.resolve()
+    await page.locator('[data-message-id="other"]').waitFor()
     await page.setViewportSize({ width: 1000, height: 760 })
     await page.goto(base + '#/settings/agents')
     await page.locator('.agent-overview').waitFor()

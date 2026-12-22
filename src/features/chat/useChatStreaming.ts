@@ -2,10 +2,11 @@ import { replyText, type ReplySource } from '../../shared/presentation/reply'
 import { blocksRetry, finishTurn, turnForMessage } from './turns'
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { ApiError } from '../../shared/api/http'
 import { randomUuid } from '../../shared/browserCrypto'
 import { httpQueueNotice, queueNoticeFor } from './queueNotice'
 import { createTurnReducer } from './turnReducer'
-import { createConversationReconciler, type ChatServices } from './conversationReconciler'
+import { createConversationReconciler, lastUserMessage, type ChatServices } from './conversationReconciler'
 import { AUTO_AGENT_ID, type AgentSummary, type ConversationMessage, type ConversationRecord } from '../../shared/contracts/types'
 import type { PendingFile } from '../../shared/presentation/pendingFile'
 import type { useConversationStreams } from './useConversationStreams'
@@ -26,13 +27,6 @@ export interface ChatStreamingOptions {
   replaceConversation: (detail: ConversationRecord, previousConversationId?: string) => void
   refreshConversations: (showError?: boolean) => Promise<void>
   notifyError: (error: unknown) => void
-}
-
-function lastUserMessage(messages: ConversationMessage[] = []): ConversationMessage | undefined {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    if (messages[index]?.role === 'user') return messages[index]
-  }
-  return undefined
 }
 
 /**
@@ -58,12 +52,15 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     const conversationId = options.selectedConversation.value?.conversationId
     if (!conversationId) return
     const stream = options.streams.getByConversation(conversationId)
-    if (stream) stream.cancelReason = 'user'
+    if (!stream || stream.cancelReason) return
+    stream.cancelReason = 'user'
     try {
       await api.cancelChat(conversationId)
-      options.streams.cancelConversation(conversationId, 'user')
+      // The producer can finish and a new turn can start before this reply arrives.
+      options.streams.cancelRequest(stream.requestId, 'user')
     } catch (error) {
-      if (stream && !stream.controller.signal.aborted) stream.cancelReason = undefined
+      if (stream.controller.signal.aborted || !options.streams.getByRequest(stream.requestId)) return
+      stream.cancelReason = undefined
       options.notifyError(error)
     }
   }
@@ -132,6 +129,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     let streamError: { title?: string; detail?: string; traceId?: string; code?: string } | undefined
     let reducer: ReturnType<typeof createTurnReducer> | undefined
     let streamedAssistant: ConversationMessage | undefined
+    const priorMessages = resume?.messages
     let receivedDone = false
     let completedAgentId = conversation.agentId
     let receivedEvent = false
@@ -141,8 +139,9 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     async function reloadPersistedConversation(
       targetConversationId: string,
       currentConversation: ConversationRecord,
+      expectedInput?: ConversationMessage,
     ) {
-      const persisted = await reconcile(targetConversationId, currentConversation, streamedAssistant)
+      const persisted = await reconcile(targetConversationId, currentConversation, streamedAssistant, expectedInput)
       if (['logout', 'unload', 'delete'].includes(streamState.cancelReason ?? '')) return
       if (persisted.status === 'Running') {
         currentConversation.status = 'Running'
@@ -252,7 +251,8 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       reducer?.flush()
       if (!receivedDone && (!resume || receivedEvent)) throw new Error('流连接在完成事件前意外结束')
       try {
-        const persisted = await reconcile(conversationId, conversation, assistantMessage)
+        const persisted = await reconcile(conversationId, conversation, assistantMessage,
+          receivedDone ? undefined : lastUserMessage(conversation.messages))
         if (streamState.controller.signal.aborted) throw streamState.controller.signal.reason
         if (resume && !receivedEvent && persisted.status === 'Running') throw new Error('当前会话没有可重连的执行，请重试')
         completedAgentId = persisted.agentId
@@ -291,7 +291,11 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
         if (!streamError) options.streams.cancelRequest(requestId, 'network')
         // A network failure alone says nothing about execution. Reconcile before
         // exposing retry. Never offer another POST while the server is still live.
-        const interrupted = !streamError && !queueNotice && (resume || receivedEvent)
+        // The POST may already be accepted when the connection dies before
+        // the first frame. Explicit HTTP rejections and local file errors differ.
+        const interrupted = !streamError && !queueNotice && !!streamedAssistant
+          && (!!resume || receivedEvent || !(error instanceof ApiError && error.status > 0))
+        if (priorMessages && !receivedEvent) conversation.messages = priorMessages
         if (!interrupted) conversation.status = 'Failed'
         const lastMessage = conversation.messages?.at(-1)
         if (!interrupted && lastMessage?.role === 'assistant') {
@@ -303,7 +307,8 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
           }
         }
         try {
-          const recovered = await reloadPersistedConversation(conversationId, conversation)
+          const recovered = await reloadPersistedConversation(conversationId, conversation,
+            interrupted ? lastUserMessage(conversation.messages) : undefined)
           if (recovered === 'running' || (interrupted && (recovered === 'Completed' || recovered === 'Cancelled'))) return
         } catch {
           if (interrupted && !receivedDone) {

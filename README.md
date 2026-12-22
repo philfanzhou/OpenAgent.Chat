@@ -10,7 +10,7 @@ Vue 3 工作台与 ASP.NET Core 10 服务同源部署。生产镜像只运行 .N
 ## 工作台导航和状态
 
 - Vue Router 使用 Hash 路由。支持 `#/chat/:conversationId`、`#/files`、`#/tasks/:turnId?conversation=会话ID`、`#/settings/agents`、`#/settings/models`、`#/settings/mcp` 和 `#/diagnostics`。任务链接保留会话 ID，任务离开列表首页后仍可回读轮次。资源权限由服务端校验。
-- Pinia 的 [工作台状态](src/app/workspace.ts) 管理身份、可选目录、聊天选择和任务刷新。编辑器草稿留在各功能域，切换设置、取消或保存不主动切换聊天 Agent。MCP 与 Skill 的即时绑定操作独立生效，取消编辑不撤销已保存的绑定。
+- Pinia 的 [工作台状态](src/app/workspace.ts) 管理身份、Agent 列表、聊天选择和任务刷新。[授权目录](src/app/useWorkspaceCatalog.ts) 负责刷新模型和运行时。编辑器草稿留在各功能域，切换设置、取消或保存不主动切换聊天 Agent。MCP 与 Skill 的即时绑定操作独立生效，取消编辑不撤销已保存的绑定。
 - [流式控制器](src/features/chat/useChatStreaming.ts) 管理请求、重试和订阅。[事件处理](src/features/chat/turnReducer.ts) 更新当前轮次，[历史合并](src/features/chat/conversationReconciler.ts) 负责回读。已开始的轮次断流后，可恢复订阅。服务端确认仍在运行时禁止重复发送。步骤耗时只展示接口返回的值。
 - 任务中心和执行步骤依赖支持对应接口的 OpenAgent 版本。旧版本缺少任务接口时保留页面加载错误及重试入口。
 
@@ -43,6 +43,8 @@ pnpm dev
 | `OPENAGENT_CHAT_OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
 | `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
 | `OPENAGENT_CHAT_OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
+| `OPENAGENT_CHAT_OIDC_LOGOUT_HINT` | 默认 false。要求 RP-Initiated Logout 提示令牌的提供方设为 true。退出时以经过验证的 id_token_hint 替换 client_id。退出端点及反向代理必须屏蔽查询串日志 |
+| `OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER` | 默认 false。提供方保证在授权响应中返回 iss 时可开启。无论此值如何，已返回的 iss 都必须唯一且与配置完全一致 |
 | `OPENAGENT_CHAT_OIDC_SCOPES` | 空格分隔，默认 `openid profile email`，必须包含 `openid` |
 
 ## 请求和会话
@@ -51,9 +53,10 @@ pnpm dev
 - `POST /auth/login` 创建有效期 5 分钟的一次性登录记录，返回 IdP 跳转地址。浏览器跳转到 IdP 后通过 `GET /auth/callback` 返回。Chat 服务端校验登录 Cookie、state、nonce 和 ID Token 签名等，成功后签发新的随机会话 ID。Cookie 使用 `__Host-` 前缀、HttpOnly、Secure、SameSite=Lax 和 Path=/。
 - 浏览器 API 需要 `X-OpenAgent-Request: 1`，写入还需 Origin 与 OPENAGENT_CHAT_PUBLIC_ORIGIN 一致。已登录的代理请求和退出操作必须携带对应会话的 `X-CSRF-Token`。不开放跨域访问。回调与存活探针有独立入口。
 - Chat 服务端仅转发 `/api/v1/agent/*`、`/api/v1/admin/*`、`/health`、`/ready` 和 `/health/report`。Router 用当前用户的 Access Token 判定身份、租户、角色及 ACL。前端继续通过 `/api/v1/agent/me` 读取身份。浏览器不能指定上游、覆盖认证头或指定租户。
-- 有刷新凭据时，下一个请求会在 Access Token 临近到期时触发续期。同一会话的并发请求共享刷新结果。已建立的 SSE 不受续期干扰。刷新失败或 Router 返回 401 时重新登录，403 保留会话。不重放聊天、上传等写请求。
+- 有刷新凭据时，下一个请求会在 Access Token 临近到期时触发续期。同一会话的并发请求共享刷新结果。已建立的 SSE 不受续期干扰。授权拒绝或 Router 返回 401 时结束会话，403 保留会话。已启用自动登录时可尝试一次静默恢复，仅为同一租户和用户恢复会话选择。明确的临时错误会短暂退避，响应丢失时不会复用可能已轮换的凭据。退出时先关闭本地会话，再尝试撤销最新凭据。不重放聊天、上传等写请求。
 - `POST /auth/logout` 先删除会话并清理 Cookie，再按 IdP 支持情况尝试撤销 Refresh Token 和跳转到结束会话端点。跳转使用 client_id，部分 IdP 会显示退出确认页。下次登录请求带上 `prompt=login`。
-- **单实例部署**。会话在进程内存中存放，绝对有效期 8 小时。最多同时保存 10,000 个登录会话与 2,000 个待回调记录，定期清理。进程重启、滚动替换会要求重新登录。当前没有共享会话库，不能在多副本间随机分发请求。
+- Chat 不自动追加 offline_access。SignaCore 可为服务端机密客户端开启刷新，配置相应密钥并请求 openid profile offline_access。Keycloak 使用普通在线会话即可，无需离线权限。以提供方的过期和撤销策略为准，未返回刷新令牌时只使用当前访问凭据。
+- **单实例部署**。会话在进程内存中存放，空闲 8 小时后失效，成功的交互式 API 请求会延长此期限，持续使用没有额外的 8 小时上限。Basic 没有刷新令牌，每次由 Router 校验。状态检查、健康探测和后台任务角标不会续期。最多同时保存 10,000 个登录会话与 2,000 个待回调记录，定期清理。进程重启、滚动替换会要求重新登录。当前没有共享会话库，不能在多副本间随机分发请求。
 
 ## 构建与部署
 
@@ -103,3 +106,29 @@ location / {
 版本归档保留提交号和版本号两个本地标签，不自动覆盖 `openagent-chat:latest`。在 OpenAgent 部署目录中，用 `docker tag openagent-chat:1.2.3-rc.1 openagent-chat:latest` 选择已加载的 RC，再执行 `scripts/deploy.sh app`。请替换为实际版本。若是旧归档，请使用 `docker load` 输出的标签。
 
 项目采用 [MIT 许可证](LICENSE)。
+
+### OIDC 兼容性验证
+
+使用授权码和 PKCE。精确登记 `{OPENAGENT_CHAT_PUBLIC_ORIGIN}/auth/callback` 与退出地址 `{OPENAGENT_CHAT_PUBLIC_ORIGIN}/`。直接登录客户端使用独立受众。可从 `openid profile` 开始，仅在提供方已启用离线续期时添加 `offline_access`。开启退出提示会将已验证的 ID Token 经浏览器带至身份提供方退出地址，需先确认该地址受信任且提示令牌尚未过期。仅本地退出成功时，身份提供方的登录会话可能仍然有效。Basic 模式无需这些参数。运行 `pnpm check` 验证两种模式。
+
+### Optional automatic OIDC login
+
+Set `OPENAGENT_CHAT_OIDC_AUTO_LOGIN=true` to try one top-level OIDC code flow with `prompt=none` when no local session is available. A provider requiring interaction returns to the manual sign-in screen. Explicit logout suppresses the attempt. The default is off. Basic ignores this option.
+
+Same-origin sign-in applications may rotate an opaque Secure HttpOnly `__Host-browser-context` cookie and notify the `browser-session` broadcast channel on account changes. Use `active-` plus fresh randomness after login and a different prefix during transitions and logout. Chat rejects stale sessions and callbacks. No cookie value grants access. Other providers need no marker. Without this optional integration, a valid local session lasts until logout or expiry.
+
+## Optional context providers
+
+Keep OPENAGENT_CHAT_CONTEXT_PROVIDER unset for standalone installations. Basic ignores it. For OIDC with a same-origin browser session, set it to one or more comma-separated HTTPS service roots behind a private gateway. Route /api/v1/contexts/* to Chat. Pass the existing secure HttpOnly __Host-browser-context cookie to Chat, rotating its active- random value at every login and invalidating it at logout. Silent login is an independent setting.
+
+The gateway must authenticate Chat (for example, an exclusive fixed peer on a private network) and deny public or other callers. Never route the internal provider path through public ingress. The Chat backend sends only the verified X-Context-Issuer, X-Context-Subject, X-Context-Browser (uppercase SHA-256 hex of the active generation), and the selected X-Context-Revision. The browser never supplies an issuer, subject, destination URL or access token to the proxy. The generation is a correlation value only. Providers must enforce their own grant expiry and live authorization on every operation.
+
+With both silent login and an active context integration, Chat can recover an expired browser session on focus or HTTP 401. Concurrent failures share one prompt-free redirect. A failed return or a disabled auto-login flag stops recovery. For up to one minute the tab can reopen a thread using a read-only history request after tenant, user, provider, context and revision match. Messages and uploads are never replayed. Providers own credential renewal and revocation. A 409 or 410 requires a fresh choice.
+
+Signing out of an active integrated workspace clears Chat, blocks silent entry for that browser generation and attempts to revoke its own grant. The host keeps its session. Standalone OIDC retains its end-session redirect.
+
+Each root exposes GET /contexts. Use 204 for no active grant or JSON with version 1, preferred (optional contextId), selectedAt (UTC Unix microseconds of the last explicit selection) and items. Each item has an opaque contextId, revision, source with id and displayName, displayName, agentId and capabilities (chat, history, files). Use URL-safe alphanumeric identifiers with hyphen or underscore up to 128 characters. Include only authorized labels. Revisions must change when a grant is replaced. Reject stale operations with 409 or 410. A launch fragment #context=ID selects only an unambiguous current entry.
+
+Under /contexts/{contextId} support GET detail, POST activate, POST chat or chat/stream (message, optional conversationId and fileIds), GET conversations and conversations/search (skip, keyword), GET/DELETE conversations/{id}, GET conversations/{id}/stream, POST conversations/{id}/cancel, POST files (multipart file), and GET files/{id}/download with conversationId. Return JSON summaries with conversationId and title, details with messages (role, content and fileIds), upload fileId, binary downloads or SSE conversation, content, done and error events. A provider must bind all these operations to the same authorization partition.
+
+Tabs pin their own selection. Changes elsewhere offer an explicit switch. Unavailable providers leave the personal workspace selectable and never replay a request. Disable by removing the provider setting and restarting Chat.

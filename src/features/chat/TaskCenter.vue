@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import ApprovalPreview from './ApprovalPreview.vue'
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { request, ApiError } from '../../shared/api/http'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
@@ -34,9 +35,8 @@ async function refresh(silent = false) {
   const current = listRequest = new AbortController()
   if (!silent) loading.value = true
   try {
-    const page = await taskPage(filter.value, conversation.value, cursors.value.at(-1), current.signal)
+    const page = await taskPage(filter.value, conversation.value, cursors.value.at(-1), current.signal, 25, silent)
     if (current.signal.aborted) return
-    if (!Array.isArray(page.items)) throw new Error('服务尚未提供任务列表')
     const previous = selected.value
     items.value = page.items
     next.value = page.nextCursor
@@ -44,15 +44,22 @@ async function refresh(silent = false) {
     emit('pending', page.pendingCount)
     failure.value = ''
     if ((!previous && selected.value) || needsFinalDetail(previous, selected.value)
-      || (opened.value && !selected.value && !detailRequest && !detail.value)) reloadDetail()
+      || (opened.value && !selected.value && !detailRequest && !detail.value)) reloadDetail(silent)
   } catch (error) {
-    if (!current.signal.aborted) failure.value = error instanceof Error ? error.message : '任务加载失败'
+    if (current.signal.aborted) return
+    if (error instanceof ApiError && error.status === 404) {
+      items.value = []
+      next.value = undefined
+      if (opened.value) emit('inspect', '')
+      emit('pending', 0)
+    }
+    failure.value = error instanceof Error ? error.message : '任务加载失败'
   } finally {
     if (!current.signal.aborted) loading.value = false
   }
 }
 
-async function loadDetail() {
+async function loadDetail(background: boolean) {
   detailRequest?.abort()
   detailRequest = undefined
   const task = selected.value
@@ -62,7 +69,7 @@ async function loadDetail() {
   const current = detailRequest = new AbortController()
   try {
     const result = await request<ConversationRecordDto>('/api/v1/agent/conversations/' + encodeURIComponent(conversationId),
-      { signal: AbortSignal.any([current.signal, AbortSignal.timeout(15000)]) })
+      { headers: background ? { 'X-OpenAgent-Background': '1' } : undefined, signal: AbortSignal.any([current.signal, AbortSignal.timeout(15000)]) })
     if (current.signal.aborted || turnId !== opened.value) return
     const snapshot = result.turns?.find(item => item.id === turnId)
     if (snapshot && task && !isActiveTask(task.state) && isActiveTask(snapshot.state)) {
@@ -79,12 +86,12 @@ async function loadDetail() {
   }
 }
 
-function reloadDetail() {
+function reloadDetail(background = false) {
   detail.value = undefined
   detailError.value = ''
-  void loadDetail()
+  void loadDetail(background)
 }
-watch([opened, () => props.targetConversation], reloadDetail)
+watch([opened, () => props.targetConversation], () => reloadDetail())
 watch(() => props.revision, () => { if (!busy.value) void refresh(true) })
 watch([filter, conversation], () => { cursors.value = [] })
 watch([filter, conversation, () => cursors.value.length], () => {
@@ -121,8 +128,13 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
         ElMessage.info('审批已结束，请刷新')
         return
       }
-      await ElMessageBox.confirm(approval.previewJson || '没有提供参数预览',
-        (action === 'approve' ? '批准执行 ' : '拒绝执行 ') + approval.toolName, { type: 'warning' })
+      const email = approval.toolName === 'send_email'
+      const label = (action === 'approve' ? '批准' : '拒绝') + (email ? '发送' : '执行')
+      await ElMessageBox.confirm(
+        h(ApprovalPreview, { toolName: approval.toolName, previewJson: approval.previewJson }),
+        label + (email ? '邮件' : ' ' + approval.toolName),
+        { confirmButtonText: label, cancelButtonText: '返回', customClass: 'approval-confirm' },
+      )
       if (!alive) return
       const result = await taskApproval(task, action)
       if (alive) emit('changed', task)
@@ -184,9 +196,9 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
         </div>
       </div>
       <div v-if="opened === task.turnId" class="detail">
-        <p v-if="detailError">{{ detailError }} <el-button size="small" @click="loadDetail">重试</el-button></p>
+        <p v-if="detailError">{{ detailError }} <el-button size="small" @click="loadDetail(false)">重试</el-button></p>
         <template v-else-if="turn">
-          <el-button v-if="task.canStop" text size="small" @click="loadDetail">刷新步骤</el-button>
+          <el-button v-if="task.canStop" text size="small" @click="loadDetail(false)">刷新步骤</el-button>
           <TurnDetail :turn="turn" :turns="detail?.turns || []" :messages="detail?.messages" />
         </template>
         <p v-else>正在读取执行过程…</p>
@@ -201,6 +213,14 @@ async function act(task: ChatTask, action: 'stop' | 'approve' | 'deny') {
 </template>
 
 <style scoped>
+:global(.el-message-box.approval-confirm) {
+  --el-messagebox-width: min(540px, 92vw);
+  border-radius: var(--r-lg); padding: 18px;
+}
+:global(.approval-confirm .el-message-box__title) { font-size: 16px; font-weight: 600; }
+:global(.approval-confirm .el-message-box__message) { width: 100%; min-width: 0; }
+:global(.approval-confirm .el-message-box__content) { padding: 14px 0; border-block: 1px solid var(--border); }
+
 .task-center { margin: 0 auto; max-width: 900px; padding: clamp(14px, 3vw, 40px); color: var(--text); font-size: 14px }
 header, .filters, .task-row, .actions, footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
 .hint { color: var(--text-muted); font-size: 13px; }

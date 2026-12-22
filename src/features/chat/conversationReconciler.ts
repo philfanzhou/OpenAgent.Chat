@@ -4,6 +4,13 @@ import type { api as chatApi } from './api'
 import type { PendingFile } from '../../shared/presentation/pendingFile'
 import type { MessageFile } from '../../shared/contracts/types'
 
+export function lastUserMessage(messages: ConversationMessage[] = []): ConversationMessage | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (messages[index]?.role === 'user') return messages[index]
+  }
+  return undefined
+}
+
 export interface ChatServices {
   api: typeof chatApi & {
     getConversation: (id: string) => Promise<ConversationRecord>
@@ -39,8 +46,18 @@ export function createConversationReconciler({ api, mergeOptimisticUserMessages 
     }
   }
 
-  async function reconcile(id: string, current: ConversationRecord, snapshot?: ConversationMessage) {
+  async function reconcile(id: string, current: ConversationRecord, snapshot?: ConversationMessage, expectedInput?: ConversationMessage) {
     const persisted = await api.getConversation(id)
+    // Verify the raw terminal snapshot before adding optimistic rows. An older
+    // Completed record must not make a truncated answer look final.
+    if (expectedInput && persisted.status !== 'Running') {
+      const input = lastUserMessage(persisted.messages)
+      const turn = expectedInput.metadata?.extensions?.turnId
+      const remoteTurn = input?.metadata?.extensions?.turnId
+      const matches = turn && remoteTurn ? turn === remoteTurn : input && (input.messageId === expectedInput.messageId
+        || (input.sequence === expectedInput.sequence && input.content === expectedInput.content))
+      if (!matches) throw new Error('本轮执行结果尚未同步')
+    }
     await attachPersistedApprovals(persisted, id, current.approvals)
     // A live snapshot may be partial. Never merge a local failure into a still running turn.
     if (snapshot && persisted.status !== 'Running') {
