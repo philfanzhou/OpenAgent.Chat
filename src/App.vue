@@ -77,7 +77,10 @@ let workspaceVersion = 0
 const workspaceLoading = ref(false)
 const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
 const conversationStreams = useConversationStreams()
-const { sidebarCollapsed, contextCollapsed, toggleSidebar, toggleContext, startSidebarResize, startContextResize } = usePanelLayout()
+const {
+  sidebarCollapsed, toggleSidebar, closeSidebarOverlay, startSidebarResize,
+  contextCollapsed, toggleContext, startContextResize,
+} = usePanelLayout()
 
 const authentication = useAuthentication({
   currentUser,
@@ -253,6 +256,7 @@ const conversationFiles = computed(() => {
 })
 
 function openFiles(picking = false) {
+  closeSidebarOverlay()
   locating++
   pickingFile.value = picking
   openPage('files')
@@ -285,10 +289,12 @@ async function locateFile(item: CatalogItem) {
 
 
 function showChat() {
+  closeSidebarOverlay()
   locating++
   returnToChat()
 }
 function showTasks() {
+  closeSidebarOverlay()
   locating++
   openPage('tasks')
 }

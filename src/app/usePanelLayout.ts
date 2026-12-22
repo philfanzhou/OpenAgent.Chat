@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 
 /**
  * Panel layout controller — makes the sidebar and context panel
@@ -49,6 +49,7 @@ export interface PanelLayout {
   contextWidth: Ref<number>
   contextCollapsed: Ref<boolean>
   toggleSidebar: () => void
+  closeSidebarOverlay: () => void
   toggleContext: () => void
   startSidebarResize: (event: PointerEvent) => void
   startContextResize: (event: PointerEvent) => void
@@ -61,7 +62,23 @@ export interface PanelLayout {
 export function usePanelLayout(): PanelLayout {
   const initialState = loadState()
   const sidebarWidth = ref(initialState.sidebarWidth)
-  const sidebarCollapsed = ref(initialState.sidebarCollapsed)
+  // The narrow overlay must never overwrite the saved desktop preference.
+  const desktopCollapsed = ref(initialState.sidebarCollapsed)
+  const media = window.matchMedia('(max-width: 640px)')
+  const narrow = ref(media.matches)
+  const overlayOpen = ref(false)
+  const sidebarCollapsed = computed(() => narrow.value ? !overlayOpen.value : desktopCollapsed.value)
+
+  function closeSidebarOverlay() {
+    overlayOpen.value = false
+  }
+
+  function onBreakpointChange() {
+    narrow.value = media.matches
+    closeSidebarOverlay()
+  }
+  media.addEventListener('change', onBreakpointChange)
+
   const contextWidth = ref(initialState.contextWidth)
   const contextCollapsed = ref(initialState.contextCollapsed)
 
@@ -70,7 +87,7 @@ export function usePanelLayout(): PanelLayout {
       STORAGE_KEY,
       JSON.stringify({
         sidebarWidth: sidebarWidth.value,
-        sidebarCollapsed: sidebarCollapsed.value,
+        sidebarCollapsed: desktopCollapsed.value,
         contextWidth: contextWidth.value,
         contextCollapsed: contextCollapsed.value,
       }),
@@ -90,7 +107,8 @@ export function usePanelLayout(): PanelLayout {
   }
 
   function toggleSidebar(): void {
-    sidebarCollapsed.value = !sidebarCollapsed.value
+    if (narrow.value) overlayOpen.value = !overlayOpen.value
+    else desktopCollapsed.value = !desktopCollapsed.value
   }
 
   function toggleContext(): void {
@@ -140,9 +158,10 @@ export function usePanelLayout(): PanelLayout {
   watch([sidebarWidth, sidebarCollapsed, contextWidth, contextCollapsed], applyVars, {
     immediate: true,
   })
-  watch([sidebarCollapsed, contextCollapsed], persist)
+  watch([desktopCollapsed, contextCollapsed], persist)
 
-  onBeforeUnmount(() => {
+  onScopeDispose(() => {
+    media.removeEventListener('change', onBreakpointChange)
     document.body.style.cursor = ''
     document.body.style.userSelect = ''
   })
@@ -153,6 +172,7 @@ export function usePanelLayout(): PanelLayout {
     contextWidth,
     contextCollapsed,
     toggleSidebar,
+    closeSidebarOverlay,
     toggleContext,
     startSidebarResize,
     startContextResize,

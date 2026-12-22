@@ -1459,6 +1459,7 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
 
 @media (max-width: 640px) {
   .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 10; }
+  .sidebar-resize { display: none; }
   .main-panel { width: 100%; }
   .topbar-copy { display: none; }
   .topbar-actions { flex: 1; min-width: 0; }
