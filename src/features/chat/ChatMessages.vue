@@ -501,14 +501,4 @@ defineExpose({ scrollToBottom, locateMessage })
 .branch-actions button { display: grid; place-items: center; border: 0; width: 29px; height: 29px;
   cursor: pointer; background: transparent; color: var(--text-muted); border-radius: 8px; }
 .branch-actions button:hover, .branch-actions button:focus-visible { background: var(--accent-soft); color: var(--accent-hover); }
-.reasoning { width: 100%; color: var(--text-muted); font-size: 13px; margin: 0 0 10px; }
-.reasoning > summary { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; list-style: none; font-weight: 550; }
-.reasoning > summary svg { color: var(--accent-hover); }
-.reasoning > summary small { font-weight: 400; color: var(--text-faint); }
-.reasoning > summary span { font-size: 18px; line-height: 1; }
-.reasoning[open] > summary span { transform: rotate(90deg); }
-.reasoning > summary::-webkit-details-marker { display: none; }
-.reasoning .process-bundle-body { margin: 8px 0 0 7px; padding: 0 0 0 10px; border-left: 2px solid var(--accent-border); }
-.reasoning .process-step-index { color: var(--accent-hover); background: var(--accent-soft); }
-
 </style>

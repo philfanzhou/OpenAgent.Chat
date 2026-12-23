@@ -45,6 +45,10 @@ try {
       messageId: 'm' + i, role: i ? 'assistant' : 'user', sequence: i + 1, content, timestamp: startedAt,
       metadata: { extensions: { turnId: turn.id, runtimeProvider: 'OpenCode' } },
     })) }
+  record.messages[1].processActivities = [
+    { kind: 'reasoning', content: '正在读取销售明细' },
+    { kind: 'tool', tool: { name: 'mcp__sales__weekly_report', callId: 'a', arguments: { period: '本周' }, result: '销售额 128,600 元' } },
+  ]
   let detailReads = 0
   const nextDetail = Promise.withResolvers()
   const base = server.resolvedUrls.local[0]
@@ -105,6 +109,19 @@ try {
   await page.getByText('生成汇总报表', { exact: true }).waitFor()
   await capture('execution')
   if (!process.env.TEST_DIST) {
+    const processHead = page.locator('.reasoning > summary')
+    const toolHead = page.locator('.reasoning details > summary')
+    // 子组件内的折叠标题必须应用自身样式，防止原生三角和自定义箭头同时出现。
+    assert.equal(await processHead.evaluate(el => getComputedStyle(el).display), 'flex')
+    assert.equal(await toolHead.isVisible(), false)
+    await processHead.press('Enter')
+    await toolHead.getByText('sales / weekly_report').waitFor()
+    await toolHead.press('Space')
+    await page.getByText('销售额 128,600 元', { exact: true }).waitFor()
+    assert.match(await page.locator('.reasoning pre').first().innerText(), /本周/)
+    await processHead.click()
+    assert.equal(await toolHead.isVisible(), false)
+
     const picker = page.getByLabel('执行轮次')
     await picker.selectOption('t0')
     const detail = page.locator('.context-panel .turn-detail')
