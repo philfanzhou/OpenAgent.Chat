@@ -50,6 +50,7 @@ pnpm dev
 ## 请求和会话
 
 - SPA 调用 `GET /auth/session` 获取登录模式、会话状态及已登录会话的 CSRF 随机值。浏览器只在内存中持有这个校验值。访问凭据、刷新凭据及 PKCE verifier 留在 Chat 服务端。
+- `OPENAGENT_CHAT_LOGIN_FLOW_CAPACITY` 控制每个 Chat 进程可保留的待完成登录数，默认 2000。满额时先清理过期记录，再替换最早的待完成登录。被替换的浏览器需要重新发起登录。已建立的会话不受影响。
 - `POST /auth/login` 创建有效期 5 分钟的一次性登录记录，返回 IdP 跳转地址。浏览器跳转到 IdP 后通过 `GET /auth/callback` 返回。Chat 服务端校验登录 Cookie、state、nonce 和 ID Token 签名等，成功后签发新的随机会话 ID。Cookie 使用 `__Host-` 前缀、HttpOnly、Secure、SameSite=Lax 和 Path=/。
 - 浏览器 API 需要 `X-OpenAgent-Request: 1`，写入还需 Origin 与 OPENAGENT_CHAT_PUBLIC_ORIGIN 一致。已登录的代理请求和退出操作必须携带对应会话的 `X-CSRF-Token`。不开放跨域访问。回调与存活探针有独立入口。
 - Chat 服务端仅转发 `/api/v1/agent/*`、`/api/v1/admin/*`、`/health`、`/ready` 和 `/health/report`。Router 用当前用户的 Access Token 判定身份、租户、角色及 ACL。前端继续通过 `/api/v1/agent/me` 读取身份。浏览器不能指定上游、覆盖认证头或指定租户。

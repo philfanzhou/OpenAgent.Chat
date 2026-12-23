@@ -370,3 +370,30 @@ describe('settings and chat selection are independent', () => {
     expect(options.selectedLlmProfileId.value).toBe('')
   })
 })
+
+it('deletes an inline Skill only after confirmation for the same draft', async () => {
+  stubCatalogs()
+  const { state, options } = settings()
+  const legacy = { skillId: 'old', name: 'Old', enabled: true }
+  state.config.value = agentConfig()
+  state.config.value.config.skills.instances = [legacy]
+  vi.mocked(ElMessageBox.confirm).mockReset()
+  await state.removeLegacySkill('old')
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  await state.loadSkillCatalog()
+  const remove = vi.spyOn(skillsApi, 'deleteSkillPackage').mockRejectedValue(new Error('save failed'))
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+  await state.removeLegacySkill('old')
+  expect(remove).not.toHaveBeenCalled()
+  expect(options.notifyError).not.toHaveBeenCalled()
+  expect(ElMessageBox.confirm).toHaveBeenCalledOnce()
+  vi.mocked(ElMessageBox.confirm).mockReset()
+  const pending = state.removeLegacySkill('old')
+  state.config.value = agentConfig('other')
+  state.config.value.config.skills.instances = [legacy]
+  await pending
+  expect(remove).not.toHaveBeenCalled()
+  await Promise.all([state.removeLegacySkill('old'), state.removeLegacySkill('old')])
+  expect(remove).toHaveBeenCalledExactlyOnceWith('other', 'old')
+  expect(state.deletingSkill.value).toBe(false)
+})

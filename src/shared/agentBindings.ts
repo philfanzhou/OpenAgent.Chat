@@ -9,6 +9,7 @@ export function createAgentBindings<T extends AgentOwnershipFields>(
   name: (resource: T) => string,
   save: (resource: T, ids: string[]) => Promise<unknown>,
   notifyError: (error: unknown) => void,
+  resourceId: (resource: T) => string = name,
 ) {
   async function confirm(message: string): Promise<boolean> {
     try {
@@ -30,17 +31,28 @@ export function createAgentBindings<T extends AgentOwnershipFields>(
       && !await confirm(`将「${name(resource)}」绑定到当前 Agent？未绑定的 Agent 将不可见、不可调用。可在资源明细中继续添加其他 Agent。`)) {
       return
     }
-    await save(resource, [...(resource.agentIds ?? []), agentId])
+    if (currentAgentId() === agentId) await save(resource, [...(resource.agentIds ?? []), agentId])
   }
 
   async function remove(resource: T): Promise<void> {
-    const remaining = (resource.agentIds ?? []).filter(agentId => agentId !== currentAgentId())
+    const agentId = currentAgentId()
+    if (!agentId) return
+    const remaining = (resource.agentIds ?? []).filter(id => id !== agentId)
     if (remaining.length === 0
       && !await confirm(`「${name(resource)}」当前只绑定了一个 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
       return
     }
-    await save(resource, remaining)
+    if (currentAgentId() === agentId) await save(resource, remaining)
   }
 
-  return { add, remove }
+  const pending = new Set<string>()
+  function once(action: (resource: T) => Promise<void>) {
+    return async (resource: T) => {
+      const key = resourceId(resource).toLowerCase()
+      if (pending.has(key)) return
+      pending.add(key)
+      try { await action(resource) } finally { pending.delete(key) }
+    }
+  }
+  return { add: once(add), remove: once(remove) }
 }

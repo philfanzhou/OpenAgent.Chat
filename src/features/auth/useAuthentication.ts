@@ -1,6 +1,6 @@
 import { ref, type Ref } from 'vue'
 import { ApiError, AUTH_FAILURE_EVENT, setSessionContext } from '../../shared/api/http'
-import { HEALTH_CHECK_CACHE_KEY } from '../../shared/sessionStorageKeys'
+import { HEALTH_CHECK_CACHE_KEY, browserStorage, tabStorage } from '../../shared/sessionStorageKeys'
 import { api } from './api'
 import { LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from './auth'
 import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
@@ -43,14 +43,14 @@ export function useAuthentication(options: AuthenticationOptions) {
     const current = await api.getSession().catch(() => null)
     if (previous !== authSession.value || current?.csrf === previous.csrf) return
     generation++
-    sessionStorage.removeItem(recoveryKey)
+    tabStorage.removeItem(recoveryKey)
     showLogin()
   }
 
   function invalidate(): void {
     if (!monitor || loggingOut) return
     generation++
-    sessionStorage.removeItem(recoveryKey)
+    tabStorage.removeItem(recoveryKey)
     showLogin()
     window.location.reload()
   }
@@ -58,14 +58,15 @@ export function useAuthentication(options: AuthenticationOptions) {
   async function recover(current?: AuthSession) {
     if (recovering || loggingOut) return
     const user = options.currentUser.value
+    const reason = user ? '登录已过期，请重新登录。' : '无法确认登录身份，请重新登录。'
     if ((!user && attempted) || Date.now() - lastRecovery < 60_000 || !authSession.value?.autoLogin) {
-      showLogin('登录已过期，请重新登录。')
+      showLogin(reason)
       return
     }
     recovering = true
     const ticket = ++generation
     const snapshot = options.snapshot?.()
-    showLogin('登录已过期，请重新登录。')
+    showLogin(reason)
     authView.value = 'restoring'
     try {
       const fresh = current ?? await api.getSession()
@@ -74,7 +75,7 @@ export function useAuthentication(options: AuthenticationOptions) {
         showLogin('登录状态已改变，请重新登录。')
         return
       }
-      if (user) sessionStorage.setItem(recoveryKey, JSON.stringify({ owner: identity(user), snapshot, at: Date.now() }))
+      if (user) tabStorage.setItem(recoveryKey, JSON.stringify({ owner: identity(user), snapshot, at: Date.now() }))
       attempted = true
       await beginOidc(true, ticket)
     } catch {
@@ -103,11 +104,15 @@ export function useAuthentication(options: AuthenticationOptions) {
     window.history.replaceState(null, document.title, window.location.pathname + hash)
   }
 
+  async function stopStreams(): Promise<void> {
+    try { await options.cancelStreams('logout') } catch { /* remote logout and local cleanup must still run */ }
+  }
+
   function showLogin(reason = ''): void {
     if (authView.value === 'workspace') returnHash = sanitizeReturnHash(window.location.hash)
-    if (!loggingOut) void options.cancelStreams('logout')
+    if (!loggingOut) void stopStreams()
     setSessionContext()
-    sessionStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
+    tabStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
     if (authSession.value) authSession.value = { mode: authSession.value.mode, authenticated: false }
     options.currentUser.value = null
     options.resetWorkspace()
@@ -126,7 +131,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     if (!user.isAuthenticated) throw new Error('服务端未建立已认证身份')
     const previous = options.currentUser.value
     if (previous && (previous.tenantId !== user.tenantId || previous.userId !== user.userId)) {
-      await options.cancelStreams('logout')
+      await stopStreams()
       options.resetWorkspace()
       options.closeSettings()
     }
@@ -137,8 +142,8 @@ export function useAuthentication(options: AuthenticationOptions) {
     authView.value = 'workspace'
     statusText.value = '已连接'
     await replaceHash(returnHash)
-    const saved = sessionStorage.getItem(recoveryKey)
-    sessionStorage.removeItem(recoveryKey)
+    const saved = tabStorage.getItem(recoveryKey)
+    tabStorage.removeItem(recoveryKey)
     if (saved && attempted) {
       const recovery = JSON.parse(saved)
       lastRecovery = Number(recovery.at) || 0
@@ -161,7 +166,7 @@ export function useAuthentication(options: AuthenticationOptions) {
         window.addEventListener('focus', verifyOnFocus)
         window.addEventListener('pageshow', verifyOnFocus)
       }
-      if (!config.authenticated) sessionStorage.removeItem(recoveryKey)
+      if (!config.authenticated) tabStorage.removeItem(recoveryKey)
       if (config.authenticated) await establishSession(config)
       else if (config.mode === 'JwtBearer' && config.autoLogin && !attempted) {
         attempted = true
@@ -202,12 +207,13 @@ export function useAuthentication(options: AuthenticationOptions) {
     try {
       const { url } = await api.beginLogin(silent)
       if (generation !== ticket || loggingOut) return
-      sessionStorage.setItem(returnKey, returnHash)
+      tabStorage.setItem(returnKey, returnHash)
       window.location.assign(url)
     } catch {
-      sessionStorage.removeItem(recoveryKey)
+      tabStorage.removeItem(recoveryKey)
       if (silent) showLogin()
       authError.value = '无法启动企业登录，请检查身份提供方配置。'
+    } finally {
       authLoading.value = false
     }
   }
@@ -236,10 +242,10 @@ export function useAuthentication(options: AuthenticationOptions) {
   async function logout(): Promise<void> {
     if (loggingOut) return
     generation++
-    sessionStorage.removeItem(recoveryKey)
+    tabStorage.removeItem(recoveryKey)
     loggingOut = true
     try {
-      await options.cancelStreams('logout')
+      await stopStreams()
       const { url } = await api.logout()
       logoutChannel?.postMessage('logout')
       showLogin('已退出工作台。')
@@ -260,14 +266,14 @@ export function useAuthentication(options: AuthenticationOptions) {
       logoutChannel.onmessage = verifyLogout
     }
     window.addEventListener(AUTH_FAILURE_EVENT, handleAuthenticationFailure)
-    localStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
+    browserStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
     const failed = new URLSearchParams(window.location.search).has('loginError')
-    const saved = sessionStorage.getItem(returnKey)
+    const saved = tabStorage.getItem(returnKey)
     attempted = !!saved || failed || new URLSearchParams(window.location.search).has('silentDone')
     if (saved) returnHash = sanitizeReturnHash(saved)
-    sessionStorage.removeItem(returnKey)
+    tabStorage.removeItem(returnKey)
     await detectAuthentication()
-    if (failed) authError.value = '企业登录未完成或回调已失效，请重新登录。'
+    if (failed && authView.value === 'login') authError.value = '企业登录未完成或回调已失效，请重新登录。'
   }
 
   function disposeAuthentication(): void {

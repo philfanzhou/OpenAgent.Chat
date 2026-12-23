@@ -74,6 +74,22 @@ describe('workspace model and runtime choices', () => {
     expect(options.modelId.value).toBe('m')
   })
 
+  it.each([AUTO_AGENT_ID, 'b'])('drops only the agent default when switching to %s', target => {
+    const { options, catalog } = setup()
+    options.agents.value = [{ ...agent, defaultLlmProfileId: 'm' }, { ...agent, agentId: 'b' }]
+    catalog.modelChoices.value = [model]
+    options.agentId.value = 'a'
+    catalog.applyFallbackModel()
+    expect(options.modelId.value).toBe('m')
+    expect(catalog.independentModel()).toBe('')
+    options.agentId.value = target
+    catalog.applyFallbackModel()
+    expect(options.modelId.value).toBe('')
+    catalog.selectModel('m')
+    catalog.applyFallbackModel()
+    expect(options.modelId.value).toBe('m')
+  })
+
   it('ignores both replaced and signed-out requests', async () => {
     const { options, catalog } = setup()
     const read = vi.spyOn(api, 'availableModels').mockResolvedValue({ models: [model] })

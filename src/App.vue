@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { useWorkspace } from './app/workspace'
 import { ElMessage } from 'element-plus'
-import { SELECTED_CONVERSATION_KEY } from './shared/sessionStorageKeys'
+import { SELECTED_CONVERSATION_KEY, browserStorage, tabStorage } from './shared/sessionStorageKeys'
 import { useContexts } from './features/contexts/useContexts'
 import ContextBar from './features/contexts/ContextBar.vue'
 import { useWorkspaceCatalog } from './app/useWorkspaceCatalog'
@@ -75,7 +75,7 @@ const { agents, currentUser, selectedAgentId, selectedAgent, selectedLlmProfileI
 const ready = ref(false)
 let workspaceVersion = 0
 const workspaceLoading = ref(false)
-const themeMode = ref<'light' | 'dark'>(localStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
+const themeMode = ref<'light' | 'dark'>(browserStorage.getItem('openagent.ui.theme') === 'dark' ? 'dark' : 'light')
 const conversationStreams = useConversationStreams()
 const {
   sidebarCollapsed, toggleSidebar, closeSidebarOverlay, startSidebarResize,
@@ -94,7 +94,7 @@ async function initializeWorkspace(resume?: { selection: string, thread: string 
   if (selection.value !== resume?.selection) currentThread.value = ''
   if (!selection.value && authView.value === 'workspace') {
     if (resume && !resume.selection && /^[a-zA-Z0-9_-]{1,128}$/.test(resume.thread))
-      sessionStorage.setItem(SELECTED_CONVERSATION_KEY, resume.thread)
+      tabStorage.setItem(SELECTED_CONVERSATION_KEY, resume.thread)
     await loadWorkspace()
   }
 }
@@ -223,7 +223,7 @@ const { page, switchingConversation, taskId, taskConversation, openPage, returnT
   selection: () => selectedConversation.value?.conversationId,
   clear: () => {
     clearSelectedConversation()
-    selectedAgentId.value = AUTO_AGENT_ID
+    selectAutoAgent()
   },
   select: async (id, current) => {
     const cached = conversations.value.find(item => item.conversationId === id)
@@ -272,6 +272,7 @@ const { visible, search, filter, loading, failed, next, busy, failures, legacy }
 const { message, reply, send, retry, canRetry, stopStreaming } = chatStreaming
 const drafts = useConversationDrafts({
   selected: selectedConversation, text: message, reply, files: pendingFiles,
+  draftModel: catalog.independentModel,
   model: selectedLlmProfileId, runtime: selectedRuntimeId,
   models: modelChoices, runtimes: settings.runtimeSettings.selectableProfiles,
 })
@@ -432,7 +433,7 @@ function applyTheme(): void {
   document.documentElement.dataset.theme = themeMode.value
   // Element Plus dark mode depends on both the data attribute and the dark class.
   document.documentElement.classList.toggle('dark', themeMode.value === 'dark')
-  localStorage.setItem('openagent.ui.theme', themeMode.value)
+  browserStorage.setItem('openagent.ui.theme', themeMode.value)
 }
 
 function toggleTheme(): void {
@@ -440,10 +441,15 @@ function toggleTheme(): void {
   applyTheme()
 }
 
+function selectAutoAgent() {
+  selectedAgentId.value = AUTO_AGENT_ID
+  catalog.applyFallbackModel()
+}
+
 function newConversation(): void {
   closeSidebarOverlay()
   locating++
-  if (page.value === 'chat' && !switchingConversation.value && !selectedConversation.value) selectedAgentId.value = AUTO_AGENT_ID
+  if (page.value === 'chat' && !switchingConversation.value && !selectedConversation.value) selectAutoAgent()
   else void returnToChat('')
 }
 
@@ -538,7 +544,7 @@ onBeforeUnmount(() => {
     </el-main>
     <el-main v-if="switchingConversation" role="status" class="context-state">正在载入会话…</el-main>
     <el-main v-show="page === 'chat' && !switchingConversation" class="main-panel">
-      <ChatHeader :no-available-model="noAvailableModel" :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" allow-auto :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="selectedLlmProfileId = $event" @agent-change="catalog.applyFallbackModel" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
+      <ChatHeader :no-available-model="noAvailableModel" :runtime-profiles="settings.runtimeSettings.selectableProfiles.value" :selected-runtime-id="selectedRuntimeId" @update:selected-runtime-id="selectedRuntimeId = $event" :status-text="statusText" :agents="agents" :selected-agent-id="selectedAgentId" :llm-profiles="modelChoices" :selected-llm-profile-id="selectedLlmProfileId" allow-auto :refreshing-agents="refreshingCatalog" :title="selectedConversation?.title || '新对话'" :theme-mode="themeMode" @update:selected-agent-id="selectedAgentId = $event" @update:selected-llm-profile-id="catalog.selectModel" @agent-change="catalog.applyFallbackModel" @refresh-agents="refreshCatalog" @settings="openSettings('gateway')" @toggle-theme="toggleTheme">
         <template v-if="sidebarCollapsed" #leading>
           <button class="panel-toggle open-sidebar" type="button" aria-label="展开侧栏" title="展开侧栏" @click="toggleSidebar"><WorkspaceIcon name="leftPanel" /></button>
         </template>

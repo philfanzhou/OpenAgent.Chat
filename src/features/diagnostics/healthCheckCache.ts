@@ -1,4 +1,4 @@
-import { HEALTH_CHECK_CACHE_KEY } from '../../shared/sessionStorageKeys'
+import { HEALTH_CHECK_CACHE_KEY, tabStorage } from '../../shared/sessionStorageKeys'
 
 export type CheckStatus = 'idle' | 'running' | 'ok' | 'warn' | 'error'
 export type CheckGroup = 'services' | 'infrastructure' | 'data'
@@ -20,13 +20,14 @@ export interface HealthCheckCache {
 }
 
 /** 读取上一次检测的缓存结果；缓存缺失或损坏时返回 null。 */
-export function loadHealthCheckCache(storage: Storage): HealthCheckCache | null {
+export function loadHealthCheckCache(owner: string): HealthCheckCache | null {
   try {
-    const raw = storage.getItem(HEALTH_CHECK_CACHE_KEY)
+    const raw = tabStorage.getItem(HEALTH_CHECK_CACHE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as unknown
     if (!parsed || typeof parsed !== 'object') return null
-    const cache = parsed as HealthCheckCache
+    const { owner: savedOwner, ...cache } = parsed as HealthCheckCache & { owner?: string }
+    if (savedOwner !== owner) return null
     if (typeof cache.ranAt !== 'string' || !Array.isArray(cache.checks)) return null
     return cache
   } catch {
@@ -35,9 +36,9 @@ export function loadHealthCheckCache(storage: Storage): HealthCheckCache | null 
 }
 
 /** 持久化最近一次检测结果；写入失败不影响检测结果展示。 */
-export function saveHealthCheckCache(storage: Storage, cache: HealthCheckCache): void {
+export function saveHealthCheckCache(owner: string, cache: HealthCheckCache): void {
   try {
-    storage.setItem(HEALTH_CHECK_CACHE_KEY, JSON.stringify(cache))
+    tabStorage.setItem(HEALTH_CHECK_CACHE_KEY, JSON.stringify({ owner, ...cache }))
   } catch {
     // 写入失败时保持内存中的结果即可。
   }

@@ -1,3 +1,4 @@
+import { browserStorage } from '../shared/sessionStorageKeys'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 
 /**
@@ -30,7 +31,7 @@ const MAX_CONTEXT = 360
 
 function loadState(): PanelLayoutState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = browserStorage.getItem(STORAGE_KEY)
     if (raw) {
       const state = { ...DEFAULTS, ...JSON.parse(raw) }
       if (state.sidebarWidth === 240 || state.sidebarWidth === 280) state.sidebarWidth = DEFAULTS.sidebarWidth
@@ -83,7 +84,7 @@ export function usePanelLayout(): PanelLayout {
   const contextCollapsed = ref(initialState.contextCollapsed)
 
   function persist(): void {
-    localStorage.setItem(
+    browserStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
         sidebarWidth: sidebarWidth.value,

@@ -1,4 +1,4 @@
-import { SELECTED_CONVERSATION_KEY } from '../shared/sessionStorageKeys'
+import { SELECTED_CONVERSATION_KEY, tabStorage } from '../shared/sessionStorageKeys'
 import { api as chatApi } from '../features/chat/api'
 import { api as conversations, makeLocalConversation } from '../features/conversations/api'
 import { useChatStreaming as createStream, type ChatStreamingOptions } from '../features/chat/useChatStreaming'
@@ -9,6 +9,6 @@ export function useChatStreaming(options: ChatStreamingOptions) {
   return createStream(options, {
     api: { ...chatApi, getConversation: conversations.getConversation, listApprovals: conversations.listApprovals },
     makeLocalConversation, mergeOptimisticUserMessages, toMessageFile,
-    rememberSelection: id => sessionStorage.setItem(SELECTED_CONVERSATION_KEY, id),
+    rememberSelection: id => tabStorage.setItem(SELECTED_CONVERSATION_KEY, id),
   })
 }

@@ -22,10 +22,27 @@ export function useWorkspaceCatalog(options: WorkspaceCatalogOptions) {
   let refreshRequest = 0
   let fallback: { agentId: string; modelId: string; previous: string } | undefined
 
+  let appliedDefault: string | undefined
+
+  function independentModel() {
+    return options.modelId.value === appliedDefault ? '' : options.modelId.value
+  }
+
+  function selectModel(id: string) {
+    appliedDefault = undefined
+    fallback = undefined
+    options.modelId.value = id
+  }
+
+  function applyDefault(id: string | undefined, previous: string) {
+    appliedDefault = id
+    options.modelId.value = id ?? previous
+  }
+
   function applyFallbackModel() {
     const agent = options.agents.value.find(item => item.agentId === options.agentId.value)
-    const previous = options.modelId.value
-    options.modelId.value = resolveAgentDefaultModel(agent, modelChoices.value) ?? previous
+    const previous = independentModel()
+    applyDefault(resolveAgentDefaultModel(agent, modelChoices.value), previous)
     // The authorized list may still be in flight. Respect any later manual choice.
     if (refreshingCatalog.value) fallback = { agentId: options.agentId.value, modelId: options.modelId.value, previous }
   }
@@ -43,12 +60,12 @@ export function useWorkspaceCatalog(options: WorkspaceCatalogOptions) {
       const selected = options.modelId
       const agent = options.agents.value.find(item => item.agentId === options.agentId.value)
       if (fallback?.agentId === options.agentId.value && fallback.modelId === selected.value) {
-        selected.value = resolveAgentDefaultModel(agent, catalog.models) ?? fallback.previous
+        applyDefault(resolveAgentDefaultModel(agent, catalog.models), fallback.previous)
       } else if (!modelChoices.value.length && !options.hasConversation() && !selected.value) {
-        selected.value = resolveAgentDefaultModel(agent, catalog.models) ?? catalog.models[0]?.id ?? ''
+        applyDefault(resolveAgentDefaultModel(agent, catalog.models), catalog.models[0]?.id ?? '')
       }
       modelChoices.value = catalog.models
-      if (selected.value && !catalog.models.some(item => item.id === selected.value)) selected.value = ''
+      if (selected.value && !catalog.models.some(item => item.id === selected.value)) selectModel('')
       modelError.value = ''
     } catch (error) {
       if (id !== modelsRequest) return
@@ -58,7 +75,7 @@ export function useWorkspaceCatalog(options: WorkspaceCatalogOptions) {
       // 失去权限或后端已不提供目录时废弃旧选择。临时网络故障可继续使用原来加载的列表。
       if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
         modelChoices.value = []
-        options.modelId.value = ''
+        selectModel('')
       }
       if (!(error instanceof ApiError && error.status === 401)) {
         options.notifyError(new Error(modelError.value))
@@ -83,11 +100,12 @@ export function useWorkspaceCatalog(options: WorkspaceCatalogOptions) {
   function reset() {
     modelsRequest++
     refreshRequest++
+    appliedDefault = undefined
     fallback = undefined
     refreshingCatalog.value = false
     modelChoices.value = []
     modelError.value = ''
   }
 
-  return { applyFallbackModel, modelChoices, noAvailableModel, modelError, refreshingCatalog, loadModels, refreshCatalog, reset }
+  return { applyFallbackModel, selectModel, independentModel, modelChoices, noAvailableModel, modelError, refreshingCatalog, loadModels, refreshCatalog, reset }
 }

@@ -153,5 +153,5 @@ export function useModelSettings(options: SettingsOptions) {
     }
   }
 
-  return { resetLlmCatalog, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm }
+  return { resetLlmCatalog, llmProfilesLoaded: catalog.loaded, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm }
 }

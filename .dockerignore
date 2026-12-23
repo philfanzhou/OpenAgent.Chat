@@ -1,11 +1,11 @@
 .git
 .github
 **/node_modules
-dist
-.env*
-*.log
-*.pem
-*.key
+**/dist
+**/.env*
+**/*.log
+**/*.pem
+**/*.key
 
 **/bin
 **/obj
