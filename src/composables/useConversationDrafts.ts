@@ -18,6 +18,7 @@ export function useConversationDrafts(options: {
   reply?: Ref<ReplySource | undefined>
   text: Ref<string>
   files: Ref<PendingFile[]>
+  draftModel?: () => string
   model: Ref<string>
   runtime: Ref<string>
   models: Ref<ModelChoice[]>
@@ -38,7 +39,9 @@ export function useConversationDrafts(options: {
   }
 
   watch(() => selected.value?.conversationId, (id, previous) => {
-    drafts.set(previous, { reply: options.reply?.value, text: text.value, files: files.value, model: model.value, runtime: runtime.value })
+    // A blank draft returns to Auto, so do not pin an Agent default to it.
+    const savedModel = previous ? model.value : options.draftModel?.() ?? model.value
+    drafts.set(previous, { reply: options.reply?.value, text: text.value, files: files.value, model: savedModel, runtime: runtime.value })
     const draft = drafts.get(id)
     if (options.reply) options.reply.value = draft?.reply
     text.value = draft?.text ?? ''

@@ -97,6 +97,22 @@ describe('server authentication', () => {
     await state.loginWithOidc()
     expect(fetchMock).toHaveBeenLastCalledWith('/auth/login', expect.objectContaining({ method: 'POST' }))
     expect(window.location.assign).toHaveBeenCalledWith('https://sso.example/authorize')
+    expect(state.authLoading.value).toBe(false)
+  })
+
+  it('ignores a stale callback error after verifying identity and logs out even if stream cancellation fails', async () => {
+    window.location.search = '?loginError=1'
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(Response.json(user)).mockResolvedValueOnce(Response.json({}))
+    vi.stubGlobal('fetch', fetchMock)
+    const { state, options } = authentication()
+    await state.initializeAuthentication()
+    expect(state.authError.value).toBe('')
+    options.cancelStreams.mockRejectedValueOnce(new Error('stream closed'))
+    await state.logout()
+    expect(fetchMock).toHaveBeenLastCalledWith('/auth/logout', expect.anything())
+    expect(options.currentUser.value).toBeNull()
+    state.disposeAuthentication()
   })
 
   it('verifies Router identity before restoring the workspace and clears it on logout', async () => {

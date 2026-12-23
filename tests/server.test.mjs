@@ -118,7 +118,8 @@ async function setup(prefix = '', mode = 'JwtBearer', options = {}, behavior = {
     expect(params.get('code_challenge_method')).toBe('S256')
     expect(params.get('redirect_uri')).toBe(origin + '/auth/callback')
     const cookie = response.headers.get('set-cookie').split(';')[0] + (marker ? '; ' + marker : '')
-    return (code, state = params.get('state')) => call('/auth/callback?code=' + code + '&state=' + state, { headers: { cookie } })
+    const originalState = params.get('state')
+    return (code, state = originalState) => call('/auth/callback?code=' + code + '&state=' + state, { headers: { cookie } })
   }
   async function login(code = 'alice') {
     const callback = await begin()
@@ -139,6 +140,21 @@ async function setup(prefix = '', mode = 'JwtBearer', options = {}, behavior = {
 
 // Each integration test starts a real .NET process, including on cold CI runners.
 describe('server', { timeout: 15_000 }, () => {
+  it('replaces only the oldest pending login at capacity and keeps established sessions', async () => {
+    const { call, begin, login, advance, grants } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_LOGIN_FLOW_CAPACITY: '2' })
+    const auth = await login()
+    const oldest = await begin()
+    await advance(1)
+    await begin()
+    await advance(1)
+    const newest = await begin()
+    expect((await oldest('alice')).headers.get('location')).toContain('loginError')
+    expect(grants).toHaveLength(1)
+    expect((await newest('alice')).headers.get('location')).toBe('/#/workspace')
+    expect((await newest('alice')).headers.get('location')).toContain('loginError')
+    expect((await (await call('/auth/session', { headers: auth })).json()).authenticated).toBe(true)
+  })
+
   it('opts in to silent OIDC, rejects stale callbacks and respects logout', async () => {
     const { call } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_OIDC_AUTO_LOGIN: 'true' })
     const context = '__Host-browser-context=active-first'

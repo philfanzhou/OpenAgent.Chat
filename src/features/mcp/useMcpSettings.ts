@@ -49,6 +49,7 @@ export function useMcpSettings(options: SettingsOptions) {
   const showMcpPicker = ref(false)
 
   const selectedMcpIndex = ref(-1)
+  const savingMcp = ref(false)
   const testingMcp = ref(false)
   const mcpTestResult = ref<McpConnectionTestResult | null>(null)
   const mcpTestTarget = ref<McpServerConfig | null>(null)
@@ -174,6 +175,7 @@ export function useMcpSettings(options: SettingsOptions) {
   }
 
   async function saveMcp(): Promise<void> {
+    if (savingMcp.value) return
     const name = mcpDraft.value.name.trim()
     const nameIssue = selectedMcpIndex.value >= 0 ? mcpLegacyNameIssue(name) : mcpNameIssue(name)
     if (nameIssue) {
@@ -197,6 +199,7 @@ export function useMcpSettings(options: SettingsOptions) {
       name,
       url: mcpDraft.value.url.trim(),
     }
+    savingMcp.value = true
     try {
       // 保存后以服务端返回的归属为准：未携带归属的编辑保持原有归属不变。
       const persisted = await api.saveMcpProfile(name, saved)
@@ -206,8 +209,10 @@ export function useMcpSettings(options: SettingsOptions) {
       ElMessage.success('MCP 配置已保存')
     } catch (error) {
       options.notifyError(error)
+    } finally {
+      savingMcp.value = false
     }
   }
 
-  return { agents: options.agents, currentAgentId, showMcpEditor, mcpDraft, mcpServers, ownedMcpServers, genericServers, mcpPickerOptions, showMcpPicker, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, addMcpToAgent, removeMcpFromAgent, openMcpPicker, setMcpAgents, loadMcpProfiles, resetMcpCatalog: catalog.reset, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
+  return { mcpCatalogLoading: catalog.loading, savingMcp, agents: options.agents, currentAgentId, showMcpEditor, mcpDraft, mcpServers, ownedMcpServers, genericServers, mcpPickerOptions, showMcpPicker, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, addMcpToAgent, removeMcpFromAgent, openMcpPicker, setMcpAgents, loadMcpProfiles, resetMcpCatalog: catalog.reset, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
 }

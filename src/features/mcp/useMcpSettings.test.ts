@@ -206,3 +206,23 @@ describe('useMcpSettings ownership', () => {
     expect(state.mcpServers.value).toEqual([owned])
   })
 })
+
+it('submits an MCP draft only once while saving', async () => {
+  const state = useMcpSettings(options)
+  state.newMcp()
+  state.mcpDraft.value.name = 'orders'
+  state.mcpDraft.value.url = 'https://example.test/orders'
+  const save = vi.mocked(api.saveMcpProfile).mockClear().mockResolvedValue(state.mcpDraft.value)
+  await Promise.all([state.saveMcp(), state.saveMcp()])
+  expect(save).toHaveBeenCalledOnce()
+  expect(state.savingMcp.value).toBe(false)
+})
+
+it('coalesces repeated binding changes for the same MCP', async () => {
+  const state = useMcpSettings(options)
+  vi.mocked(ElMessageBox.confirm).mockReset()
+  const entry: McpServerConfig = { name: 'orders', url: 'https://example.test/orders', type: 'Http', agentIds: [] }
+  const save = vi.mocked(api.setMcpAgents).mockClear().mockResolvedValue(entry)
+  await Promise.all([state.addMcpToAgent(entry), state.addMcpToAgent({ ...entry })])
+  expect(save).toHaveBeenCalledOnce()
+})

@@ -211,6 +211,20 @@ try {
     await page.waitForURL('**/#/settings/account')
     assert.equal(await page.getByRole('tab', { name: 'Agent 配置' }).count(), 0)
     assert.deepEqual(writes, ['/api/v1/agent/conversations/c1/approvals/ap1/approve', '/api/v1/agent/chat/stream'])
+    // Let the identity check finish but keep the engine probe in flight until logout.
+    let probe
+    await page.route('**/health/report', route => route.fulfill({ json: { items: [], status: 'Healthy' } }))
+    await page.route('**/api/v1/agent/health-report', route => { probe = route })
+    await page.getByRole('tab', { name: '健康检查' }).click()
+    await page.locator('.diagnostic-card').getByText('demo-user · demo · 已认证').waitFor()
+    assert.ok(probe, 'engine probe must still be pending')
+    await page.getByRole('tab', { name: '服务连接' }).click()
+    await button('退出登录并清理会话').click()
+    await page.waitForURL('**/#/login')
+    await probe.fulfill({ json: { items: [] } })
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())))
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('openagent.health-check.cache')), null)
+    assert.equal(writes.at(-1), '/auth/logout')
     assert.deepEqual(errors, [])
     console.log('Workspace browser checks passed')
   }

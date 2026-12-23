@@ -18,6 +18,10 @@ export function setSessionContext(value = '', tenant = ''): void {
   tenantId = tenant
 }
 
+export function sessionSignal(): AbortSignal {
+  return session.signal
+}
+
 export function getTenantId(): string {
   return tenantId
 }

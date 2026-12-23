@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { sessionSignal } from '../../shared/api/http'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { fetchHealthReport, fetchEngineReport } from './api'
 import type { CurrentUserContext } from '../../shared/contracts/types'
 import { loadHealthCheckCache, mergeChecksWithSeed, saveHealthCheckCache, type CheckGroup, type CheckItem, type CheckStatus } from './healthCheckCache'
 import { errorMessage } from '../../shared/errorMessage'
 
 const props = defineProps<{
+  owner: string
   getCurrentUser: () => Promise<CurrentUserContext>
   listAgents: () => Promise<unknown[]>
   listConversations: () => Promise<unknown[]>
@@ -155,7 +157,11 @@ async function probeGateway(): Promise<void> {
   }))
 }
 
+let active = true
+onBeforeUnmount(() => { active = false })
+
 async function run(): Promise<void> {
+  const signal = sessionSignal()
   running.value = true
   checks.value = seeded().map(item => ({ ...item, status: 'running' }))
   try {
@@ -163,12 +169,12 @@ async function run(): Promise<void> {
   } finally {
     running.value = false
     ranAt.value = new Date().toISOString()
-    saveHealthCheckCache(sessionStorage, { ranAt: ranAt.value, checks: checks.value })
+    if (active && !signal.aborted) saveHealthCheckCache(props.owner, { ranAt: ranAt.value, checks: checks.value })
   }
 }
 
 onMounted(() => {
-  const cache = loadHealthCheckCache(sessionStorage)
+  const cache = loadHealthCheckCache(props.owner)
   if (cache && seeded().every(item => cache.checks.some(old => old.key === item.key))) {
     checks.value = mergeChecksWithSeed(seeded(), cache.checks)
     ranAt.value = cache.ranAt

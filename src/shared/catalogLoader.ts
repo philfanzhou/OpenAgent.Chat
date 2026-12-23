@@ -7,15 +7,18 @@ export function createCatalogLoader<T>(
   notifyError: (error: unknown) => void,
 ) {
   let sequence = 0
+  const loaded = ref(false)
   const loading = ref(false)
 
   async function load(onLoaded?: () => void): Promise<boolean> {
     const request = ++sequence
+    loaded.value = false
     loading.value = true
     try {
       const result = await fetchItems()
       if (request !== sequence) return false
       items.value = result
+      loaded.value = true
       onLoaded?.()
       return true
     } catch (error) {
@@ -28,9 +31,10 @@ export function createCatalogLoader<T>(
 
   function reset(): void {
     sequence++
+    loaded.value = false
     loading.value = false
     items.value = []
   }
 
-  return { load, reset, loading }
+  return { load, reset, loading, loaded }
 }

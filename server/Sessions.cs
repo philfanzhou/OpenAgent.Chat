@@ -20,7 +20,7 @@ internal sealed class Session
     public long Version;
 }
 
-internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, TimeProvider clock) where T : class
+internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, TimeProvider clock, bool replaceOldest = false) where T : class
 {
     private readonly Dictionary<string, (T Value, DateTimeOffset Until)> entries = new();
     public void Sweep()
@@ -66,7 +66,12 @@ internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, 
         lock (entries)
         {
             if (entries.Count >= limit) Sweep();
-            if (entries.Count >= limit) throw new BadHttpRequestException("Session capacity reached", 503);
+            if (entries.Count >= limit)
+            {
+                // Pending logins have a fixed lifetime. Only they may displace an older attempt.
+                if (!replaceOldest) throw new BadHttpRequestException("Session capacity reached", 503);
+                entries.Remove(entries.MinBy(pair => pair.Value.Until).Key);
+            }
             entries.Add(id, (item, now + lifetime));
         }
         ctx.Response.Cookies.Append(name, id, Sessions.Cookie(now + lifetime));
@@ -83,7 +88,7 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
 {
     private const string Reauth = "__Host-openagent-reauth";
     private readonly CookieStore<Session> sessions = new("__Host-openagent", TimeSpan.FromHours(8), 10000, clock);
-    private readonly CookieStore<LoginFlow> flows = new("__Host-openagent-login", TimeSpan.FromMinutes(5), 2000, clock);
+    private readonly CookieStore<LoginFlow> flows = new("__Host-openagent-login", TimeSpan.FromMinutes(5), config.LoginFlowCapacity, clock, replaceOldest: true);
     internal void Sweep()
     {
         sessions.Sweep();

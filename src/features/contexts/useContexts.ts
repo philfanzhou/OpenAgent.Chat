@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { tabStorage } from '../../shared/sessionStorageKeys'
 import { request } from '../../shared/api/http'
 
 export interface Workspace {
@@ -21,7 +22,7 @@ export const keyOf = (item: Workspace) => [item.provider, item.contextId, item.r
 
 export function useContexts() {
   const hint = new URLSearchParams(location.hash.slice(1)).get('context')
-  if (hint && valid(hint)) sessionStorage.setItem(launch, hint)
+  if (hint && valid(hint)) tabStorage.setItem(launch, hint)
   const items = ref<Workspace[]>([])
   const selection = ref('')
   const preferred = ref('')
@@ -35,7 +36,7 @@ export function useContexts() {
 
   function save(key: string) {
     selection.value = key
-    sessionStorage.setItem(pin, key)
+    tabStorage.setItem(pin, key)
   }
   function clear() {
     generation++
@@ -70,11 +71,11 @@ export function useContexts() {
     const latest = directories.filter(x => x.preferred).sort((a, b) => b.at - a.at)[0]?.preferred
     preferred.value = latest ? keyOf(latest) : ''
     if (initial) {
-      const wanted = sessionStorage.getItem(launch)
-      sessionStorage.removeItem(launch)
+      const wanted = tabStorage.getItem(launch)
+      tabStorage.removeItem(launch)
       const matches = items.value.filter(x => x.contextId === wanted)
       const saved = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-      const remembered = resume ?? (saved?.type === 'reload' ? sessionStorage.getItem(pin) : null)
+      const remembered = resume ?? (saved?.type === 'reload' ? tabStorage.getItem(pin) : null)
       const fallback = unavailable.value ? 'choose' : preferred.value ||
         (items.value.length === 1 ? keyOf(items.value[0]!) : items.value.length ? 'choose' : '')
       save(wanted ? (matches.length === 1 ? keyOf(matches[0]!) : 'choose') : remembered ?? fallback)

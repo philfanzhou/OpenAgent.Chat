@@ -16,25 +16,42 @@ const sampleCache: HealthCheckCache = {
 
 describe('health check cache', () => {
   it('round-trips the last run through storage', () => {
-    saveHealthCheckCache(sessionStorage, sampleCache)
+    saveHealthCheckCache('alice', sampleCache)
 
-    expect(loadHealthCheckCache(sessionStorage)).toEqual(sampleCache)
+    expect(loadHealthCheckCache('alice')).toEqual(sampleCache)
+  })
+
+  it('ignores results from another account and unscoped legacy entries', () => {
+    saveHealthCheckCache('alice', sampleCache)
+    expect(loadHealthCheckCache('bob')).toBeNull()
+    sessionStorage.setItem('openagent.health-check.cache', JSON.stringify(sampleCache))
+    expect(loadHealthCheckCache('alice')).toBeNull()
+  })
+
+  it('tolerates blocked storage access', () => {
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { throw new Error('denied') } })
+    try {
+      saveHealthCheckCache('alice', sampleCache)
+      expect(loadHealthCheckCache('alice')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('returns null when nothing has been cached', () => {
-    expect(loadHealthCheckCache(sessionStorage)).toBeNull()
+    expect(loadHealthCheckCache('alice')).toBeNull()
   })
 
   it('returns null for corrupted JSON', () => {
     sessionStorage.setItem('openagent.health-check.cache', '{not json')
 
-    expect(loadHealthCheckCache(sessionStorage)).toBeNull()
+    expect(loadHealthCheckCache('alice')).toBeNull()
   })
 
   it('returns null for an unexpected shape', () => {
     sessionStorage.setItem('openagent.health-check.cache', JSON.stringify({ ranAt: 42, checks: 'nope' }))
 
-    expect(loadHealthCheckCache(sessionStorage)).toBeNull()
+    expect(loadHealthCheckCache('alice')).toBeNull()
   })
 
   it('aligns cached checks with the current seed items', () => {

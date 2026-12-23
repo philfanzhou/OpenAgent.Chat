@@ -5,7 +5,7 @@ import { api } from './api'
 import { hasStaleDetail, mergeConversationRecords, replaceConversationRecord, selectionMatchesConversation } from './conversationCollection'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import type { ConversationRecord } from '../../shared/contracts/types'
-import { SELECTED_CONVERSATION_KEY } from '../../shared/sessionStorageKeys'
+import { SELECTED_CONVERSATION_KEY, tabStorage } from '../../shared/sessionStorageKeys'
 
 export interface ConversationStateOptions {
   selectedAgentId: Ref<string>
@@ -73,7 +73,7 @@ export function useConversationState(options: ConversationStateOptions) {
     conversations.value = replaceConversationRecord(conversations.value, detail, previousConversationId)
     if (selectionMatches) {
       selectedConversation.value = detail
-      sessionStorage.setItem(SELECTED_CONVERSATION_KEY, detail.conversationId)
+      tabStorage.setItem(SELECTED_CONVERSATION_KEY, detail.conversationId)
     }
   }
 
@@ -101,7 +101,7 @@ export function useConversationState(options: ConversationStateOptions) {
 
   async function restoreSelectedConversation(): Promise<void> {
     if (selectedConversation.value) return
-    const storedConversationId = sessionStorage.getItem(SELECTED_CONVERSATION_KEY)
+    const storedConversationId = tabStorage.getItem(SELECTED_CONVERSATION_KEY)
     if (!storedConversationId) return
     const stored = conversations.value.find(item => item.conversationId === storedConversationId)
     if (stored) {
@@ -110,7 +110,7 @@ export function useConversationState(options: ConversationStateOptions) {
       try {
         const detail = await api.getConversation(storedConversationId)
         await hydrateApprovals(detail)
-        if (selectedConversation.value || sessionStorage.getItem(SELECTED_CONVERSATION_KEY) !== storedConversationId) return
+        if (selectedConversation.value || tabStorage.getItem(SELECTED_CONVERSATION_KEY) !== storedConversationId) return
         selectedConversation.value = detail
         options.selectedAgentId.value = detail.agentId || options.selectedAgentId.value
         replaceConversation(detail)
@@ -124,7 +124,7 @@ export function useConversationState(options: ConversationStateOptions) {
   async function selectConversation(item: ConversationRecord, freshDetail = false): Promise<void> {
     selectedConversation.value = item
     if (freshDetail) replaceConversation(item)
-    else sessionStorage.setItem(SELECTED_CONVERSATION_KEY, item.conversationId)
+    else tabStorage.setItem(SELECTED_CONVERSATION_KEY, item.conversationId)
     options.selectedAgentId.value = item.agentId || options.selectedAgentId.value
     if (freshDetail || item.connectionUnverified || options.streams.isStreaming(item.conversationId)
       || (item.messages?.length && item.status !== 'Running' && !hasStaleDetail(item))) {
@@ -160,7 +160,7 @@ export function useConversationState(options: ConversationStateOptions) {
 
   function clearSelectedConversation(): void {
     selectedConversation.value = null
-    sessionStorage.removeItem(SELECTED_CONVERSATION_KEY)
+    tabStorage.removeItem(SELECTED_CONVERSATION_KEY)
   }
 
   async function deleteConversation(item: ConversationRecord): Promise<void> {

@@ -53,7 +53,7 @@ const guard = useEditorGuard(showMcpEditor, () => mcpDraft.value)
       <div class="mcp-editor-actions">
         <el-button @click="guard.close() && clearMcpTest()">取消</el-button>
         <el-button type="success" :loading="testingMcp" :disabled="!mcpDraft.url.trim() || testingMcp" @click="testMcp(mcpDraft)">测试连接</el-button>
-        <el-button type="primary" :disabled="!mcpDraft.name.trim() || !mcpDraft.url.trim() || Boolean(mcpNameError)" @click="saveMcp">保存 MCP 配置</el-button>
+        <el-button type="primary" :loading="props.context.savingMcp.value" :disabled="!mcpDraft.name.trim() || !mcpDraft.url.trim() || Boolean(mcpNameError)" @click="saveMcp">保存 MCP 配置</el-button>
       </div>
     </template>
   </el-dialog>

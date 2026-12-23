@@ -1,5 +1,6 @@
 import { createCatalogLoader } from '../shared/catalogLoader'
-import { ElMessage } from 'element-plus'
+import { isDialogDismiss } from '../shared/dialogDismiss'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import { api } from '../features/agents/api'
 import { api as authApi } from '../features/auth/api'
@@ -44,7 +45,7 @@ export function useSettings(options: SettingsOptions) {
 
   const config = ref<AgentConfigEntity | null>(null)
 
-  const { resetLlmCatalog, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ notifyError: options.notifyError })
+  const { resetLlmCatalog, llmProfilesLoaded, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ notifyError: options.notifyError })
   const mcp = useMcpSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
   const skill = useSkillSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
   const rag = useRagSettings({
@@ -62,15 +63,22 @@ export function useSettings(options: SettingsOptions) {
   const legacyInlineSkills = computed(() => (config.value?.config.skills.instances ?? [])
     .filter(item => !skill.skillCatalog.value.some(item2 => item2.skillId.toLowerCase() === item.skillId.toLowerCase())))
 
+  const deletingSkill = ref(false)
   async function removeLegacySkill(skillId: string): Promise<void> {
-    const agentId = config.value?.agentId
-    if (!agentId) return
+    const draft = config.value
+    const canDelete = () => skill.skillCatalogLoaded.value && legacyInlineSkills.value.some(item => item.skillId === skillId)
+    if (!draft?.agentId || deletingSkill.value || !canDelete()) return
+    deletingSkill.value = true
     try {
-      await skillApi.deleteSkillPackage(agentId, skillId)
-      await loadConfig(agentId)
-      ElMessage.success('已移除内嵌 Skill')
+      await ElMessageBox.confirm(`将立即删除「${draft.name || draft.agentId}」的内嵌 Skill「${skillId}」及其包文件。此操作无法撤销。`, '删除内嵌 Skill', { type: 'warning', confirmButtonText: '删除' })
+      if (config.value !== draft || !canDelete()) return
+      await skillApi.deleteSkillPackage(draft.agentId, skillId)
+      if (config.value === draft) await loadConfig(draft.agentId)
+      ElMessage.success('已删除内嵌 Skill')
     } catch (error) {
-      options.notifyError(error)
+      if (!isDialogDismiss(error)) options.notifyError(error)
+    } finally {
+      deletingSkill.value = false
     }
   }
 
@@ -224,13 +232,13 @@ export function useSettings(options: SettingsOptions) {
     activeSettings,
     refreshingAgents,
     config,
-    resetLlmCatalog, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm,
+    resetLlmCatalog, llmProfilesLoaded, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm,
     ...mcp,
     ...skill,
     ...rag,
     legacyInlineMcpServers,
     legacyInlineSkills,
-    removeLegacySkill,
+    removeLegacySkill, deletingSkill,
     savingConfig,
     showAgentEditor,
     isNewAgent,
