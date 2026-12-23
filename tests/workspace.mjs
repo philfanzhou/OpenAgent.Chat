@@ -35,11 +35,20 @@ try {
       { kind: 'tool', id: 'b', name: '生成汇总报表', sequence: 2, state: 'completed', durationMilliseconds: 2400 },
     ] }
   const record = { conversationId: 'c1', title: '本周销售数据汇总', agentId: 'analysis', updatedAt: startedAt,
-    lastMessageAt: startedAt, status: 'Completed', turns: [turn],
+    lastMessageAt: startedAt, status: 'Completed', turns: [
+      { id: 't0', input: '核对工单', state: 'interrupted', operations: [
+        { id: 'a', name: 'create_ticket', state: 'unknown' },
+      ] },
+      turn,
+    ],
     messages: [turn.input, '本周销售额为 **128,600 元**，环比增长 8.2%。\n\n| 区域 | 销售额 | 环比 |\n| --- | ---: | ---: |\n| 华东 | 58,900 | +10.5% |\n| 华南 | 41,200 | +7.1% |\n| 西南 | 28,500 | +5.3% |'].map((content, i) => ({
       messageId: 'm' + i, role: i ? 'assistant' : 'user', sequence: i + 1, content, timestamp: startedAt,
       metadata: { extensions: { turnId: turn.id, runtimeProvider: 'OpenCode' } },
     })) }
+  record.messages[1].processActivities = [
+    { kind: 'reasoning', content: '正在读取销售明细' },
+    { kind: 'tool', tool: { name: 'mcp__sales__weekly_report', callId: 'a', arguments: { period: '本周' }, result: '销售额 128,600 元' } },
+  ]
   let detailReads = 0
   const nextDetail = Promise.withResolvers()
   const base = server.resolvedUrls.local[0]
@@ -99,6 +108,31 @@ try {
   await page.getByRole('button', { name: '执行', exact: true }).click()
   await page.getByText('生成汇总报表', { exact: true }).waitFor()
   await capture('execution')
+  if (!process.env.TEST_DIST) {
+    const processHead = page.locator('.reasoning > summary')
+    const toolHead = page.locator('.reasoning details > summary')
+    // 子组件内的折叠标题必须应用自身样式，防止原生三角和自定义箭头同时出现。
+    assert.equal(await processHead.evaluate(el => getComputedStyle(el).display), 'flex')
+    assert.equal(await toolHead.isVisible(), false)
+    await processHead.press('Enter')
+    await toolHead.getByText('sales / weekly_report').waitFor()
+    await toolHead.press('Space')
+    await page.getByText('销售额 128,600 元', { exact: true }).waitFor()
+    assert.match(await page.locator('.reasoning pre').first().innerText(), /本周/)
+    await processHead.click()
+    assert.equal(await toolHead.isVisible(), false)
+
+    const picker = page.getByLabel('执行轮次')
+    await picker.selectOption('t0')
+    const detail = page.locator('.context-panel .turn-detail')
+    await detail.getByText('结果待确认', { exact: true }).waitFor()
+    await detail.getByText('工具结果').click()
+    assert.equal(await detail.getByText('create_ticket').isVisible(), false)
+    await picker.selectOption('')
+    await detail.getByText('技术详情').click()
+    await detail.getByText('52 ms', { exact: true }).waitFor()
+    assert.equal(await detail.getByText('create_ticket').count(), 0)
+  }
   await page.locator('textarea').first().fill('下周跟进')
   await page.locator('.identity-button').click()
   await page.getByRole('tab', { name: 'Agent 配置' }).click()

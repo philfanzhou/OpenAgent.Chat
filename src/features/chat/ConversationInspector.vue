@@ -61,10 +61,13 @@ watch(() => props.selectedConversation?.conversationId, () => {
       <button class="panel-toggle" type="button" aria-label="收起会话详情" title="收起会话详情" @click="emit('close')"><WorkspaceIcon name="rightPanel" /></button>
     </div>
     <section v-if="panel === 'execution'">
-      <select v-if="turns.length > 1" v-model="inspectedId" aria-label="执行轮次" class="turn-picker">
-        <option value="">最新一轮 · 第 {{ turns.length }} 轮</option>
-        <option v-for="(turn, i) in turns.slice(0, -1)" :key="turn.id" :value="turn.id">第 {{ i + 1 }} 轮 · {{ turn.input?.slice(0, 36) }}</option>
-      </select>
+      <label v-if="turns.length > 1" class="turn-picker">
+        <select v-model="inspectedId" aria-label="执行轮次">
+          <option value="">第 {{ turns.length }} 轮 · 最新</option>
+          <option v-for="(turn, i) in turns.slice(0, -1)" :key="turn.id" :value="turn.id">第 {{ i + 1 }} 轮 · {{ turn.input?.slice(0, 36) }}</option>
+        </select>
+        <WorkspaceIcon name="down" />
+      </label>
       <TurnDetail v-if="inspected" :key="inspected.id" :turn="inspected" :turns="turns" :messages="currentMessages" />
       <p v-else>暂无可回读的执行记录</p>
     </section>
@@ -136,11 +139,14 @@ watch(() => props.selectedConversation?.conversationId, () => {
 }
 .inspector-tabs button { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; padding: 7px 1px; color: var(--text-muted); font-size: 13px; background: none; border: 0; border-bottom: 2px solid transparent; }
 .inspector-tabs button[aria-pressed=true] { color: var(--accent-hover); border-color: currentColor; }
-.turn-picker, .turn-restore {
-  width: 100%; padding: 7px; border: 1px solid var(--border); border-radius: 6px;
-  background: var(--bg-sink); color: var(--text); cursor: pointer;
+.turn-picker { display: flex; align-items: center; position: relative; margin-bottom: 12px; }
+.turn-picker select {
+  appearance: none; width: 100%; min-width: 0; padding: 6px 30px 6px 10px; cursor: pointer;
+  font: inherit; font-size: 12px; border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--bg); color: var(--text-secondary); text-overflow: ellipsis;
 }
-.turn-picker { margin-bottom: 16px; font-size: 13px; padding: 8px; border-radius: 8px; background: var(--bg); }
+.turn-picker select:hover { border-color: var(--border-strong); }
+.turn-picker svg { position: absolute; right: 8px; pointer-events: none; color: var(--text-muted); }
 .context-file {
   cursor: pointer; color: var(--text); background: none; display: block; font-size: 12px;
   text-align: left; padding: 6px 0; border: 0; overflow-wrap: anywhere;

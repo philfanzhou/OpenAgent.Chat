@@ -28,8 +28,12 @@ export function turnForMessage(turns: ExecutionTurn[], message: ConversationMess
   return matching && matching.length === 1 ? matching[0] : undefined
 }
 
+export function hasToolResult(state: string) {
+  return state === 'completed' || state === 'error'
+}
+
 export function pendingResult(turn?: ExecutionTurn) {
-  return turn?.operations?.some(op => op.state === 'pending')
+  return turn?.operations?.some(op => !hasToolResult(op.state))
     || turn?.steps?.some(step => step.state === 'unknown' || (!isLive(turn) && ['running', 'waiting'].includes(step.state)))
 }
 
@@ -38,7 +42,7 @@ export function blocksRetry(turn?: ExecutionTurn) {
     || turn.steps?.some(step => step.state === 'running' || step.state === 'waiting'))
 }
 
-function isLive(turn: ExecutionTurn) {
+export function isLive(turn: ExecutionTurn) {
   return ['queued', 'running', 'waiting_approval'].includes(turn.state)
 }
 
