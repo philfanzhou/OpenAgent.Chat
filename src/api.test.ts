@@ -9,7 +9,7 @@ import { api as ragApi } from './features/rag/api'
 import { api as skillsApi } from './features/skills/api'
 import { api as mcpApi } from './features/mcp/api'
 import { api as filesApi, fileCatalog } from './features/files/api'
-import { ApiError, AUTH_FAILURE_EVENT, setSessionContext } from './shared/api/http'
+import { ApiError, AUTH_FAILURE_EVENT, send, setSessionContext } from './shared/api/http'
 
 beforeEach(() => {
   vi.unstubAllGlobals()
@@ -601,4 +601,18 @@ it('rejects stale responses even if the transport ignored session cancellation',
   expect(fetchMock.mock.calls[0]?.[1].signal?.aborted).toBe(true)
   release(Response.json([{ agentId: 'old' }]))
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+})
+
+describe('API 路径校验', () => {
+  it.each(['https://other.example/api', '//other.example/api', '/elsewhere', '/ready/live'])('拒绝 %s', async path => {
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    await expect(send(path)).rejects.toThrow('无效的 API 路径')
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it.each(['/ready?probe=1', '/health/report'])('允许 %s', async path => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('ok')))
+    expect((await send(path)).ok).toBe(true)
+  })
 })

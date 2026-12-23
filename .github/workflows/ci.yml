@@ -24,6 +24,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('server/*.csproj', 'tests/Host/*.csproj', 'global.json', 'Directory.Packages.props') }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -41,11 +45,19 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          load: true
+          tags: openagent-chat:ci
+          cache-from: type=gha,scope=openagent-chat
+          cache-to: type=gha,mode=max,scope=openagent-chat
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
       - run: |
-          docker build --tag openagent-chat:ci \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label org.opencontainers.image.licenses=MIT .
           docker run -d --name chat --health-interval=1s --health-retries=20 -p 127.0.0.1:8090:8080 \
             -e OPENAGENT_CHAT_AUTH_MODE=JwtBearer -e OPENAGENT_CHAT_PUBLIC_ORIGIN=https://chat.example -e OPENAGENT_CHAT_ROUTER_URL=http://router:5001 \
             -e OPENAGENT_CHAT_OIDC_ISSUER=https://idp.example -e OPENAGENT_CHAT_OIDC_CLIENT_ID=chat openagent-chat:ci

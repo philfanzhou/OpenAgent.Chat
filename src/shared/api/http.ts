@@ -40,7 +40,7 @@ function headers(extra: HeadersInit = {}): Headers {
 const defaultTimeoutMs = 120_000
 
 export async function send(url: string, init: RequestInit = {}, timeoutMs = defaultTimeoutMs): Promise<Response> {
-  if (!/^\/(?:api\/|auth\/|health(?:\/|$)|ready$)/.test(url)) throw new Error('无效的 API 路径')
+  if (!/^\/(?:api\/|auth\/|health(?:\/|[?#]|$)|ready(?:[?#]|$))/.test(url)) throw new Error('无效的 API 路径')
   // 调用方自带 signal（如流式/取消）时不叠加超时；fetch 失败时原始异常照常抛出。
   const signal = init.signal
   const controller = signal ? undefined : new AbortController()
@@ -65,7 +65,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
-    /** 后端错误码名（如 RuntimeQueueFull）；只有 ProblemDetails 带 errorCode 时才有值。 */
+    /** 后端错误码名（如 RuntimeQueueFull）；只接受已知的业务标题或带 errorCode 的 ProblemDetails。 */
     public readonly code?: string,
     /** 服务端建议的重试间隔（秒）。 */
     public readonly retryAfterSeconds?: number,
@@ -114,8 +114,8 @@ async function readError(response: Response, owner: AbortSignal, notify: boolean
     const message = safeErrorMessage(body.detail || body.title || fallback, fallback)
     const traceId = body.traceId ? safeErrorMessage(body.traceId, '') : ''
     // 平台错误映射出的 ProblemDetails 里 title 就是错误码名（如 RuntimeQueueFull），
-    // 调用方据此给出针对性提示；没有 errorCode 的 ProblemDetails 不猜。
-    const code = typeof body.errorCode === 'number' && typeof body.title === 'string' && !/\s/.test(body.title)
+    // 最后一名管理员的冲突使用专门的标题，其他无 errorCode 的响应不猜测错误码。
+    const code = body.title === 'LastAdministrator' || typeof body.errorCode === 'number' && typeof body.title === 'string' && !/\s/.test(body.title)
       ? body.title
       : undefined
     return new ApiError(
@@ -145,6 +145,7 @@ export function uploadForm<T>(path: string, file: File, fields: Record<string, s
   const form = new FormData()
   form.set('file', file, file.name)
   for (const [key, value] of Object.entries(fields)) {
+    if (key === 'file') continue
     for (const item of Array.isArray(value) ? value : [value]) form.append(key, item)
   }
   // 上传大附件耗时波动大，给 10 分钟超时。

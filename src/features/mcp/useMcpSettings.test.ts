@@ -226,3 +226,21 @@ it('coalesces repeated binding changes for the same MCP', async () => {
   await Promise.all([state.addMcpToAgent(entry), state.addMcpToAgent({ ...entry })])
   expect(save).toHaveBeenCalledOnce()
 })
+
+it('preserves concurrent ownership changes on ordinary MCP edits but sends explicit unbinding', async () => {
+  const state = useMcpSettings(options)
+  const original: McpServerConfig = { name: 'work', type: 'Http', url: 'https://example.test', agentIds: ['a', 'b'] }
+  const persisted = { ...original, agentIds: ['other'] }
+  const save = vi.mocked(api.saveMcpProfile).mockClear().mockResolvedValueOnce(persisted)
+  state.mcpServers.value = [original]
+  state.editMcp(original)
+  state.mcpDraft.value.agentIds = ['b', 'a']
+  await state.saveMcp()
+  expect(save.mock.calls[0][1]).not.toHaveProperty('agentIds')
+  expect(state.mcpServers.value[0].agentIds).toEqual(['other'])
+  state.editMcp(persisted)
+  state.mcpDraft.value.agentIds = []
+  save.mockResolvedValueOnce({ ...persisted, agentIds: [] })
+  await state.saveMcp()
+  expect(save.mock.calls[1][1].agentIds).toEqual([])
+})

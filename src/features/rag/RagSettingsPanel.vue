@@ -5,7 +5,7 @@ import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import type { useRagSettings } from './useRagSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useRagSettings> }>()
-const { agents, allRagInstances, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances } = props.context
+const { ragLoaded, ragLoading, agents, allRagInstances, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances } = props.context
 const filter = ref('')
 const query = ref('')
 const rows = computed(() => allRagInstances.value.filter(({ instance }) =>
@@ -23,9 +23,11 @@ const rows = computed(() => allRagInstances.value.filter(({ instance }) =>
       <el-select v-model="filter" placeholder="全部 Agent" clearable filterable>
         <el-option v-for="agent in agents" :key="agent.agentId" :value="agent.agentId" :label="agent.name || agent.agentId" />
       </el-select>
-      <button class="catalog-icon" aria-label="刷新列表" @click="loadRagInstances"><WorkspaceIcon name="retry" /></button>
+      <button class="catalog-icon" aria-label="刷新列表" :disabled="ragLoading" @click="loadRagInstances"><WorkspaceIcon name="retry" /></button>
     </div>
-    <div class="catalog-grid rag-overview">
+    <div v-if="ragLoading" class="catalog-empty">正在加载数据源…</div>
+    <el-alert v-else-if="!ragLoaded" type="warning" :closable="false" title="数据源列表加载失败，请刷新重试。" />
+    <div v-else class="catalog-grid rag-overview">
       <div class="catalog-row catalog-head"><span>名称与地址</span><span>实例 ID</span><span>类型与状态</span><span>数据集</span><span>绑定 Agent</span><span>操作</span></div>
       <div v-for="{ agentId, instance } in rows" :key="JSON.stringify([agentId, instance.id])" class="catalog-row">
         <div class="catalog-name"><i><WorkspaceIcon name="data" /></i>
@@ -44,7 +46,8 @@ const rows = computed(() => allRagInstances.value.filter(({ instance }) =>
           <el-button link @click="deleteRagOf(agentId, instance.id)">删除</el-button>
         </div>
       </div>
-      <div v-if="!rows.length" class="catalog-empty">{{ allRagInstances.length ? '没有匹配的数据源' : '尚未添加数据源' }}</div>
+      <div v-if="!agents.length && !rows.length" class="catalog-empty">请先创建或加载可管理的 Agent，再添加数据源。</div>
+      <div v-else-if="!rows.length" class="catalog-empty">{{ allRagInstances.length ? '没有匹配的数据源' : '尚未添加数据源' }}</div>
     </div>
   </section>
 </template>

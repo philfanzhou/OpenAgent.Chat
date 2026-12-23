@@ -5,16 +5,18 @@ import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import type { useSkillSettings } from './useSkillSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useSkillSettings> }>()
-const { skillCatalog, agents, uploadingSkill, loadSkillCatalog, setUploadGroup, openSkillTextEditor, editSkill, uploadSkillPackage, deleteSkillCatalog } = props.context
+const { skillCatalog, agents, uploadingSkill, loadSkillCatalog, openSkillTextEditor, editSkill, uploadSkillPackage, deleteSkillCatalog } = props.context
 const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
 
 function chooseSkillPackage(agentId?: string) {
-  setUploadGroup(agentId)
-  packageInput.value?.click()
+  const input = packageInput.value
+  if (!input) return
+  input.onchange = event => { void uploadSkillPackage(event, agentId) }
+  input.click()
 }
 </script>
 <template>
-  <input ref="packageInput" type="file" hidden accept=".zip,.md" @change="uploadSkillPackage" />
+  <input ref="packageInput" type="file" hidden accept=".zip,.md" />
   <ResourceCatalog kind="Skill" :items="skillCatalog" :agents="agents" :item-key="item => item.skillId"
     :metadata="item => [item.packageFormat || '—', item.source || '—']"
     :detail="item => item.description || ''" :source-file="item => item.packageFileName || ''" @refresh="loadSkillCatalog">

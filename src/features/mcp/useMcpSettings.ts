@@ -100,10 +100,13 @@ export function useMcpSettings(options: SettingsOptions) {
     return catalog.load()
   }
 
+  let initialOwners: string[] = []
+
   function selectMcp(index: number): void {
     const server = mcpServers.value[index]
     if (!server) return
     selectedMcpIndex.value = index
+    initialOwners = [...(server.agentIds ?? [])].sort()
     mcpDraft.value = { ...server, agentIds: [...(server.agentIds ?? [])] }
   }
 
@@ -199,6 +202,10 @@ export function useMcpSettings(options: SettingsOptions) {
       name,
       url: mcpDraft.value.url.trim(),
     }
+    // Omitted ownership preserves the current server value, including another window's edits.
+    const owners = [...(saved.agentIds ?? [])].sort()
+    if (selectedMcpIndex.value >= 0 && owners.length === initialOwners.length
+        && owners.every((id, index) => id === initialOwners[index])) delete saved.agentIds
     savingMcp.value = true
     try {
       // 保存后以服务端返回的归属为准：未携带归属的编辑保持原有归属不变。

@@ -19,7 +19,7 @@ const DEFAULT_SKILL_INSTRUCTIONS = '# Instructions\n\n'
 const DEFAULT_SKILL_MARKDOWN = `---\nname: ${DEFAULT_SKILL_NAME}\ndescription: ${DEFAULT_SKILL_DESCRIPTION}\n---\n\n${DEFAULT_SKILL_INSTRUCTIONS}`
 
 /** Skill IDs are compared case-insensitively: catalog IDs and bound IDs can differ in case. */
-function isSameSkillId(a: string, b: string): boolean {
+export function isSameSkillId(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase()
 }
 
@@ -59,7 +59,6 @@ export function useSkillSettings(options: SettingsOptions) {
   const catalog = createCatalogLoader(skillCatalog, () => api.listSkills(), options.notifyError)
 
   // 本次上传归属的 Agent；从通用分组发起时为空，上传为通用 Skill。
-  let uploadAgentId: string | undefined
 
   const showSkillPicker = ref(false)
 
@@ -106,17 +105,11 @@ export function useSkillSettings(options: SettingsOptions) {
     return catalog.load()
   }
 
-  // 分组键是 Agent 时上传归属该 Agent；未指定时新建通用 Skill。
-  function setUploadGroup(groupKey?: string): void {
-    uploadAgentId = groupKey || undefined
-  }
-
   function currentSkillMarkdown(): string {
     return composeSkillMarkdown(skillEditorName.value, skillEditorDescription.value, skillEditorInstructions.value)
   }
 
   function openSkillTextEditor(groupKey?: string): void {
-    setUploadGroup(groupKey)
     skillAgentIds.value = groupKey ? [groupKey] : []
     editingSkillId.value = ''
     skillEditorMode.value = 'form'
@@ -167,28 +160,27 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  async function uploadSkillFile(file: File, ids?: string[]): Promise<void> {
+  async function uploadSkillFile(file: File, ids?: string[] | string): Promise<void> {
     const extension = file.name.toLowerCase().split('.').pop()
     if (extension !== 'zip' && extension !== 'md') throw new Error('Skill 只能上传 .zip 或单文件 .md')
     if (file.size === 0 || file.size > MAX_SKILL_PACKAGE_BYTES) throw new Error('Skill 文件必须在 1B 到 4MB 之间')
-    const installed = await api.uploadSkillCatalog(file, ids ?? uploadAgentId)
+    const installed = await api.uploadSkillCatalog(file, ids)
     upsert(installed.skill)
     ElMessage.success(`Skill 已上传 · ${describeResourceOwners(installed.skill, options.agents.value)}`)
   }
 
-  async function uploadSkillPackage(event: Event): Promise<void> {
+  async function uploadSkillPackage(event: Event, agentId?: string): Promise<void> {
     const input = event.target as HTMLInputElement
     const file = input.files?.[0]
     input.value = ''
     if (!file) return
     uploadingSkill.value = true
     try {
-      await uploadSkillFile(file)
+      await uploadSkillFile(file, agentId)
     } catch (error) {
       options.notifyError(error)
     } finally {
       uploadingSkill.value = false
-      uploadAgentId = undefined
     }
   }
 
@@ -225,9 +217,8 @@ export function useSkillSettings(options: SettingsOptions) {
       options.notifyError(error)
     } finally {
       uploadingSkill.value = false
-      uploadAgentId = undefined
     }
   }
 
-  return { skillCatalogLoading: catalog.loading, skillCatalogLoaded: catalog.loaded, skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, resetSkillCatalog: catalog.reset, setUploadGroup, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
+  return { skillCatalogLoading: catalog.loading, skillCatalogLoaded: catalog.loaded, skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, resetSkillCatalog: catalog.reset, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
 }

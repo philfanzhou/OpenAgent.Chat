@@ -10,7 +10,7 @@ import { createDefaultLlm, useModelSettings } from '../features/models/useModelS
 import { createDefaultRag, useRagSettings } from '../features/rag/useRagSettings'
 import { api as skillApi } from '../features/skills/api'
 import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
-import { useSkillSettings } from '../features/skills/useSkillSettings'
+import { isSameSkillId, useSkillSettings } from '../features/skills/useSkillSettings'
 import { useAgentSettings } from '../features/agents/useAgentSettings'
 import { shouldFallbackAgentSelection } from '../shared/agentSelection'
 import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type CurrentUserContext } from '../shared/contracts/types'
@@ -61,12 +61,12 @@ export function useSettings(options: SettingsOptions) {
   // 归属功能之前内嵌在 Agent 配置里的 MCP/Skill 定义：只能原样保留（Skill 可移除），不能调整归属。
   const legacyInlineMcpServers = computed(() => config.value?.config.mcp?.servers ?? [])
   const legacyInlineSkills = computed(() => (config.value?.config.skills.instances ?? [])
-    .filter(item => !skill.skillCatalog.value.some(item2 => item2.skillId.toLowerCase() === item.skillId.toLowerCase())))
+    .filter(item => !skill.skillCatalog.value.some(item2 => isSameSkillId(item2.skillId, item.skillId))))
 
   const deletingSkill = ref(false)
   async function removeLegacySkill(skillId: string): Promise<void> {
     const draft = config.value
-    const canDelete = () => skill.skillCatalogLoaded.value && legacyInlineSkills.value.some(item => item.skillId === skillId)
+    const canDelete = () => skill.skillCatalogLoaded.value && legacyInlineSkills.value.some(item => isSameSkillId(item.skillId, skillId))
     if (!draft?.agentId || deletingSkill.value || !canDelete()) return
     deletingSkill.value = true
     try {

@@ -186,6 +186,10 @@ export function useRoleAccess(options: { onChanged: () => void }) {
 
   // 409：这条记录刚被其他人改过；404：待登录的同事已经登录，预分配随之消失。两种情况都刷新后提示。
   async function recoverFromStaleWrite(error: unknown): Promise<boolean> {
+    if (error instanceof ApiError && error.code === 'LastAdministrator') {
+      ElMessage.warning('每个租户至少保留一名管理员，请先为其他用户分配 Admin。')
+      return true
+    }
     if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 404)) return false
     await refreshUsers()
     ElMessage.warning(isConflict(error)

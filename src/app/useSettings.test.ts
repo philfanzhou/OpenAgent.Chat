@@ -397,3 +397,17 @@ it('deletes an inline Skill only after confirmation for the same draft', async (
   expect(remove).toHaveBeenCalledExactlyOnceWith('other', 'old')
   expect(state.deletingSkill.value).toBe(false)
 })
+
+it('distinguishes an unavailable RAG catalog from empty results and ignores stale responses', async () => {
+  const { state, options } = settings()
+  const list = vi.spyOn(ragApi, 'listRagInstances').mockRejectedValueOnce(new Error('unavailable'))
+  await state.loadRagInstances()
+  expect(state.ragLoaded.value).toBe(false)
+  expect(options.notifyError).toHaveBeenCalledOnce()
+  list.mockResolvedValueOnce([{ agentId: 'other', instance: ragInstance }]).mockResolvedValueOnce([])
+  await Promise.all([state.loadRagInstances(), state.loadRagInstances()])
+  expect(state.ragLoaded.value).toBe(true)
+  expect(state.allRagInstances.value).toEqual([])
+  expect(state.editRagOf('missing', 'rag-1')).toBe(false)
+  expect(state.showRagEditor.value).toBe(false)
+})
