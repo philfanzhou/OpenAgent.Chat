@@ -70,7 +70,7 @@ export function useMcpSettings(options: SettingsOptions) {
     if (index >= 0) mcpServers.value[index] = server
     else mcpServers.value.push(server)
     if (selectedMcpIndex.value >= 0 && isSameServerName(mcpServers.value[selectedMcpIndex.value]?.name ?? '', server.name)) {
-      mcpDraft.value = { ...server, agentIds: [...(server.agentIds ?? [])] }
+      selectMcp(selectedMcpIndex.value)
     }
   }
 
