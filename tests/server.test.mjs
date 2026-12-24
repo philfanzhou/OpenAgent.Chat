@@ -1,9 +1,13 @@
 import { generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { createServer } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { once } from 'node:events'
 import { afterEach, describe, expect, it } from 'vitest'
 import express from 'express'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
 const origin = 'https://chat.example'
@@ -14,11 +18,23 @@ afterEach(async () => {
   while (cleanup.length) await cleanup.pop()()
 })
 
-async function listen(app) {
-  const server = createServer(app).listen(0, '127.0.0.1')
+function selfSignedCertificate() {
+  const directory = mkdtempSync(join(tmpdir(), 'chat-tls-'))
+  try {
+    const key = join(directory, 'key.pem')
+    const cert = execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', key, '-subj', '/CN=localhost', '-days', '1'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    return { key: readFileSync(key), cert }
+  } finally {
+    rmSync(directory, { recursive: true })
+  }
+}
+
+async function listen(app, tls) {
+  const server = (tls ? createHttpsServer(tls, app) : createServer(app)).listen(0, '127.0.0.1')
   await once(server, 'listening')
   cleanup.push(() => { server.close(); server.closeAllConnections() })
-  return 'http://127.0.0.1:' + server.address().port
+  return (tls ? 'https' : 'http') + '://127.0.0.1:' + server.address().port
 }
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -65,8 +81,8 @@ async function startHost(env, dev = false) {
 async function setup(prefix = '', mode = 'JwtBearer', options = {}, behavior = {}) {
   const provider = express()
   const router = express()
-  const issuer = await listen(provider)
-  const upstream = await listen(router)
+  const issuer = await listen(provider, behavior.tls)
+  const upstream = await listen(router, behavior.tls)
   const { base, advance } = await startHost({
     ...options,
     OPENAGENT_CHAT_AUTH_MODE: mode, OPENAGENT_CHAT_PUBLIC_ORIGIN: origin, OPENAGENT_CHAT_ROUTER_URL: upstream + prefix,
@@ -215,6 +231,7 @@ describe('server', { timeout: 15_000 }, () => {
   it.each([
     ['OPENAGENT_CHAT_CONTEXT_PROVIDER', 'http://remote.example'],
     ['OPENAGENT_CHAT_AUTH_MODE', 'unknown'],
+    ['OPENAGENT_ALLOW_INSECURE_TLS', 'invalid'],
     ['OPENAGENT_CHAT_PUBLIC_ORIGIN', 'http://chat.example'],
     ['OPENAGENT_CHAT_OIDC_ISSUER', 'http://sso.example'],
     ['OPENAGENT_CHAT_ROUTER_URL', 'https://router.example/api?token=x'],
@@ -227,6 +244,27 @@ describe('server', { timeout: 15_000 }, () => {
       OPENAGENT_CHAT_OIDC_CLIENT_ID: 'chat',
       [name]: value,
     })).rejects.toThrow(`Invalid ${name}`)
+  })
+
+  it('rejects self-signed discovery by default and when verification is explicitly enabled', async () => {
+    const tls = selfSignedCertificate()
+    for (const options of [{}, { OPENAGENT_ALLOW_INSECURE_TLS: 'false' }]) {
+      const { call } = await setup('', 'JwtBearer', options, { tls })
+      expect((await call('/auth/login', post)).status).toBe(502)
+    }
+  })
+
+  it('allows self-signed OIDC and Router connections only by opt-in and still validates ID tokens', async () => {
+    const { router, begin, login, call, revoked, advance } = await setup('', 'JwtBearer',
+      { OPENAGENT_ALLOW_INSECURE_TLS: 'true' }, { tls: selfSignedCertificate() })
+    expect((await (await begin())('bad-signature')).headers.get('location')).toContain('loginError')
+    const auth = await login()
+    router.get('/api/v1/agent/me', (req, res) => res.sendStatus(req.headers.authorization === 'Bearer renewed' ? 200 : 401))
+    await advance(105)
+    expect((await call('/api/v1/agent/me', { headers: auth })).status).toBe(200)
+    const logout = await call('/auth/logout', { method: 'POST', headers: auth })
+    expect(new URL((await logout.json()).url).searchParams.get('post_logout_redirect_uri')).toBe(origin + '/')
+    expect(revoked).toEqual(['rotated'])
   })
 
   it('routes authenticated requests through the configured gateway prefix', async () => {
@@ -287,6 +325,24 @@ describe('server', { timeout: 15_000 }, () => {
     old.sendStatus(401)
     expect((await pending).status).toBe(409)
     expect((await call('/api/v1/agent/me', { headers: auth })).status).toBe(200)
+  })
+
+  it('returns through the public Chat root after SSO logout and suppresses silent login', async () => {
+    const { call, begin, revoked } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_OIDC_AUTO_LOGIN: 'true' })
+    const reply = await (await begin())('alice')
+    const cookie = reply.headers.getSetCookie().find(x => x.startsWith('__Host-openagent=')).split(';')[0]
+    const session = await (await call('/auth/session', { headers: { ...headers, cookie } })).json()
+    const response = await call('/auth/logout', { method: 'POST', headers: { ...headers, cookie, 'x-csrf-token': session.csrf } })
+    expect(response.headers.has('location')).toBe(false)
+    const endpoint = new URL((await response.json()).url)
+    expect(endpoint.pathname).toBe('/logout')
+    expect(endpoint.searchParams.get('client_id')).toBe('chat')
+    expect(endpoint.searchParams.get('post_logout_redirect_uri')).toBe(origin + '/')
+    expect(revoked).toEqual(['refresh-alice'])
+    const marker = response.headers.getSetCookie().find(x => x.startsWith('__Host-openagent-reauth=')).split(';')[0]
+    const signedOut = { ...headers, cookie: marker }
+    expect(await (await call('/auth/session', { headers: signedOut })).json()).toMatchObject({ authenticated: false, autoLogin: false })
+    expect((await call('/auth/login?silent=1', { method: 'POST', headers: signedOut })).status).toBe(403)
   })
 
   it('supports a provider requiring a validated hint without a client_id query parameter', async () => {
