@@ -16,7 +16,7 @@ Vue 3 工作台与 ASP.NET Core 10 服务同源部署。生产镜像只运行 .N
 
 ## 本地开发
 
-使用 .NET 10 SDK、Node.js 22.14+ 和 package.json 指定的 pnpm。先准备一个可访问的 Development Router，然后运行
+使用 .NET 10 SDK、Node.js 22.14+ 和 package.json 指定的 pnpm。运行测试还需 `openssl` 命令生成临时自签证书。先准备一个可访问的 Development Router，然后运行
 
 ```bash
 corepack enable
@@ -31,7 +31,7 @@ pnpm dev
 
 ## SSO 和运行时配置
 
-使用 OpenAgent 配套 Compose 时，只编辑 `deploy/openagent/.env`。Compose 从 `Authentication__Mode` 和 `Authentication__Authority` 注入认证模式和签发方。Basic 填写 Chat 公开来源，JwtBearer 另填客户端 ID。独立启动时使用下表的运行时变量。
+配套 Compose 从 `deploy/openagent/.env` 读取 `Authentication__Mode`、`Authentication__Authority`、`Authentication__ClientId` 和 `OPENAGENT_ALLOW_INSECURE_TLS`。在 `deploy/openagent/chat/.env` 填写 Chat 公开来源和可选的客户端专用参数。独立启动时使用下表的运行时变量。
 
 以 `https://chat.example.com` 为例，在 IdP 注册支持 Authorization Code + PKCE S256 的客户端，使用 query 回调模式。注册登录回调 `https://chat.example.com/auth/callback` 和退出返回地址 `https://chat.example.com/`。退出参数 `post_logout_redirect_uri` 取 `OPENAGENT_CHAT_PUBLIC_ORIGIN` 的根地址，保留非默认端口和末尾的 `/`。给客户端授予 Router 需要的 API scope 和 audience，保留现有租户、角色及用户声明映射。启用 Refresh Token，按提供方要求申请相应 scope。
 
@@ -40,6 +40,8 @@ pnpm dev
 | `OPENAGENT_CHAT_AUTH_MODE` | 必填，与后端 `Authentication__Mode` 一致。`Basic` 显示密码表单，`JwtBearer` 显示企业登录入口。 |
 | `OPENAGENT_CHAT_PUBLIC_ORIGIN` | 浏览器访问的完整源，含非默认端口，不含路径。生产使用 HTTPS。开发默认 `http://localhost:5173` |
 | `OPENAGENT_CHAT_ROUTER_URL` | Chat 服务端可达的固定 Router 基址，可含网关前缀。建议 HTTPS，HTTP 仅限可信内部网络。开发默认 `http://127.0.0.1:5001` |
+| `OPENAGENT_ALLOW_INSECURE_TLS` | 默认 false。仅在受控测试环境临时设为 true，跳过 Chat 服务端访问 OIDC、Router 和上下文服务时的 HTTPS 证书校验。浏览器仍校验证书。生产环境应安装受信任的 CA |
+| `OPENAGENT_CHAT_OIDC_AUTO_LOGIN` | 独立运行默认 false，配套 Compose 固定为 true。无会话时尝试一次静默登录，主动退出后暂停 |
 | `OPENAGENT_CHAT_OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
 | `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
 | `OPENAGENT_CHAT_OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
