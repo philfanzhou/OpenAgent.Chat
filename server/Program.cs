@@ -107,7 +107,7 @@ public static class ChatHost
     }
 }
 
-internal sealed record Settings(string Origin, string Router, bool Basic, string Issuer, string ClientId, string? Secret, string Scope, bool LogoutHint = false, bool RequireIssuer = false, bool AutoLogin = false)
+internal sealed record Settings(string Origin, string Router, bool Basic, string Issuer, string ClientId, string? Secret, string Scope, bool RequireIssuer = false, bool AutoLogin = false)
 {
     public int LoginFlowCapacity { get; init; }
     public string[] Providers { get; init; } = [];
@@ -140,7 +140,6 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
         if (capacity <= 0) throw new InvalidOperationException("Invalid OPENAGENT_CHAT_LOGIN_FLOW_CAPACITY");
         return new(origin.GetLeftPart(UriPartial.Authority), router.AbsoluteUri.TrimEnd('/'), basic,
             issuer, client, env["OPENAGENT_CHAT_OIDC_CLIENT_SECRET"], scope,
-            env.GetValue<bool>("OPENAGENT_CHAT_OIDC_LOGOUT_HINT"),
             env.GetValue<bool>("OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER"),
             !basic && env.GetValue<bool>("OPENAGENT_CHAT_OIDC_AUTO_LOGIN"))
         {

@@ -30,7 +30,7 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
         var data = await discovery!.GetConfigurationAsync(ct);
         if (data.Issuer != settings.Issuer) throw new InvalidOperationException("Unexpected issuer");
         foreach (string? endpoint in new[] { data.AuthorizationEndpoint, data.TokenEndpoint,
-                     data.RevocationEndpoint, data.EndSessionEndpoint })
+                     data.RevocationEndpoint })
         {
             if (string.IsNullOrEmpty(endpoint)) continue;
             var url = new Uri(endpoint);
@@ -111,7 +111,6 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
                 || (session.Subject != null && jwt.Subject != session.Subject))
                 throw new IdentityMismatchException();
             session.Subject = jwt.Subject;
-            if (settings.LogoutHint) session.LogoutHint = jwt.EncodedToken;
         }
         var now = clock.GetUtcNow();
         bool known = result.TryGetProperty("expires_in", out var lifetime);
@@ -140,7 +139,7 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
         }
     }
 
-    public async Task<string?> LogoutAsync(Session session, CancellationToken ct)
+    public async Task RevokeAsync(Session session, CancellationToken ct)
     {
         var data = await Metadata(ct);
         if (session.Refresh != null && !string.IsNullOrEmpty(data.RevocationEndpoint))
@@ -148,13 +147,5 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
             using var response = await PostAsync(data.RevocationEndpoint,
                 new() { ["token"] = session.Refresh, ["token_type_hint"] = "refresh_token" }, ct);
         }
-        // A workspace shared with a host application owns only its own grant.
-        return (settings.Providers.Length > 0 && session.Context?.StartsWith("active-", StringComparison.Ordinal) == true)
-            || string.IsNullOrEmpty(data.EndSessionEndpoint) ? null :
-            QueryHelpers.AddQueryString(data.EndSessionEndpoint, new Dictionary<string, string?>
-            {
-                [settings.LogoutHint ? "id_token_hint" : "client_id"] = settings.LogoutHint ? session.LogoutHint : settings.ClientId,
-                ["post_logout_redirect_uri"] = settings.Origin + "/"
-            });
     }
 }

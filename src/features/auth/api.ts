@@ -14,7 +14,7 @@ export const api = {
     return request(silent ? '/auth/login?silent=1' : '/auth/login', { method: 'POST' })
   },
 
-  logout(): Promise<{ url?: string }> {
+  logout(): Promise<void> {
     return request('/auth/logout', { method: 'POST' })
   },
 

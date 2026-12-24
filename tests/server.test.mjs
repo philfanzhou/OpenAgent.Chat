@@ -289,13 +289,19 @@ describe('server', { timeout: 15_000 }, () => {
     expect((await call('/api/v1/agent/me', { headers: auth })).status).toBe(200)
   })
 
-  it('supports a provider requiring a validated hint without a client_id query parameter', async () => {
-    const { login, call } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_OIDC_LOGOUT_HINT: 'true' })
-    const response = await call('/auth/logout', { method: 'POST', headers: await login() })
-    const params = new URL((await response.json()).url).searchParams
-    expect(params.get('id_token_hint').split('.')).toHaveLength(3)
-    expect(params.has('client_id')).toBe(false)
-    expect(params.get('post_logout_redirect_uri')).toBe(origin + '/')
+  it('stays signed out locally even when the provider advertises an end-session endpoint', async () => {
+    const { call, begin, revoked } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_OIDC_AUTO_LOGIN: 'true' })
+    const reply = await (await begin())('alice')
+    const cookie = reply.headers.getSetCookie().find(x => x.startsWith('__Host-openagent=')).split(';')[0]
+    const session = await (await call('/auth/session', { headers: { ...headers, cookie } })).json()
+    const response = await call('/auth/logout', { method: 'POST', headers: { ...headers, cookie, 'x-csrf-token': session.csrf } })
+    expect(response.headers.has('location')).toBe(false)
+    expect(await response.json()).toEqual({ url: null })
+    expect(revoked).toEqual(['refresh-alice'])
+    const marker = response.headers.getSetCookie().find(x => x.startsWith('__Host-openagent-reauth=')).split(';')[0]
+    const signedOut = { ...headers, cookie: marker }
+    expect(await (await call('/auth/session', { headers: signedOut })).json()).toMatchObject({ authenticated: false, autoLogin: false })
+    expect((await call('/auth/login?silent=1', { method: 'POST', headers: signedOut })).status).toBe(403)
   })
 
   it('rejects missing response issuer in strict mode', async () => {
@@ -314,9 +320,7 @@ describe('server', { timeout: 15_000 }, () => {
     expect(grants.map(item => item.grant_type)).toEqual(['authorization_code', 'refresh_token'])
     const response = await call('/auth/logout', { method: 'POST', headers: auth })
     expect(response.headers.get('set-cookie')).toMatch(/expires=Thu, 01 Jan 1970/i)
-    const { url } = await response.json()
-    expect(new URL(url).pathname).toBe('/logout')
-    expect(url).not.toContain('id_token')
+    expect(await response.json()).toEqual({ url: null })
     expect(revoked).toEqual(['rotated'])
     const cookie = response.headers.getSetCookie().find(item => item.startsWith('__Host-openagent-reauth=')).split(';')[0]
     const next = await call('/auth/login', { method: 'POST', headers: { ...headers, cookie } })
