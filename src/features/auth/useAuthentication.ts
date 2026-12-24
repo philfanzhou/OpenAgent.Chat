@@ -246,10 +246,11 @@ export function useAuthentication(options: AuthenticationOptions) {
     loggingOut = true
     try {
       await stopStreams()
-      await api.logout()
+      const { url } = await api.logout()
       logoutChannel?.postMessage('logout')
       showLogin('已退出工作台。')
       returnHash = WORKSPACE_HASH
+      if (url) window.location.assign(url)
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 401)) {
         options.notifyError(new Error('退出未完成，请重试。'))

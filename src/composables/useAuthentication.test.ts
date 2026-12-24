@@ -139,7 +139,7 @@ describe('server authentication', () => {
     expect(options.currentUser.value).toBeNull()
     expect(getTenantId()).toBe('')
     expect(state.authView.value).toBe('login')
-    expect(window.location.assign).not.toHaveBeenCalled()
+    expect(window.location.assign).toHaveBeenCalledWith('https://idp/logout')
   })
 
   it('returns to login on expired cookies without attempting a client-side token refresh', async () => {

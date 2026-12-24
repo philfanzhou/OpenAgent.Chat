@@ -10,6 +10,7 @@ internal sealed class Session
     public string Authorization = "";
     public string? Refresh;
     public string? Subject;
+    public string? LogoutHint;
     public string? Context;
     public DateTimeOffset Expires = DateTimeOffset.MaxValue;
     public DateTimeOffset RenewAt;
@@ -176,6 +177,7 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             // Close admission before waiting for any in-flight rotation. Revoke its latest result.
             sessions.Clear(ctx);
             flows.Clear(ctx);
+            string? url = null;
             if (!config.Basic)
             {
                 ctx.Response.Cookies.Append(Reauth, generation ?? "1", Cookie());
@@ -183,12 +185,12 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
                 try
                 {
                     using var revoke = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                    await oidc.RevokeAsync(session, revoke.Token);
+                    url = await oidc.LogoutAsync(session, revoke.Token);
                 }
                 catch { /* Local logout succeeds even when the provider is offline. */ }
                 finally { session.Gate.Release(); }
             }
-            return Results.Json(new { url = (string?)null });
+            return Results.Json(new { url });
         }
 
         bool activity = req.Path.StartsWithSegments("/api/v1") && req.Headers["X-OpenAgent-Background"] != "1";
