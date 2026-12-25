@@ -1,8 +1,9 @@
 import { sameOwners } from '../../shared/agentOwnership'
+import { useConnectionTest } from '../../shared/useConnectionTest'
 import { createCatalogLoader } from '../../shared/catalogLoader'
 import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ref, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
 import type { AgentRagInstance, AgentSummary, RagInstanceConfig, RagTestResult } from '../../shared/contracts/types'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
@@ -22,8 +23,6 @@ interface SettingsOptions {
 }
 
 export function useRagSettings(options: SettingsOptions) {
-  const testingRag = ref(false)
-
   const showRagEditor = ref(false)
 
   const ragDraft = ref<RagInstanceConfig>(createDefaultRag())
@@ -31,7 +30,10 @@ export function useRagSettings(options: SettingsOptions) {
   const allRagInstances = ref<AgentRagInstance[]>([])
   const catalog = createCatalogLoader(allRagInstances, () => api.listRagInstances(), options.notifyError)
   const selectedRagIndex = ref(-1)
-  const ragResult = ref<RagTestResult | null>(null)
+  const { testing: testingRag, result: ragResult, run } = useConnectionTest<RagTestResult>(ragDraft, options.notifyError)
+  const savingRag = ref(false)
+  watch(ragDraft, () => { savingRag.value = false }, { flush: 'sync' })
+
   // 存储位置与可用范围分开，编辑资源无需切换当前 Agent。
   let sourceAgentId = ''
   let editVersion: string | undefined
@@ -45,7 +47,6 @@ export function useRagSettings(options: SettingsOptions) {
       || options.agents.value[0]?.agentId || ''
     selectedRagIndex.value = -1
     ragDraft.value = createDefaultRag()
-    ragResult.value = null
     showRagEditor.value = true
   }
 
@@ -64,7 +65,6 @@ export function useRagSettings(options: SettingsOptions) {
     initialEndpoint = instance.apiEndpoint
     initialOwners = [...(instance.agentIds ?? [agentId])]
     ragDraft.value = { ...instance, agentIds: [...initialOwners], adapterConfig: { ...instance.adapterConfig } }
-    ragResult.value = null
     showRagEditor.value = true
     return true
   }
@@ -74,6 +74,7 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   async function saveRag(): Promise<void> {
+    if (savingRag.value) return
     if (!catalog.loaded.value || catalog.loading.value) return options.notifyError(new Error('请先刷新 RAG 列表'))
     const id = ragDraft.value.id.trim()
     if (!sourceAgentId) {
@@ -92,6 +93,8 @@ export function useRagSettings(options: SettingsOptions) {
       options.notifyError(new Error('RAG 实例 ID 只能使用字母、数字、点、下划线或短横线'))
       return
     }
+    const editor = ragDraft.value
+    savingRag.value = true
     try {
       if (selectedRagIndex.value < 0 && allRagInstances.value.some(row => row.instance.id.toLowerCase() === id.toLowerCase()))
         throw new Error('RAG 实例 ID 已存在，请使用其他 ID')
@@ -102,10 +105,15 @@ export function useRagSettings(options: SettingsOptions) {
         if (!draft.apiKey?.trim() || draft.apiEndpoint !== initialEndpoint) delete draft.apiKeySecretRef
       }
       await api.saveRag(id, sourceAgentId, draft, editVersion, creating)
+      if (editor !== ragDraft.value) return
       showRagEditor.value = false
       ElMessage.success('RAG 配置已保存')
       await loadRagInstances()
-    } catch (error) { options.notifyError(error) }
+    } catch (error) {
+      if (editor === ragDraft.value) options.notifyError(error)
+    } finally {
+      if (editor === ragDraft.value) savingRag.value = false
+    }
   }
 
   async function deleteRagOf(agentId: string, instanceId: string): Promise<void> {
@@ -125,17 +133,14 @@ export function useRagSettings(options: SettingsOptions) {
     }
   }
 
-  async function testRag(): Promise<void> {
-    testingRag.value = true
-    try {
-      const draft = { ...ragDraft.value }
-      if (selectedRagIndex.value >= 0 && draft.apiEndpoint !== initialEndpoint) delete draft.apiKeySecretRef
-      ragResult.value = await api.testRag(draft)
-    } catch (error) { options.notifyError(error) } finally { testingRag.value = false }
+  function testRag(): Promise<void> {
+    const draft = { ...ragDraft.value }
+    if (selectedRagIndex.value >= 0 && draft.apiEndpoint !== initialEndpoint) delete draft.apiKeySecretRef
+    return run(() => api.testRag(draft))
   }
 
   return {
-    agents: options.agents, loadingRag: catalog.loading, ragLoaded: catalog.loaded, testingRag, showRagEditor, ragDraft, allRagInstances,
+    agents: options.agents, loadingRag: catalog.loading, ragLoaded: catalog.loaded, savingRag, testingRag, showRagEditor, ragDraft, allRagInstances,
     selectedRagIndex, ragResult, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances, resetRagCatalog: catalog.reset, saveRag, testRag,
   }
 }
