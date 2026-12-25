@@ -18,7 +18,7 @@ const types: Record<string, string> = { ragflow: 'RAGFlow', qdrant: 'Qdrant' }
     ]">
     <template #create><el-button type="primary" :disabled="!agents.length" @click="newRag">＋ 添加 RAG</el-button></template>
     <template #columns><span>名称与地址</span><span>实例 ID</span><span>类型与状态</span><span>数据集</span><span>绑定 Agent</span><span>操作</span></template>
-    <template #default="{ item: { agentId, instance } }">
+    <template #default="{ item: { agentId, instance, sourceVersion } }">
       <div class="catalog-name"><i><WorkspaceIcon name="data" /></i>
         <div><strong>{{ instance.name || instance.id }}</strong>
           <span :title="instance.apiEndpoint">{{ instance.apiEndpoint }}</span>
@@ -28,7 +28,7 @@ const types: Record<string, string> = { ragflow: 'RAGFlow', qdrant: 'Qdrant' }
       <span>{{ types[instance.type.toLowerCase()] || instance.type }} · {{ instance.enabled ? '已启用' : '已停用' }}</span>
       <span class="catalog-model" :title="instance.collectionName">{{ instance.collectionName || '默认' }}</span>
       <span class="catalog-model" :title="describeResourceOwners(instance, agents)">{{ describeResourceOwners(instance, agents) }}</span>
-      <span v-if="!agentId" class="catalog-model">只读</span>
+      <span v-if="!agentId || sourceVersion === null" class="catalog-model">只读</span>
       <div v-else class="catalog-actions">
         <el-button link @click="testRagRowOf(agentId, instance.id)">测试</el-button>
         <el-button link @click="editRagOf(agentId, instance.id)">编辑</el-button>

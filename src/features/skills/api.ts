@@ -3,15 +3,26 @@ import type { SkillCatalogItem, SkillInstanceConfig } from '../../shared/contrac
 
 const root = '/api/v1/admin/skills'
 
+type SkillSource = Pick<SkillInstanceConfig, 'agentIds' | 'status' | 'currentVersion' | 'canEditDefinition'> & { markdown: string }
+
 export const api = {
-  /** 上传到租户目录；指定 agentId 时归属该 Agent，否则新 Skill 视为通用。 */
-  uploadSkillCatalog(file: File, agentId?: string | string[]): Promise<{ skill: SkillInstanceConfig; storage: string }> {
-    return uploadForm<{ skill: SkillInstanceConfig; storage: string }>(`${root}/packages`, file, Array.isArray(agentId) ? { agentIds: agentId.length ? agentId : [''] } : agentId ? { agentId } : {})
+  /** 直接上传文件不指定状态和绑定，重传时保留原有设置。 */
+  uploadSkillCatalog(file: File, agentId?: string | string[], status?: number, currentVersion?: string): Promise<{ skill: SkillInstanceConfig; storage: string }> {
+    const fields: Record<string, string | string[]> = {}
+    if (Array.isArray(agentId)) fields.agentIds = agentId.length ? agentId : ['']
+    else if (agentId) fields.agentId = agentId
+    if (status !== undefined) fields.status = String(status)
+    if (currentVersion) fields.currentVersion = currentVersion
+    return uploadForm(`${root}/packages`, file, fields)
   },
 
-  /** 设置归属：空数组与 null 均恢复通用。 */
-  setSkillAgents(skillId: string, agentIds: string[] | null): Promise<SkillInstanceConfig> {
-    return request<SkillInstanceConfig>(`${root}/${encodeURIComponent(skillId)}/agents`, jsonInit('PUT', { agentIds }))
+  /** 有完整权限时，可用空数组或 null 恢复通用。 */
+  setSkillAgents(skillId: string, agentIds: string[] | null, currentVersion?: string): Promise<SkillInstanceConfig> {
+    return request(`${root}/${encodeURIComponent(skillId)}/agents`, jsonInit('PUT', { agentIds, currentVersion }))
+  },
+
+  setSkillStatus(skillId: string, status: number, currentVersion: string): Promise<SkillCatalogItem> {
+    return request(`${root}/${encodeURIComponent(skillId)}/status`, jsonInit('PUT', { status, currentVersion }))
   },
 
   deleteSkillCatalog(skillId: string): Promise<void> {
@@ -22,12 +33,12 @@ export const api = {
     return request<SkillCatalogItem[]>(root)
   },
 
-  getSkillSource(skillId: string): Promise<{ markdown: string }> {
-    return request<{ markdown: string }>(`${root}/${encodeURIComponent(skillId)}/source`)
+  getSkillSource(skillId: string): Promise<SkillSource> {
+    return request(`${root}/${encodeURIComponent(skillId)}/source`)
   },
 
-  updateSkillSource(skillId: string, markdown: string, agentIds?: string[]): Promise<SkillCatalogItem> {
-    return request<SkillCatalogItem>(`${root}/${encodeURIComponent(skillId)}/source`, jsonInit('PUT', { markdown, agentIds }))
+  updateSkillSource(skillId: string, markdown: string, agentIds?: string[], status?: number, currentVersion?: string): Promise<SkillCatalogItem> {
+    return request(`${root}/${encodeURIComponent(skillId)}/source`, jsonInit('PUT', { markdown, agentIds, status, currentVersion }))
   },
 
   deleteSkillPackage(agentId: string, skillId: string): Promise<void> {

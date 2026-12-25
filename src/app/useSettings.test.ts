@@ -9,6 +9,7 @@ import { api as modelsApi } from '../features/models/api'
 import { api as ragApi } from '../features/rag/api'
 import { api as skillsApi } from '../features/skills/api'
 import type { CurrentUserContext, AgentConfigEntity, AgentSummary, RagInstanceConfig } from '../shared/contracts/types'
+import { useAgentResources } from './useAgentResources'
 import { useSettings } from './useSettings'
 
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
@@ -97,10 +98,10 @@ describe('settings composition', () => {
     vi.spyOn(skillsApi, 'listSkills').mockResolvedValue([{ skillId: 'old', name: 'Old', enabled: true }])
     vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-1', instance: ragInstance }])
 
-    await Promise.all([state.openMcpPicker(), state.openSkillPicker(), state.loadRagInstances(), state.refreshAccess()])
+    await Promise.all([state.loadMcpProfiles('agent-1'), state.loadSkillCatalog(), state.loadRagInstances(), state.refreshAccess()])
 
     expect([state.mcpServers.value, state.skillCatalog.value, state.allRagInstances.value]).toEqual([[], [], []])
-    expect([state.showMcpPicker.value, state.showSkillPicker.value]).toEqual([false, false])
+    expect(state.skillCatalogLoaded.value).toBe(false)
     expect(options.notifyError).not.toHaveBeenCalled()
   })
 
@@ -115,13 +116,13 @@ describe('settings composition', () => {
       .mockImplementationOnce(async () => { await gate; throw new Error('obsolete') })
       .mockResolvedValueOnce([])
 
-    const slow = Promise.all([state.openSkillPicker(), state.loadMcpProfiles()])
+    const slow = Promise.all([state.loadSkillCatalog(), state.loadMcpProfiles()])
     await Promise.all([state.loadSkillCatalog(), state.loadMcpProfiles()])
     release()
     await slow
 
     expect(state.skillCatalog.value.map(item => item.skillId)).toEqual(['new'])
-    expect(state.showSkillPicker.value).toBe(false)
+    expect(state.skillCatalogLoaded.value).toBe(true)
     expect(options.notifyError).not.toHaveBeenCalled()
   })
 
@@ -185,7 +186,7 @@ describe('settings composition', () => {
     state.switchSkillEditorMode()
     expect(state.skillEditorMode.value).toBe('markdown')
     await state.saveTextSkill()
-    expect(save).toHaveBeenCalledWith('reports', markdown, [])
+    expect(save).toHaveBeenCalledWith('reports', markdown, [], 2, '1')
   })
 
   it('confirms a generic Skill by ID and keeps the last binding on dismissal', async () => {
@@ -197,14 +198,73 @@ describe('settings composition', () => {
     const confirm = vi.mocked(ElMessageBox.confirm)
     confirm.mockReset()
 
-    await state.addSkillToAgent(generic)
+    state.skillCatalog.value = [generic]
+    const selection = useAgentResources(state)
+    selection.toggle('skill/reports')
+    expect(save).not.toHaveBeenCalled()
+    await selection.apply()
     expect(confirm.mock.calls[0][0]).toContain('「reports」')
-    expect(save).toHaveBeenCalledWith('reports', ['agent-1'])
+    expect(save).toHaveBeenCalledWith('reports', ['agent-1'], '1')
     confirm.mockRejectedValueOnce('cancel')
-    await state.removeSkillFromAgent(bound)
+    selection.toggle('skill/reports')
+    await selection.apply()
+    expect(selection.pending.value).toHaveLength(1)
     expect(confirm).toHaveBeenCalledTimes(2)
     expect(save).toHaveBeenCalledTimes(1)
     expect(options.notifyError).not.toHaveBeenCalled()
+  })
+
+  it('keeps only failed bindings for retry, coalesces double saves and confirms generic MCP changes', async () => {
+    const { state } = settings()
+    state.config.value = agentConfig()
+    const mcp = { name: 'tool', type: 'Http' as const, url: 'https://example.test', agentIds: [] }
+    const skill = { skillId: 'draft', name: 'task', currentVersion: '3', enabled: true, agentIds: ['agent-2'] }
+    state.mcpServers.value = [mcp]
+    state.skillCatalog.value = [skill]
+    const saveSkill = vi.spyOn(skillsApi, 'setSkillAgents').mockResolvedValue({ ...skill, agentIds: ['agent-2', 'agent-1'] })
+    const saveMcp = vi.spyOn(mcpApi, 'setMcpAgents').mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ ...mcp, agentIds: ['agent-1'] })
+    const confirm = vi.mocked(ElMessageBox.confirm).mockReset()
+    const selection = useAgentResources(state)
+    selection.toggle('mcp/tool')
+    selection.toggle('skill/draft')
+    await Promise.all([selection.apply(), selection.apply()])
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(confirm.mock.calls[0][0]).toContain('tool')
+    expect(saveSkill).toHaveBeenCalledWith('draft', ['agent-2', 'agent-1'], '3')
+    expect(saveMcp).toHaveBeenCalledOnce()
+    expect([...selection.failed.value]).toEqual(['mcp/tool'])
+    await selection.apply()
+    expect(saveSkill).toHaveBeenCalledOnce()
+    expect(saveMcp).toHaveBeenCalledTimes(2)
+    expect(selection.pending.value).toHaveLength(0)
+    selection.toggle('mcp/tool')
+    confirm.mockRejectedValueOnce('cancel')
+    await selection.apply()
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain('恢复')
+    expect(saveMcp).toHaveBeenCalledTimes(2)
+    state.resetSettings()
+    expect(selection.changes.value.size).toBe(0)
+  })
+
+  it('uses the correct RAG source for each binding, advancing its version without replacing unsaved inputs', async () => {
+    const { state } = settings()
+    state.config.value = { ...agentConfig(), name: 'unsaved', currentVersion: '3' }
+    state.allRagInstances.value = ['agent-1', 'agent-1', 'agent-2', ''].map((agentId, i) => ({
+      agentId, sourceVersion: agentId ? '3' : null,
+      instance: { ...ragInstance, id: 'kb-' + i, agentIds: ['agent-2'] },
+    }))
+    const save = vi.spyOn(ragApi, 'setRagAgents').mockImplementation(async (id, agentId, ver, agentIds) =>
+      ({ agentId, instance: { ...ragInstance, id, agentIds }, sourceVersion: String(Number(ver) + 1) }))
+    const selection = useAgentResources(state)
+    expect(selection.rows.value[3].readonly).toBe(true)
+    for (const row of selection.rows.value.filter(row => !row.readonly)) selection.toggle(row.key)
+    await selection.apply()
+    expect(save.mock.calls.map(args => args.slice(0, 3))).toEqual([
+      ['kb-0', 'agent-1', '3'], ['kb-1', 'agent-1', '4'], ['kb-2', 'agent-2', '3'],
+    ])
+    expect(state.config.value).toMatchObject({ name: 'unsaved', currentVersion: '5' })
+    expect(state.allRagInstances.value[0].instance.agentIds).toEqual(['agent-2', 'agent-1'])
   })
 
   it('returns legacy MCP and Skill binding lists unchanged so unassigned resources keep working', async () => {
@@ -243,7 +303,7 @@ describe('settings composition', () => {
   it('edits RAG scope independently of its storage Agent and keeps cancellation local', async () => {
     const { state } = settings()
     state.config.value = agentConfig()
-    state.allRagInstances.value = [{ agentId: 'agent-2', instance: { ...ragInstance, agentIds: [] } }]
+    state.allRagInstances.value = [{ agentId: 'agent-2', sourceVersion: '4', instance: { ...ragInstance, agentIds: [] } }]
     expect(state.availableRag.value).toHaveLength(1)
     state.editRagOf('agent-2', 'rag-1')
     state.ragDraft.value.agentIds?.push('agent-2')
@@ -252,7 +312,7 @@ describe('settings composition', () => {
     const save = vi.spyOn(ragApi, 'saveRag').mockResolvedValue(updated)
     vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-2', instance: updated }])
     await state.saveRag()
-    expect(save).toHaveBeenCalledWith('rag-1', 'agent-2', expect.objectContaining({ agentIds: ['agent-2'] }))
+    expect(save).toHaveBeenCalledWith('rag-1', 'agent-2', expect.objectContaining({ agentIds: ['agent-2'] }), '4')
     expect(state.availableRag.value).toEqual([])
     expect(state.config.value?.agentId).toBe('agent-1')
     expect(state.config.value?.config.rag?.instances).toEqual([])
@@ -260,11 +320,11 @@ describe('settings composition', () => {
 
   it('deletes the source record and refreshes the RAG catalog', async () => {
     const { state } = settings()
-    state.allRagInstances.value = [{ agentId: 'agent-2', instance: ragInstance }]
+    state.allRagInstances.value = [{ agentId: 'agent-2', sourceVersion: '5', instance: ragInstance }]
     vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([])
     const spy = vi.spyOn(ragApi, 'deleteRag').mockResolvedValue(undefined)
     await state.deleteRagOf('agent-2', 'rag-1')
-    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-2')
+    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-2', '5')
     expect(state.allRagInstances.value).toEqual([])
   })
 

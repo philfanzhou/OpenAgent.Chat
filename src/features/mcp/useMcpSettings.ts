@@ -4,7 +4,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, McpConnectionTestResult, McpServerConfig } from '../../shared/contracts/types'
 import { isGenericResource, ownsResource } from '../../shared/agentOwnership'
-import { createAgentBindings } from '../../shared/agentBindings'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
@@ -48,8 +47,6 @@ export function useMcpSettings(options: SettingsOptions) {
   const mcpServers = ref<McpServerConfig[]>([])
   const catalog = createCatalogLoader(mcpServers, () => api.listMcpProfiles(), options.notifyError)
 
-  const showMcpPicker = ref(false)
-
   const selectedMcpIndex = ref(-1)
   const savingMcp = ref(false)
   const testingMcp = ref(false)
@@ -58,13 +55,6 @@ export function useMcpSettings(options: SettingsOptions) {
   let mcpTestSequence = 0
 
   const currentAgentId = computed(() => options.agentId() ?? '')
-
-  // 名称带 mcp 前缀：app 层会把各 feature 的返回值展开进同一个对象。
-  const ownedMcpServers = computed(() => mcpServers.value.filter(server => ownsResource(server, currentAgentId.value)))
-
-  const genericServers = computed(() => mcpServers.value.filter(isGenericResource))
-
-  const mcpPickerOptions = genericServers
 
   function upsert(server: McpServerConfig): void {
     const index = mcpServers.value.findIndex(item => item.name === server.name)
@@ -97,18 +87,6 @@ export function useMcpSettings(options: SettingsOptions) {
       options.notifyError(error)
       return false
     }
-  }
-
-  const { add: addMcpToAgent, remove: removeMcpFromAgent } = createAgentBindings<McpServerConfig>(
-    () => currentAgentId.value,
-    server => server.name,
-    setMcpAgents,
-    options.notifyError,
-  )
-
-  async function openMcpPicker(): Promise<void> {
-    const id = currentAgentId.value
-    if (id && await loadMcpProfiles(id) && currentAgentId.value === id) showMcpPicker.value = true
   }
 
   function loadMcpProfiles(agentId?: string): Promise<boolean> {
@@ -252,5 +230,5 @@ export function useMcpSettings(options: SettingsOptions) {
     }
   }
 
-  return { mcpCatalogLoading: catalog.loading, savingMcp, agents: options.agents, currentAgentId, showMcpEditor, mcpEditorAgentId, mcpDraft, mcpServers, ownedMcpServers, genericServers, mcpPickerOptions, showMcpPicker, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, addMcpToAgent, removeMcpFromAgent, openMcpPicker, setMcpAgents, loadMcpProfiles, resetMcpCatalog: catalog.reset, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
+  return { mcpCatalogLoading: catalog.loading, savingMcp, agents: options.agents, currentAgentId, showMcpEditor, mcpEditorAgentId, mcpDraft, mcpServers, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, setMcpAgents, loadMcpProfiles, resetMcpCatalog: catalog.reset, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
 }

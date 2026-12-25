@@ -34,13 +34,14 @@ try {
     { name: 'calendar', url: 'https://calendar.example.com/sse', type: 'SSE', agentIds: [] },
   ]
   const skills = [
-    { name: 'weekly-report', description: '汇总各渠道销售情况，生成周报', resourceCount: 3, packageFileName: 'sales.zip', enabled: true, agentIds: ['analysis'] },
-    { name: 'order-status', description: '跟踪订单和配送进度', packageFileName: 'order-status.md', enabled: false, agentIds: ['support'] },
+    { name: 'weekly-report', currentVersion: '7', status: 2, description: '汇总各渠道销售情况，生成周报', resourceCount: 3, packageFileName: 'sales.zip', enabled: true, agentIds: ['analysis'] },
+    { name: 'order-status', currentVersion: '2', status: 1, description: '跟踪订单和配送进度', packageFileName: 'order-status.md', enabled: false, agentIds: ['support'] },
+    { name: 'refund-guide', description: '检查退款申请并整理需要补充的材料', packageFileName: 'refund-guide.md', enabled: true, status: 0, currentVersion: '1', agentIds: [] },
   ].map(item => ({ ...item, skillId: item.name, packageFormat: 'Directory', source: 'ObjectStorage' }))
   const rag = [
     { id: 'handbook', name: '员工手册', collectionName: 'company-guide', type: 'ragflow', enabled: true, agentIds: [] },
     { id: 'service', name: '服务规范', collectionName: 'tickets', type: 'qdrant', enabled: false, agentIds: ['support'] },
-  ].map(item => ({ agentId: 'support', instance: { ...item, apiEndpoint: 'https://kb.example.com/' + item.id } }))
+  ].map(item => ({ agentId: 'support', sourceVersion: '4', instance: { ...item, apiEndpoint: 'https://kb.example.com/' + item.id } }))
   const mcpReads = []
   const startedAt = '2026-12-19T01:30:00Z'
   const turn = { id: 't1', input: '汇总本周各区域的销售情况', state: 'completed', startedAt,
@@ -101,6 +102,30 @@ try {
       assert.deepEqual([...owners].sort(), ['analysis', 'support'])
       mcp[0].agentIds = owners
       return route.fulfill({ json: mcp[0] })
+    }
+    if (path === '/api/v1/admin/skills/weekly-report/status') {
+      assert.deepEqual(request.postDataJSON(), { currentVersion: '7', status: 1 })
+      Object.assign(skills[0], { currentVersion: '8', status: 1 })
+      return route.fulfill({ json: skills[0] })
+    }
+    if (path === '/api/v1/admin/skills/weekly-report/agents') {
+      assert.deepEqual(request.postDataJSON(), { currentVersion: '8', agentIds: ['analysis', 'support'] })
+      Object.assign(skills[0], { currentVersion: '9', agentIds: ['analysis', 'support'] })
+      return route.fulfill({ json: skills[0] })
+    }
+    if (path === '/api/v1/admin/mcp/calendar/agents') {
+      assert.equal(new URL(request.url()).searchParams.get('agentId'), 'support')
+      assert.deepEqual(request.postDataJSON(), { agentIds: ['support'] })
+      mcp[2].agentIds = ['support']
+      return route.fulfill({ json: mcp[2] })
+    }
+    if (path === '/api/v1/admin/rag/handbook/agents') {
+      assert.equal(new URL(request.url()).searchParams.get('agentId'), 'support')
+      assert.deepEqual(request.postDataJSON(), { agentIds: ['support'], sourceVersion: '4' })
+      rag[0].instance.agentIds = ['support']
+      agents[1].currentVersion = '5'
+      rag.forEach(item => { item.sourceVersion = '5' })
+      return route.fulfill({ json: rag[0] })
     }
     if (path === '/api/v1/admin/agents/support/config') {
       assert.equal(request.method(), 'PUT')
@@ -196,15 +221,26 @@ try {
     await search.fill({ MCP: 'ORDERS lookup', Skill: '配送 .MD', RAG: 'company-guide' }[kind])
     assert.equal(await panel.locator('.catalog-row:not(.catalog-head)').count(), 1)
     await button('清除筛选').click()
-    await panel.locator('.el-select').last().click()
-    await page.getByRole('option', { name: kind === 'MCP' ? 'Bearer Token' : '已停用' }).click()
+    await panel.locator('.catalog-filters .el-select').last().click()
+    await page.getByRole('option', { name: { MCP: 'Bearer Token', RAG: '已停用', Skill: '待审核' }[kind] }).click()
     assert.equal(await panel.locator('.catalog-row:not(.catalog-head)').count(), 1)
     if (kind === 'Skill') {
       const row = panel.locator('.catalog-row:not(.catalog-head)')
-      await row.getByText('已停用', { exact: true }).waitFor()
+      await row.getByText('版本 2', { exact: true }).waitFor()
       assert.equal(await row.getByRole('switch').count(), 0)
     }
     await button('清除筛选').click()
+    if (kind === 'Skill') {
+      await page.getByRole('option', { name: '待审核', exact: true }).waitFor({ state: 'hidden' })
+      await panel.locator('.catalog-row').filter({ hasText: 'weekly-report' }).locator('.el-select').click()
+      await page.getByRole('option', { name: '待审核', exact: true }).click()
+      await panel.getByText('版本 8', { exact: true }).waitFor()
+      await button('＋ 编写 Skill').click()
+      await page.locator('.skill-version').filter({ hasText: '首次保存后生成版本 1' }).waitFor()
+      assert.ok(await page.getByRole('radio', { name: '草稿', exact: true }).isChecked())
+      await capture('skill-editor')
+      await button('取消').click()
+    }
   }
   await page.getByRole('tab', { name: 'Agent 配置' }).click()
   await page.locator('.agent-overview .catalog-actions').last().waitFor()
@@ -218,21 +254,54 @@ try {
     await button('工具与知识库').click()
     await page.locator('.agent-editor').getByText('order-lookup').waitFor()
     assert.equal(await page.locator('.agent-editor').getByText('sales-reports').count(), 0)
-    await button('添加 MCP').click()
-    await page.locator('.resource-picker').getByText('calendar', { exact: true }).waitFor()
-    assert.equal(await page.locator('.resource-picker .pick-list label').count(), 1)
-    assert.deepEqual(mcpReads.slice(-2), ['support', 'support'])
-    await page.locator('.resource-picker').getByText('取消').click()
-    await page.locator('.resource-picker').waitFor({ state: 'hidden' })
+    const selection = page.locator('.resource-selection')
+    const searchResources = selection.getByRole('textbox')
+    const checkbox = name => selection.getByRole('checkbox', { name, exact: true })
+    assert.equal(mcpReads.at(-1), 'support')
+    assert.ok(await checkbox('MCP order-lookup').isChecked())
+    assert.ok(await checkbox('Skill order-status').isChecked())
+    assert.ok(await checkbox('RAG 服务规范').isChecked())
+    await capture('resources')
+    await searchResources.fill('汇总 周报')
+    assert.equal(await selection.getByRole('checkbox').count(), 1)
+    await checkbox('Skill weekly-report').check()
+    await searchResources.clear()
+    await selection.getByRole('button', { name: /^MCP / }).click()
+    assert.equal(await selection.getByRole('checkbox').count(), 2)
+    await checkbox('MCP calendar').check()
+    await button('全部').click()
+    await checkbox('RAG 员工手册').check()
+    const beforeBinding = writes.length
+    await capture('changes')
+    await button('查看变更').click()
+    assert.equal(await selection.getByRole('checkbox').count(), 3)
+    await capture('review')
+    await button('返回列表').click()
+    await page.setViewportSize({ width: 390, height: 844 })
+    assert.ok(await selection.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await capture('resources-mobile')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await button('保存绑定 (3)').click()
+    await button('返回检查').click()
+    assert.equal(writes.length, beforeBinding)
+    await button('保存绑定 (3)').click()
+    await button('确认保存').click()
+    await selection.getByText('待审核 · v9', { exact: true }).waitFor()
+    await button('关闭').first().waitFor()
+    await page.locator('.selection-count').filter({ hasText: '已绑定 6 项' }).waitFor()
+    assert.deepEqual(skills[0].agentIds, ['analysis', 'support'])
+    await checkbox('MCP calendar').uncheck()
+    await button('撤销更改').click()
+    assert.ok(await checkbox('MCP calendar').isChecked())
     await button('基础信息').click()
-    for (const [label, version] of [['待审核', '5'], ['草稿', '6']]) {
+    for (const [label, version] of [['待审核', '6'], ['草稿', '7']]) {
       await page.locator('.agent-editor .el-radio-button').filter({ hasText: label }).click()
       await button('保存 Agent 配置').click()
       await support.getByText(label, { exact: true }).waitFor()
       await support.getByText(version, { exact: true }).waitFor()
       if (label === '待审核') {
         await support.getByText('编辑配置').click()
-        await page.locator('.agent-version').filter({ hasText: '配置版本 5' }).waitFor()
+        await page.locator('.agent-version').filter({ hasText: '配置版本 6' }).waitFor()
       }
     }
     await button('＋ 新建 Agent').click()
@@ -303,7 +372,9 @@ try {
     await page.reload()
     await page.waitForURL('**/#/settings/account')
     assert.equal(await page.getByRole('tab', { name: 'Agent 配置' }).count(), 0)
-    assert.deepEqual(writes, ['/api/v1/admin/mcp/order-lookup', '/api/v1/admin/agents/support/config',
+    assert.deepEqual(writes, ['/api/v1/admin/mcp/order-lookup', '/api/v1/admin/skills/weekly-report/status',
+      '/api/v1/admin/skills/weekly-report/agents', '/api/v1/admin/mcp/calendar/agents',
+      '/api/v1/admin/rag/handbook/agents', '/api/v1/admin/agents/support/config',
       '/api/v1/admin/agents/support/config', '/api/v1/agent/conversations/c1/approvals/ap1/approve', '/api/v1/agent/chat/stream'])
     // Let the identity check finish but keep the engine probe in flight until logout.
     let probe

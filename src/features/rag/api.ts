@@ -1,8 +1,10 @@
 import { jsonInit, request } from '../../shared/api/http'
 import type { AgentRagInstance, RagInstanceConfig, RagTestResult } from '../../shared/contracts/types'
 
+const root = '/api/v1/admin/rag'
+
 function ragInstanceUrl(id: string, agentId: string): string {
-  return `/api/v1/admin/rag/${encodeURIComponent(id)}?agentId=${encodeURIComponent(agentId)}`
+  return `${root}/${encodeURIComponent(id)}?agentId=${encodeURIComponent(agentId)}`
 }
 
 export const api = {
@@ -11,12 +13,19 @@ export const api = {
     return request<AgentRagInstance[]>('/api/v1/admin/rag/instances')
   },
 
-  saveRag(id: string, agentId: string, instance: RagInstanceConfig): Promise<RagInstanceConfig> {
-    return request<RagInstanceConfig>(ragInstanceUrl(id, agentId), jsonInit('PUT', instance))
+  saveRag(id: string, agentId: string, instance: RagInstanceConfig, version?: string): Promise<RagInstanceConfig> {
+    const init = jsonInit('PUT', instance)
+    if (version) init.headers = { ...init.headers, 'If-Match': version }
+    return request<RagInstanceConfig>(ragInstanceUrl(id, agentId), init)
   },
 
-  deleteRag(id: string, agentId: string): Promise<void> {
-    return request<void>(ragInstanceUrl(id, agentId), { method: 'DELETE' })
+  setRagAgents(id: string, agentId: string, sourceVersion: string, agentIds: string[]): Promise<AgentRagInstance> {
+    return request<AgentRagInstance>(`${root}/${encodeURIComponent(id)}/agents?agentId=${encodeURIComponent(agentId)}`,
+      jsonInit('PUT', { sourceVersion, agentIds }))
+  },
+
+  deleteRag(id: string, agentId: string, version?: string): Promise<void> {
+    return request<void>(ragInstanceUrl(id, agentId), { method: 'DELETE', headers: version ? { 'If-Match': version } : {} })
   },
 
   testRag(instance: RagInstanceConfig): Promise<RagTestResult> {

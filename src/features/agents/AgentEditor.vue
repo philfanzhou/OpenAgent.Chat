@@ -3,12 +3,12 @@ import { useEditorGuard } from '../../shared/useEditorGuard'
 import { computed, ref, watch } from 'vue'
 import { ElRadioButton, ElRadioGroup } from 'element-plus'
 import type { AgentConfigEntity, LlmProviderProfile } from '../../shared/contracts/types'
-import { agentPublishStatuses } from './useAgentSettings'
+import { publishStatuses } from '../../shared/publishStatus'
 
 type ModelOption = Pick<LlmProviderProfile, 'id' | 'name' | 'modelId'>
 
 const showAgentEditor = defineModel<boolean>({ required: true })
-const props = defineProps<{ config: AgentConfigEntity | null; isNewAgent: boolean; savingConfig: boolean; modelsLoaded: boolean; modelOptions: ModelOption[] }>()
+const props = defineProps<{ config: AgentConfigEntity | null; isNewAgent: boolean; savingConfig: boolean; pendingBindings: number; applying: boolean; modelsLoaded: boolean; modelOptions: ModelOption[] }>()
 const emit = defineEmits<{ save: [] }>()
 
 const tab = ref<'basic' | 'resources'>('basic')
@@ -23,17 +23,20 @@ const defaultModelId = computed({
 // 默认模型指向已删除的模型连接时提示；保存会被服务端拒绝。
 const missingDefaultModel = computed(() =>
   props.modelsLoaded && Boolean(defaultModelId.value) && !props.modelOptions.some(model => model.id === defaultModelId.value))
-const guard = useEditorGuard(showAgentEditor, () => props.config)
+// RAG 绑定保存会推进同一个 Agent 的版本，版本回显不属于未保存的输入。
+const guard = useEditorGuard(showAgentEditor, () => [
+  props.config && { ...props.config, currentVersion: undefined }, props.pendingBindings,
+], () => props.applying)
 defineExpose({ close: guard.close })
 </script>
 
 <template>
-  <el-dialog :before-close="guard.beforeClose" v-model="showAgentEditor" class="editor-dialog agent-editor-dialog" modal-class="editor-overlay" width="min(920px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog :before-close="guard.beforeClose" v-model="showAgentEditor" :show-close="!applying" class="editor-dialog agent-editor-dialog" modal-class="editor-overlay" width="min(920px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <template #header><div class="editor-dialog-header"><div><h3>{{ isNewAgent ? '创建 Agent' : (config?.name || 'Agent 配置') }}</h3></div><el-tag effect="plain" round>{{ config?.agentId }}</el-tag></div></template>
     <div v-if="config" class="agent-editor">
       <nav class="agent-sections" aria-label="Agent 设置">
         <button type="button" :aria-pressed="tab === 'basic'" @click="tab = 'basic'">基础信息</button>
-        <button type="button" :aria-pressed="tab === 'resources'" @click="tab = 'resources'">工具与知识库</button>
+        <button type="button" :aria-pressed="tab === 'resources'" @click="tab = 'resources'">工具与知识库{{ pendingBindings ? ' (' + pendingBindings + ')' : '' }}</button>
       </nav>
       <section v-show="tab === 'basic'">
         <el-form label-position="top" class="agent-form-grid">
@@ -44,23 +47,25 @@ defineExpose({ close: guard.close })
           <el-form-item label="默认模型"><el-select v-model="defaultModelId" :disabled="!modelsLoaded" clearable placeholder="未指定，使用内嵌模型或在聊天时选择" no-data-text="还没有模型配置，请先在 模型配置中新增"><el-option v-for="model in modelOptions" :key="model.id" :label="`${model.name || model.id} · ${model.modelId}`" :value="model.id" /></el-select><small class="form-help">聊天时仍可手动切换模型。</small><el-alert v-if="missingDefaultModel" title="默认模型不可用，请重新选择或清空。" type="warning" :closable="false" /></el-form-item>
           <el-form-item label="发布状态">
             <el-radio-group v-model="config.status" class="agent-status" aria-label="发布状态" :disabled="savingConfig">
-              <el-radio-button v-for="(label, value) in agentPublishStatuses" :key="value" :value="value">{{ label }}</el-radio-button>
+              <el-radio-button v-for="(label, value) in publishStatuses" :key="value" :value="value">{{ label }}</el-radio-button>
             </el-radio-group>
             <small class="form-help agent-status-help">状态用于标记进度，不改变访问权限。</small>
           </el-form-item>
         </el-form>
       </section>
       <section v-show="tab === 'resources'">
-        <p class="form-help">MCP 和 Skill 的绑定立即生效。RAG 归属请在资源明细中编辑。</p>
-        <slot />
+        <p v-if="isNewAgent" class="form-help">首次保存 Agent 后即可选择 Skill、MCP 和 RAG。</p>
+        <slot v-else />
       </section>
     </div>
     <template #footer>
-      <div class="agent-footer">
+      <div v-if="tab === 'resources' && !isNewAgent" class="agent-footer"><slot name="binding-footer" /></div>
+      <div v-else class="agent-footer">
         <span class="agent-version">{{ config?.currentVersion ? '配置版本 ' + config.currentVersion + ' · 保存后自动递增' : '首次保存后生成版本 1' }}</span>
         <div>
-          <el-button @click="guard.close()">取消</el-button>
-          <el-button type="primary" :loading="savingConfig" @click="emit('save')">保存 Agent 配置</el-button>
+          <el-button v-if="pendingBindings" type="primary" @click="tab = 'resources'">处理 {{ pendingBindings }} 项绑定变更</el-button>
+          <el-button v-else @click="guard.close()">取消</el-button>
+          <el-button v-if="!pendingBindings" type="primary" :loading="savingConfig" @click="emit('save')">保存 Agent 配置</el-button>
         </div>
       </div>
     </template>

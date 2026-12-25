@@ -2,8 +2,7 @@ import { createCatalogLoader } from '../../shared/catalogLoader'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, SkillCatalogItem, SkillInstanceConfig } from '../../shared/contracts/types'
-import { describeResourceOwners, isGenericResource, ownsResource } from '../../shared/agentOwnership'
-import { createAgentBindings } from '../../shared/agentBindings'
+import { describeResourceOwners } from '../../shared/agentOwnership'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { composeSkillMarkdown, hasExtraFrontMatter, parseSkillMarkdown } from './markdown'
@@ -53,22 +52,31 @@ export function useSkillSettings(options: SettingsOptions) {
   const skillEditorInstructions = ref('')
 
   const skillAgentIds = ref<string[]>([])
-  const editingSkillId = ref('')
+  const editingSkill = ref<SkillCatalogItem | null>(null)
+  const skillEditorStatus = ref(0)
+  const skillBindingsOnly = computed(() => editingSkill.value?.canEditDefinition === false)
+  const changingSkillStatus = ref(new Set<string>())
+  let editorRequest = 0
 
   const skillCatalog = ref<SkillCatalogItem[]>([])
   const catalog = createCatalogLoader(skillCatalog, () => api.listSkills(), options.notifyError)
 
-  const showSkillPicker = ref(false)
-
   const currentAgentId = computed(() => options.agentId() ?? '')
 
-  // 名称带 skill 前缀：app 层会把各 feature 的返回值展开进同一个对象。
-  const ownedSkills = computed(() => skillCatalog.value.filter(skill => ownsResource(skill, currentAgentId.value)))
+  // 权限变化、刷新或切换 Agent 后，旧请求不能写入新的目录。
+  function captureCatalog() {
+    const list = skillCatalog.value
+    const agentId = currentAgentId.value
+    return () => list === skillCatalog.value && agentId === currentAgentId.value
+  }
 
-  const genericSkills = computed(() => skillCatalog.value.filter(isGenericResource))
-
-  // 通用和归属其他 Agent 的 Skill 都可以共享给当前 Agent。
-  const skillPickerOptions = computed(() => skillCatalog.value.filter(skill => !ownsResource(skill, currentAgentId.value)))
+  function resetSkillCatalog(): void {
+    catalog.reset()
+    editorRequest++
+    showSkillTextEditor.value = false
+    editingSkill.value = null
+    changingSkillStatus.value = new Set()
+  }
 
   function upsert(skill: SkillInstanceConfig): void {
     const index = skillCatalog.value.findIndex(item => isSameSkillId(item.skillId, skill.skillId))
@@ -77,26 +85,35 @@ export function useSkillSettings(options: SettingsOptions) {
   }
 
   async function setSkillAgents(skill: SkillCatalogItem, agentIds: string[] | null): Promise<SkillInstanceConfig | null> {
+    if (skill.canEditDefinition === false && !agentIds?.length) {
+      options.notifyError(new Error('请至少保留一个可管理的 Agent'))
+      return null
+    }
+    const isCurrent = captureCatalog()
     try {
-      const saved = await api.setSkillAgents(skill.skillId, agentIds)
+      const saved = await api.setSkillAgents(skill.skillId, agentIds, skill.currentVersion || '1')
+      if (!isCurrent()) return null
       upsert(saved)
       return saved
     } catch (error) {
-      options.notifyError(error)
+      if (isCurrent()) options.notifyError(error)
       return null
     }
   }
 
-  const { add: addSkillToAgent, remove: removeSkillFromAgent } = createAgentBindings<SkillCatalogItem>(
-    () => currentAgentId.value,
-    skill => skill.name || skill.skillId,
-    setSkillAgents,
-    options.notifyError,
-    skill => skill.skillId,
-  )
-
-  async function openSkillPicker(): Promise<void> {
-    await catalog.load(() => { showSkillPicker.value = true })
+  async function setSkillStatus(skill: SkillCatalogItem, status: number): Promise<void> {
+    const pending = changingSkillStatus.value
+    if (skill.canEditDefinition === false || status === (skill.status ?? 2) || pending.has(skill.skillId)) return
+    const isCurrent = captureCatalog()
+    pending.add(skill.skillId)
+    try {
+      const saved = await api.setSkillStatus(skill.skillId, status, skill.currentVersion || '1')
+      if (isCurrent()) upsert(saved)
+    } catch (error) {
+      if (isCurrent()) options.notifyError(error)
+    } finally {
+      pending.delete(skill.skillId)
+    }
   }
 
   function loadSkillCatalog(): Promise<boolean> {
@@ -108,8 +125,10 @@ export function useSkillSettings(options: SettingsOptions) {
   }
 
   function openSkillTextEditor(agentId?: string): void {
+    editorRequest++
     skillAgentIds.value = agentId ? [agentId] : []
-    editingSkillId.value = ''
+    editingSkill.value = null
+    skillEditorStatus.value = 0
     skillEditorMode.value = 'form'
     skillEditorName.value = DEFAULT_SKILL_NAME
     skillEditorDescription.value = DEFAULT_SKILL_DESCRIPTION
@@ -145,28 +164,35 @@ export function useSkillSettings(options: SettingsOptions) {
   }
 
   async function editSkill(skill: SkillCatalogItem): Promise<void> {
+    const request = ++editorRequest
+    const isCurrent = captureCatalog()
     try {
-      const source = await api.getSkillSource(skill.skillId)
-      skillAgentIds.value = [...(skill.agentIds ?? [])]
-      editingSkillId.value = skill.skillId
-      skillMarkdownDraft.value = source.markdown
-      const parsed = parseSkillMarkdown(source.markdown)
-      if (parsed && !hasExtraFrontMatter(source.markdown)) {
+      const source = skill.canEditDefinition === false ? null : await api.getSkillSource(skill.skillId)
+      if (request !== editorRequest || !isCurrent()) return
+      // 绑定、状态和版本取自同一份源码快照，防止用目录里的旧绑定覆盖后续更新。
+      editingSkill.value = { ...skill, ...source }
+      skillAgentIds.value = [...(editingSkill.value.agentIds ?? [])]
+      skillEditorStatus.value = editingSkill.value.status ?? 2
+      skillMarkdownDraft.value = source?.markdown ?? ''
+      const parsed = parseSkillMarkdown(skillMarkdownDraft.value)
+      if (parsed && !hasExtraFrontMatter(skillMarkdownDraft.value)) {
         applyParsedSkill(parsed)
       } else {
         skillEditorMode.value = 'markdown'
       }
       showSkillTextEditor.value = true
     } catch (error) {
-      options.notifyError(error)
+      if (request === editorRequest && isCurrent()) options.notifyError(error)
     }
   }
 
-  async function uploadSkillFile(file: File, ids?: string[]): Promise<void> {
+  async function uploadSkillFile(file: File, ids?: string[], status?: number): Promise<void> {
     const extension = file.name.toLowerCase().split('.').pop()
     if (extension !== 'zip' && extension !== 'md') throw new Error('Skill 只能上传 .zip 或单文件 .md')
     if (file.size === 0 || file.size > MAX_SKILL_PACKAGE_BYTES) throw new Error('Skill 文件必须在 1B 到 4MB 之间')
-    const installed = await api.uploadSkillCatalog(file, ids)
+    const isCurrent = captureCatalog()
+    const installed = await api.uploadSkillCatalog(file, ids, status)
+    if (!isCurrent()) return
     upsert(installed.skill)
     ElMessage.success(`Skill 已上传 · ${describeResourceOwners(installed.skill, options.agents.value)}`)
   }
@@ -187,10 +213,15 @@ export function useSkillSettings(options: SettingsOptions) {
   }
 
   async function deleteSkillCatalog(skill: SkillCatalogItem): Promise<void> {
+    if (skill.canEditDefinition === false) return
+    const isCurrent = captureCatalog()
     try {
       await ElMessageBox.confirm(`确认删除 Skill「${skill.name || skill.skillId}」吗？归属它的 Agent 将立即失去这个 Skill。`, '删除 Skill', { type: 'warning' })
+      if (!isCurrent()) return
       await api.deleteSkillCatalog(skill.skillId)
-      skillCatalog.value = skillCatalog.value.filter(item => !isSameSkillId(item.skillId, skill.skillId))
+      if (!isCurrent()) return
+      const index = skillCatalog.value.findIndex(item => isSameSkillId(item.skillId, skill.skillId))
+      if (index >= 0) skillCatalog.value.splice(index, 1)
       ElMessage.success('Skill 已从目录删除')
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
@@ -198,29 +229,43 @@ export function useSkillSettings(options: SettingsOptions) {
   }
 
   async function saveTextSkill(): Promise<void> {
-    if (skillEditorMode.value === 'form') skillMarkdownDraft.value = currentSkillMarkdown()
-    const frontmatter = parseSkillMarkdown(skillMarkdownDraft.value)
-    if (!frontmatter) {
-      options.notifyError(new Error('Skill Markdown 必须以 YAML frontmatter 开始，并包含 name 与 description'))
-      return
-    }
+    if (uploadingSkill.value) return
+    const previous = editingSkill.value
+    const request = editorRequest
+    const isCurrent = captureCatalog()
     uploadingSkill.value = true
     try {
-      if (editingSkillId.value) {
-        // 编辑已有 Skill 时原地替换 SKILL.md：包内其余文件保持不变。
-        const updated = await api.updateSkillSource(editingSkillId.value, skillMarkdownDraft.value, skillAgentIds.value)
-        upsert(updated)
-        ElMessage.success('Skill 内容已更新，包内其余文件保持不变')
+      if (previous?.canEditDefinition === false) {
+        if (!await setSkillAgents(previous, skillAgentIds.value)) return
+        ElMessage.success('Skill 绑定已保存')
       } else {
-        await uploadSkillFile(new File([skillMarkdownDraft.value], `${frontmatter.name}.md`, { type: 'text/markdown' }), skillAgentIds.value)
+        if (skillEditorMode.value === 'form') skillMarkdownDraft.value = currentSkillMarkdown()
+        const markdown = skillMarkdownDraft.value
+        const frontmatter = parseSkillMarkdown(markdown)
+        if (!frontmatter) throw new Error('Skill Markdown 必须以 YAML frontmatter 开始，并包含 name 与 description')
+        if (previous) {
+          // 编辑已有 Skill 时原地替换 SKILL.md，包内其余文件保持不变。
+          const updated = await api.updateSkillSource(previous.skillId, markdown, skillAgentIds.value, skillEditorStatus.value, previous.currentVersion || '1')
+          if (!isCurrent()) return
+          upsert(updated)
+          ElMessage.success('Skill 内容已更新，包内其余文件保持不变')
+        } else {
+          await uploadSkillFile(new File([markdown], `${frontmatter.name}.md`, { type: 'text/markdown' }), skillAgentIds.value, skillEditorStatus.value)
+        }
       }
-      showSkillTextEditor.value = false
+      if (request === editorRequest && isCurrent()) showSkillTextEditor.value = false
     } catch (error) {
-      options.notifyError(error)
+      if (request === editorRequest && isCurrent()) options.notifyError(error)
     } finally {
       uploadingSkill.value = false
     }
   }
 
-  return { skillCatalogLoading: catalog.loading, skillCatalogLoaded: catalog.loaded, skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, resetSkillCatalog: catalog.reset, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
+  return {
+    skillCatalog, skillCatalogLoading: catalog.loading, skillCatalogLoaded: catalog.loaded, loadSkillCatalog, resetSkillCatalog,
+    agents: options.agents, currentAgentId, skillAgentIds, setSkillAgents, changingSkillStatus, setSkillStatus,
+    editingSkill, skillBindingsOnly, skillEditorStatus, showSkillTextEditor, skillMarkdownDraft, skillEditorMode,
+    skillEditorName, skillEditorDescription, skillEditorInstructions, openSkillTextEditor, switchSkillEditorMode,
+    editSkill, uploadingSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill,
+  }
 }

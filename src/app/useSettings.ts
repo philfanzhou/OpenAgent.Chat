@@ -32,7 +32,7 @@ interface SettingsOptions {
  * Settings panel state: wires the per-feature settings composables, loads and
  * saves Agent configs, and manages panel and editor visibility.
  *
- * MCP 和 Skill 的归属保存在资源自身上，由各 feature 即时保存；这里不再把它们写回
+ * MCP、Skill、RAG 的归属通过各自的资源接口保存，不写回编辑中的
  * Agent 配置。Agent 配置里的旧绑定列表原样回传，保证尚未归类的资源继续按旧绑定生效。
  */
 export function useSettings(options: SettingsOptions) {
@@ -122,9 +122,7 @@ export function useSettings(options: SettingsOptions) {
     loadConfigRequestSeq++
     config.value = null
     mcp.resetMcpCatalog()
-    mcp.showMcpPicker.value = false
     skill.resetSkillCatalog()
-    skill.showSkillPicker.value = false
     rag.resetRagCatalog()
     rag.selectedRagIndex.value = -1
   }

@@ -273,6 +273,11 @@ export interface SkillInstanceConfig extends AgentOwnershipFields {
   skillId: string
   name: string
   enabled: boolean
+  /** 旧目录未记录发布进度和版本时按已发布、版本 1 展示。 */
+  status?: number
+  currentVersion?: string
+  /** 仅在响应中使用。false 表示只能维护当前可见的绑定。 */
+  canEditDefinition?: boolean
   description?: string
   source?: string
   sourceId?: string | null
@@ -353,6 +358,7 @@ export interface RagTestResult {
 export interface AgentRagInstance {
   agentId: string
   instance: RagInstanceConfig
+  sourceVersion?: string | null
 }
 
 export interface AuthSession {

@@ -42,9 +42,38 @@ export function useRagSettings(options: SettingsOptions) {
       .map(row => row.instance)
   })
 
+  async function setRagAgents(row: AgentRagInstance, agentIds: string[]): Promise<boolean> {
+    const draft = config.value
+    const list = allRagInstances.value
+    const { agentId, sourceVersion } = row
+    if (!draft || !agentId || !sourceVersion || !list.includes(row)) return false
+    try {
+      if (draft.agentId === agentId && draft.currentVersion !== sourceVersion)
+        throw new Error('Agent 版本已变化，请重新打开配置。')
+      const updated = await api.setRagAgents(row.instance.id, agentId, sourceVersion, agentIds)
+      if (draft !== config.value || list !== allRagInstances.value) return true
+      const version = updated.sourceVersion
+      if (!version) throw new Error('未返回 RAG 来源版本，请刷新后检查绑定。')
+      // 同一来源的所有实例共用版本。只推进本次写入的版本，不覆盖正在编辑的基础信息。
+      row.instance = updated.instance
+      for (const item of list) {
+        if (item.agentId === agentId && item.sourceVersion === sourceVersion) item.sourceVersion = version
+      }
+      if (draft.agentId === agentId) draft.currentVersion = version
+      const source = options.agents.value.find(agent => agent.agentId === agentId)
+      if (source) source.currentVersion = version
+      return true
+    } catch (error) {
+      options.notifyError(error)
+      return false
+    }
+  }
+
   // 存储位置与可用范围分开，编辑资源无需切换当前 Agent。
   let sourceAgentId = ''
+  let editVersion: string | undefined
   function newRag(): void {
+    editVersion = undefined
     sourceAgentId = options.agents.value.find(agent => agent.agentId === options.selectedAgentId.value)?.agentId
       || options.agents.value[0]?.agentId || ''
     selectedRagIndex.value = -1
@@ -60,7 +89,9 @@ export function useRagSettings(options: SettingsOptions) {
   function editRagOf(agentId: string, instanceId: string): boolean {
     const index = allRagInstances.value.findIndex(row => row.agentId === agentId && row.instance.id === instanceId)
     const instance = allRagInstances.value[index]?.instance
-    if (!instance) return false
+    const version = allRagInstances.value[index]?.sourceVersion
+    if (!instance || !agentId || version === null) return false
+    editVersion = version
     selectedRagIndex.value = index
     sourceAgentId = agentId
     ragDraft.value = { ...instance, agentIds: [...(instance.agentIds ?? [agentId])], adapterConfig: { ...instance.adapterConfig } }
@@ -94,7 +125,7 @@ export function useRagSettings(options: SettingsOptions) {
     try {
       if (selectedRagIndex.value < 0 && allRagInstances.value.some(row => row.instance.id.toLowerCase() === id.toLowerCase()))
         throw new Error('RAG 实例 ID 已存在，请使用其他 ID')
-      await api.saveRag(id, sourceAgentId, ragDraft.value)
+      await api.saveRag(id, sourceAgentId, ragDraft.value, editVersion)
       showRagEditor.value = false
       ElMessage.success('RAG 配置已保存')
       await loadRagInstances()
@@ -102,11 +133,12 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   async function deleteRagOf(agentId: string, instanceId: string): Promise<void> {
-    const instance = allRagInstances.value.find(row => row.agentId === agentId && row.instance.id === instanceId)?.instance
-    if (!instance) return
+    const row = allRagInstances.value.find(row => row.agentId === agentId && row.instance.id === instanceId)
+    if (!row || !agentId || row.sourceVersion === null) return
+    const { instance, sourceVersion } = row
     try {
       await ElMessageBox.confirm(`确认移除 RAG「${instance.name || instance.id}」吗？`, '移除 RAG', { type: 'warning' })
-      await api.deleteRag(instance.id, agentId)
+      await api.deleteRag(instance.id, agentId, sourceVersion)
       ElMessage.success('RAG 已移除')
       await loadRagInstances()
     } catch (error) {
@@ -120,7 +152,7 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   return {
-    agents: options.agents, testingRag, showRagEditor, ragDraft, allRagInstances, availableRag,
+    agents: options.agents, testingRag, showRagEditor, ragDraft, allRagInstances, availableRag, setRagAgents,
     selectedRagIndex, ragResult, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances, resetRagCatalog: catalog.reset, saveRag, testRag,
   }
 }
