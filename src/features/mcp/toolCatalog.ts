@@ -14,6 +14,7 @@ export interface Tool {
 }
 interface Catalog {
   serverId: string
+  revision?: string
   tools: Tool[]
   agents: { agentId: string; name: string }[]
   piSupported: boolean
@@ -75,7 +76,7 @@ export function useToolCatalog(id: string) {
   const load = () => run(read, '工具发现失败或超时，请检查服务和管理权限后重试。')
   const toggle = (tool: Tool, confirm: () => Promise<boolean>) => run(async () => {
     if (current(tool)?.enabled !== tool.enabled || !await confirm() || disposed) return
-    await request(path, jsonInit('PUT', { name: tool.name, enabled: !tool.enabled }))
+    await request(path, jsonInit('PUT', { name: tool.name, enabled: !tool.enabled, revision: catalog.value?.revision }))
     await read()
   }, '未能确认保存结果，请刷新工具列表。')
 
@@ -84,7 +85,7 @@ export function useToolCatalog(id: string) {
     let args
     try { args = parseArguments(input, tool.inputSchema) }
     catch { error.value = '请检查 JSON、必填参数和参数类型。'; return }
-    const body = { name: tool.name, agentId: agentId.value, arguments: args }
+    const body = { name: tool.name, agentId: agentId.value, arguments: args, revision: catalog.value?.revision }
     const { approvalId } = await request<{ approvalId: string }>(path + '/test', jsonInit('POST', body))
     if (!approvalId) throw new Error()
     const approved = !disposed && await confirm() && !disposed

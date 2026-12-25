@@ -7,7 +7,7 @@ vi.mock('../../shared/api/http', () => ({
 }))
 const send = vi.mocked(request)
 const tool = { name: 'lookup', inputSchema: null, enabled: true, supported: true }
-const catalog = { serverId: 'a', tools: [tool], agents: [{ agentId: 'agent' }] }
+const catalog = { serverId: 'a', revision: 'original', tools: [tool], agents: [{ agentId: 'agent' }] }
 
 describe('MCP control', () => {
   beforeEach(() => { send.mockReset() })
@@ -22,6 +22,7 @@ describe('MCP control', () => {
     await state.load()
     send.mockRejectedValueOnce(new Error('private'))
     await state.toggle(tool, async () => true)
+    expect(send.mock.calls[1][1]?.body).toMatchObject({ revision: 'original' })
     expect(state.error.value).not.toContain('private')
     expect(state.catalog.value?.tools[0].enabled).toBe(true)
     send.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ ...catalog, tools: [{ ...tool, enabled: false }] })
@@ -64,7 +65,8 @@ describe('MCP control', () => {
     send.mockClear()
     send.mockResolvedValueOnce({ approvalId: '1' }).mockResolvedValueOnce(undefined)
     await state.test(tool, '{}', async () => false)
-    expect(send.mock.calls[1][1]?.body).toMatchObject({ confirm: false })
+    expect(send.mock.calls[0][1]?.body).toMatchObject({ revision: 'original' })
+    expect(send.mock.calls[1][1]?.body).toMatchObject({ confirm: false, revision: 'original' })
     send.mockResolvedValueOnce({ approvalId: '2' }).mockResolvedValueOnce({ success: true })
     await Promise.all([true, true].map(() => state.test(tool, '{}', async () => true)))
     expect(send).toHaveBeenCalledTimes(4)
