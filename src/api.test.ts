@@ -274,6 +274,25 @@ describe('workspace API', () => {
     expect((second[1].body as FormData).get('agentId')).toBeNull()
   })
 
+  it('distinguishes resource creation from edits on the wire', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', {
+      headers: { 'Content-Type': 'application/json' },
+    })))
+    vi.stubGlobal('fetch', fetchMock)
+    const server = { name: 'my-tools', type: 'Http', url: 'https://tools.test' } as const
+    const rag = { id: 'kb', name: 'Kb', type: 'ragflow', enabled: true, collectionName: 'docs', apiEndpoint: '' } as const
+    for (const createOnly of [true, false]) {
+      await mcpApi.saveMcpProfile('my-tools', server, createOnly)
+      await ragApi.saveRag('kb', 'agent-1', rag, createOnly)
+    }
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/admin/mcp/my-tools?createOnly=true',
+      '/api/v1/admin/rag/kb?agentId=agent-1&createOnly=true',
+      '/api/v1/admin/mcp/my-tools?createOnly=false',
+      '/api/v1/admin/rag/kb?agentId=agent-1&createOnly=false',
+    ])
+  })
+
   it('sets MCP and Skill ownership through dedicated endpoints', async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ agentIds: null }), {
       status: 200,

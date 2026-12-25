@@ -8,8 +8,8 @@ export const api = {
     return request<McpServerConfig[]>(root)
   },
 
-  saveMcpProfile(id: string, server: McpServerConfig): Promise<McpServerConfig> {
-    return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}`, jsonInit('PUT', server))
+  saveMcpProfile(id: string, server: McpServerConfig, createOnly: boolean): Promise<McpServerConfig> {
+    return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}?createOnly=${createOnly}`, jsonInit('PUT', server))
   },
 
   deleteMcpProfile(id: string): Promise<void> {

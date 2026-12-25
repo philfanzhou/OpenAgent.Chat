@@ -121,7 +121,7 @@ describe('useMcpSettings server names', () => {
 
     await state.saveMcp()
 
-    expect(api.saveMcpProfile).toHaveBeenCalledWith(name, { name, url: 'https://example.test/mcp', type: 'Http' })
+    expect(api.saveMcpProfile).toHaveBeenCalledWith(name, { name, url: 'https://example.test/mcp', type: 'Http' }, true)
     expect(options.notifyError).not.toHaveBeenCalled()
     expect(state.showMcpEditor.value).toBe(false)
   })
@@ -236,6 +236,7 @@ it('preserves concurrent ownership changes on ordinary MCP edits but sends expli
   state.editMcp(original)
   state.mcpDraft.value.agentIds = ['b', 'a']
   await state.saveMcp()
+  expect(save.mock.calls[0][2]).toBe(false)
   expect(save.mock.calls[0][1]).not.toHaveProperty('agentIds')
   expect(state.mcpServers.value[0].agentIds).toEqual(['other'])
   state.editMcp(persisted)

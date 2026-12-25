@@ -16,7 +16,7 @@ const rows = computed(() => allRagInstances.value.filter(({ instance }) =>
   <section class="settings-section catalog">
     <header>
       <div><h3>RAG 配置 <small>{{ allRagInstances.length }}</small></h3><p>未绑定时通用。可在明细中设置哪些 Agent 能看到并调用此资源。</p></div>
-      <el-button type="primary" :disabled="!agents.length" @click="newRag">＋ 添加 RAG</el-button>
+      <el-button type="primary" :disabled="!agents.length || !ragLoaded || ragLoading" @click="newRag">＋ 添加 RAG</el-button>
     </header>
     <div class="catalog-filters">
       <el-input v-model="query" placeholder="搜索名称或地址" clearable />

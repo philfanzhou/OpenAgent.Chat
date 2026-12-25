@@ -3,7 +3,7 @@ import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, McpConnectionTestResult, McpServerConfig } from '../../shared/contracts/types'
-import { isGenericResource, ownsResource } from '../../shared/agentOwnership'
+import { isGenericResource, ownsResource, sameOwners } from '../../shared/agentOwnership'
 import { createAgentBindings } from '../../shared/agentBindings'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
@@ -106,7 +106,7 @@ export function useMcpSettings(options: SettingsOptions) {
     const server = mcpServers.value[index]
     if (!server) return
     selectedMcpIndex.value = index
-    initialOwners = [...(server.agentIds ?? [])].sort()
+    initialOwners = [...(server.agentIds ?? [])]
     mcpDraft.value = { ...server, agentIds: [...(server.agentIds ?? [])] }
   }
 
@@ -203,13 +203,12 @@ export function useMcpSettings(options: SettingsOptions) {
       url: mcpDraft.value.url.trim(),
     }
     // Omitted ownership preserves the current server value, including another window's edits.
-    const owners = [...(saved.agentIds ?? [])].sort()
-    if (selectedMcpIndex.value >= 0 && owners.length === initialOwners.length
-        && owners.every((id, index) => id === initialOwners[index])) delete saved.agentIds
+    const createOnly = selectedMcpIndex.value < 0
+    if (!createOnly && sameOwners(initialOwners, saved.agentIds)) delete saved.agentIds
     savingMcp.value = true
     try {
       // 保存后以服务端返回的归属为准：未携带归属的编辑保持原有归属不变。
-      const persisted = await api.saveMcpProfile(name, saved)
+      const persisted = await api.saveMcpProfile(name, saved, createOnly)
       upsert(persisted)
       selectedMcpIndex.value = mcpServers.value.findIndex(item => isSameServerName(item.name, persisted.name))
       showMcpEditor.value = false

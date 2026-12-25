@@ -2,7 +2,7 @@ import { createCatalogLoader } from '../../shared/catalogLoader'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, SkillCatalogItem, SkillInstanceConfig } from '../../shared/contracts/types'
-import { describeResourceOwners, isGenericResource, ownsResource } from '../../shared/agentOwnership'
+import { describeResourceOwners, isGenericResource, ownsResource, sameOwners } from '../../shared/agentOwnership'
 import { createAgentBindings } from '../../shared/agentBindings'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
@@ -52,6 +52,7 @@ export function useSkillSettings(options: SettingsOptions) {
 
   const skillEditorInstructions = ref('')
 
+  let initialOwners: string[] = []
   const skillAgentIds = ref<string[]>([])
   const editingSkillId = ref('')
 
@@ -145,7 +146,8 @@ export function useSkillSettings(options: SettingsOptions) {
   async function editSkill(skill: SkillCatalogItem): Promise<void> {
     try {
       const source = await api.getSkillSource(skill.skillId)
-      skillAgentIds.value = [...(skill.agentIds ?? [])]
+      initialOwners = [...(skill.agentIds ?? [])]
+      skillAgentIds.value = [...initialOwners]
       editingSkillId.value = skill.skillId
       skillMarkdownDraft.value = source.markdown
       const parsed = parseSkillMarkdown(source.markdown)
@@ -206,7 +208,8 @@ export function useSkillSettings(options: SettingsOptions) {
     try {
       if (editingSkillId.value) {
         // 编辑已有 Skill 时原地替换 SKILL.md：包内其余文件保持不变。
-        const updated = await api.updateSkillSource(editingSkillId.value, skillMarkdownDraft.value, skillAgentIds.value)
+        const owners = sameOwners(initialOwners, skillAgentIds.value) ? undefined : skillAgentIds.value
+        const updated = await api.updateSkillSource(editingSkillId.value, skillMarkdownDraft.value, owners)
         upsert(updated)
         ElMessage.success('Skill 内容已更新，包内其余文件保持不变')
       } else {

@@ -11,8 +11,8 @@ export const api = {
     return request<AgentRagInstance[]>('/api/v1/admin/rag/instances')
   },
 
-  saveRag(id: string, agentId: string, instance: RagInstanceConfig): Promise<RagInstanceConfig> {
-    return request<RagInstanceConfig>(ragInstanceUrl(id, agentId), jsonInit('PUT', instance))
+  saveRag(id: string, agentId: string, instance: RagInstanceConfig, createOnly: boolean): Promise<RagInstanceConfig> {
+    return request<RagInstanceConfig>(`${ragInstanceUrl(id, agentId)}&createOnly=${createOnly}`, jsonInit('PUT', instance))
   },
 
   deleteRag(id: string, agentId: string): Promise<void> {
