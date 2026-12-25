@@ -9,12 +9,11 @@ const skill = { skillId: 'reports', name: 'Reports', enabled: true, packageFileN
 const markdown = '---\nname: reports\ndescription: Reports\n---\n\nBody'
 
 function settings() {
-  const agent = ref('support')
   const notifyError = vi.fn()
-  const state = useSkillSettings({ agents: ref([]), agentId: () => agent.value, notifyError })
+  const state = useSkillSettings({ agents: ref([]), notifyError })
   const fetch = vi.fn<typeof globalThis.fetch>()
   vi.stubGlobal('fetch', fetch)
-  return { agent, notifyError, state, fetch }
+  return { notifyError, state, fetch }
 }
 
 afterEach(() => {
@@ -26,7 +25,8 @@ describe('Skill publishing', () => {
   it('creates drafts by default, sends the selected status, and omits status on file uploads', async () => {
     const { state, fetch } = settings()
     fetch.mockImplementation(async () => Response.json({ skill: { ...skill, currentVersion: '1' } }))
-    state.openSkillTextEditor('support')
+    state.openSkillTextEditor()
+    state.skillAgentIds.value = ['support']
     await state.saveTextSkill()
     state.openSkillTextEditor()
     state.skillEditorStatus.value = 1
@@ -110,14 +110,12 @@ describe('Skill publishing', () => {
     expect(state.skillCatalog.value).toEqual([saved])
   })
 
-  it.each(['reset', 'switch'])('ignores stale results after a catalog %s', async action => {
-    const { state, notifyError, agent } = settings()
-    vi.spyOn(api, 'setSkillAgents').mockResolvedValue({ ...skill, agentIds: ['support'] })
+  it('ignores stale results after a catalog reset', async () => {
+    const { state, notifyError } = settings()
     vi.spyOn(api, 'setSkillStatus').mockResolvedValue({ ...skill, status: 1 })
     vi.spyOn(api, 'getSkillSource').mockResolvedValue({ markdown })
-    const pending = Promise.all([state.setSkillAgents(skill, ['support']), state.setSkillStatus(skill, 1), state.editSkill(skill)])
-    if (action === 'switch') agent.value = 'other'
-    else state.resetSkillCatalog()
+    const pending = Promise.all([state.setSkillStatus(skill, 1), state.editSkill(skill)])
+    state.resetSkillCatalog()
     await pending
     expect(state.skillCatalog.value).toEqual([])
     expect(state.showSkillTextEditor.value).toBe(false)

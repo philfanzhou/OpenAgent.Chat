@@ -5,7 +5,7 @@ describe('resource visibility', () => {
   it.each([{}, { agentIds: null }, { agentIds: [] }])('treats no binding as generic', item => {
     expect(isGenericResource(item)).toBe(true)
     expect(ownsResource(item, 'other')).toBe(false)
-    expect(describeResourceOwners(item, [])).toBe('通用')
+    expect(describeResourceOwners(item, [])).toBe('全部 Agent')
   })
   it('keeps one row for a shared resource and matches either owner', () => {
     const item = { agentIds: ['all', 'support'] }

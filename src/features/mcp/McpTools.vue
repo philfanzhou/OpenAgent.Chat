@@ -8,7 +8,7 @@ defineEmits<{ close: [] }>()
 const { catalog, busy, error, result, agentId, load, toggle, test, dispose } = useToolCatalog(props.id, () => props.canEditDefinition)
 const selected = ref<Tool>()
 const input = ref('{}')
-const bindings = computed(() => catalog.value?.agents.map(a => a.name || a.agentId).join('、') || '暂无绑定')
+const bindings = computed(() => catalog.value?.agents.map(a => a.name || a.agentId).join('、') || '暂无可用 Agent')
 onMounted(load)
 onBeforeUnmount(dispose)
 
@@ -44,8 +44,8 @@ function invoke() {
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-if="busy && !catalog">正在发现工具…</p>
       <template v-if="catalog">
-        <p>绑定 Agent · {{ bindings }}</p>
-        <p v-if="!canEditDefinition">仅显示可管理的 Agent。启停工具需要全部绑定 Agent 的管理权限。</p>
+        <p>可用范围 · {{ bindings }}</p>
+        <p v-if="!canEditDefinition">仅显示可管理的 Agent。启停工具需要可用范围内全部 Agent 的管理权限。</p>
         <p>下一轮生效 · OpenCode {{ catalog.piSupported ? '和 Pi（HTTP）' : '支持，Pi 不支持 SSE' }}</p>
         <p v-if="!catalog.tools.length">服务器未提供工具。</p>
         <article v-for="(tool, index) in catalog.tools" :key="tool.name + index">
@@ -57,7 +57,7 @@ function invoke() {
           </header>
           <div v-if="selected === tool">
             <pre>{{ JSON.stringify(tool.inputSchema, null, 2) }}</pre>
-            <p v-if="!agentId">请先绑定 Agent 再测试。</p>
+            <p v-if="!agentId">请先在可用范围内选择测试 Agent。</p>
             <template v-else-if="tool.enabled && tool.supported">
               <label>调用身份
                 <select v-model="agentId" :disabled="busy">

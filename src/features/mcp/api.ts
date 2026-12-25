@@ -12,9 +12,8 @@ export const api = {
     return request<McpServerConfig[]>(root + agentQuery(agentId))
   },
 
-  saveMcpProfile(id: string, server: McpServerConfig, expectedExists: boolean, agentId?: string): Promise<McpServerConfig> {
+  saveMcpProfile(id: string, server: McpServerConfig, expectedExists: boolean): Promise<McpServerConfig> {
     const query = new URLSearchParams({ expectedExists: String(expectedExists) })
-    if (agentId) query.set('agentId', agentId)
     return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}?${query}`, jsonInit('PUT', server))
   },
 
@@ -22,11 +21,10 @@ export const api = {
     return request<void>(`${root}/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
-  /** 在 Agent 内解除绑定后，仍有其他绑定时返回 204，当前 Agent 不再可见。 */
-  setMcpAgents(id: string, agentIds: string[] | null, agentId?: string): Promise<McpServerConfig | undefined> {
-    return request<McpServerConfig | undefined>(`${root}/${encodeURIComponent(id)}/agents${agentQuery(agentId)}`, jsonInit('PUT', { agentIds }))
+  setMcpAgents(id: string, agentIds: string[] | null): Promise<McpServerConfig> {
+    return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}/agents`, jsonInit('PUT', { agentIds }))
   },
-  testConnection(server: McpServerConfig, agentId?: string): Promise<McpConnectionTestResult> {
-    return request<McpConnectionTestResult>(`${root}/test-connection${agentQuery(agentId)}`, jsonInit('POST', server))
+  testConnection(server: McpServerConfig): Promise<McpConnectionTestResult> {
+    return request<McpConnectionTestResult>(`${root}/test-connection`, jsonInit('POST', server))
   }
 }

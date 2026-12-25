@@ -12,7 +12,7 @@ export function describeResourceOwners(
   resource: AgentOwnershipFields,
   agents: readonly Pick<AgentSummary, 'agentId' | 'name'>[],
 ): string {
-  if (!resource.agentIds?.length) return '通用'
+  if (!resource.agentIds?.length) return '全部 Agent'
   const names = new Map(agents.map(agent => [agent.agentId, agent.name || agent.agentId]))
   return resource.agentIds.map(id => names.get(id) ?? id).join('、')
 }

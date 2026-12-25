@@ -23,7 +23,7 @@ describe('mcpNameIssue', () => {
   })
 
   it('tells the owner of a stored non-compliant name to recreate the configuration', () => {
-    expect(mcpLegacyNameIssue('mcp.server')).toBe('MCP 名称只能包含字母、数字、下划线和短横线；该配置无法继续编辑，请用合规名称新建配置并为 Agent 重新绑定')
+    expect(mcpLegacyNameIssue('mcp.server')).toBe('MCP 名称只能包含字母、数字、下划线和短横线。该配置无法继续编辑，请用合规名称新建配置并在 Agent 中重新选用')
     expect(mcpLegacyNameIssue('local-tools')).toBeNull()
   })
 })

@@ -162,7 +162,7 @@ onMounted(() => void load())
 
       </div>
       <div v-show="section === 'Agent 访问范围'" class="role-block policies">
-        <p>MCP 绑定后仅对应 Agent 可用。Skill 和 RAG 可由多个 Agent 共享。用户只能通过有权限的 Agent 使用这些资源。</p>
+        <p>每个 Agent 可在资源允许的范围内选用 MCP、Skill 和 RAG。用户只能通过有权限的 Agent 使用已选资源。</p>
         <el-empty v-if="!agents.length" description="当前租户暂无 Agent" :image-size="48" />
         <el-table v-else :data="agents" row-key="agentId" empty-text="当前租户暂无 Agent">
           <el-table-column label="Agent" min-width="200" show-overflow-tooltip>

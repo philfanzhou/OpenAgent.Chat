@@ -8,7 +8,7 @@ import type { useSkillSettings } from './useSkillSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useSkillSettings> }>()
 const { agents, skillAgentIds, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkill, skillBindingsOnly, skillEditorStatus, switchSkillEditorMode, saveTextSkill } = props.context
-const title = computed(() => skillBindingsOnly.value ? `调整 Skill 绑定 · ${editingSkill.value?.skillId}` : editingSkill.value ? '编辑 Markdown Skill' : '新增 Markdown Skill')
+const title = computed(() => skillBindingsOnly.value ? `调整 Skill 可用范围 · ${editingSkill.value?.skillId}` : editingSkill.value ? '编辑 Markdown Skill' : '新增 Markdown Skill')
 const guard = useEditorGuard(showSkillTextEditor, () => [skillAgentIds.value, skillEditorStatus.value, skillMarkdownDraft.value, skillEditorName.value, skillEditorDescription.value, skillEditorInstructions.value])
 </script>
 
@@ -37,7 +37,7 @@ const guard = useEditorGuard(showSkillTextEditor, () => [skillAgentIds.value, sk
         <span class="skill-version">{{ editingSkill ? '版本 ' + (editingSkill.currentVersion || '1') + ' · 保存后自动递增' : '首次保存后生成版本 1' }}</span>
         <div>
           <el-button @click="guard.close()">取消</el-button>
-          <el-button type="primary" :loading="uploadingSkill" :disabled="skillBindingsOnly && !skillAgentIds.length" @click="saveTextSkill">{{ skillBindingsOnly ? '保存绑定' : '校验并保存 Skill' }}</el-button>
+          <el-button type="primary" :loading="uploadingSkill" :disabled="skillBindingsOnly && !skillAgentIds.length" @click="saveTextSkill">{{ skillBindingsOnly ? '保存范围' : '校验并保存 Skill' }}</el-button>
         </div>
       </div>
     </template>

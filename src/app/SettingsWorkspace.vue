@@ -19,14 +19,11 @@ import HealthCheckPanel from '../features/diagnostics/HealthCheckPanel.vue'
 import RoleAccessPanel from '../features/role-access/RoleAccessPanel.vue'
 import type { SettingsWorkspaceContext } from './settings.types'
 import AgentResources from './AgentResources.vue'
-import { useAgentResources } from './useAgentResources'
 import './settings.css'
 defineEmits<{ back: [] }>()
-const editor = ref<InstanceType<typeof AgentEditor>>()
 const props = defineProps<{ context: SettingsWorkspaceContext }>()
-const { endpoint, statusText, authSession, currentUser, agents, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, config, showAgentEditor, isNewAgent, llmProfiles, refreshAgents, editAgent, createAgent, saveConfig, openSettings, handleSettingsTabChange } = props.context
-const selection = useAgentResources(props.context)
-const { pending, applying, failed, reset, apply, adding } = selection
+const { endpoint, statusText, authSession, currentUser, agents, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, config, showAgentEditor, isNewAgent, llmProfiles, refreshAgents, editAgent, createAgent, saveConfig, handleSettingsTabChange } = props.context
+const { pending, selectedCount, reset, adding, unavailable } = props.context.selection
 const healthOwner = computed(() => JSON.stringify([endpoint, currentUser.value?.tenantId, currentUser.value?.userId]))
 const agentQuery = ref('')
 const agentStatus = ref('all')
@@ -162,25 +159,22 @@ function modelName(id?: string | null) {
     <McpSettingsEditors :context="props.context" />
     <SkillSettingsEditors :context="props.context" />
     <RagSettingsEditors :context="props.context" />
-    <AgentEditor ref="editor" v-model="showAgentEditor" :config="config" :is-new-agent="isNewAgent" :model-options="llmProfiles" :models-loaded="props.context.llmProfilesLoaded.value"
-      :saving-config="savingConfig" :pending-bindings="pending.length" :applying="applying" @save="saveConfig">
-      <AgentResources :selection="selection" :context="props.context" @manage-rag="editor?.close() && openSettings('rag')" />
-      <template #binding-footer>
+    <AgentEditor v-model="showAgentEditor" :config="config" :is-new-agent="isNewAgent" :model-options="llmProfiles" :models-loaded="props.context.llmProfilesLoaded.value"
+      :saving-config="savingConfig" :pending-count="pending.length" @save="saveConfig">
+      <AgentResources :context="props.context" />
+      <template #resource-summary>
         <span class="selection-count" aria-live="polite">
-          <strong v-if="failed.size">{{ failed.size }} 项失败，已保留待重试</strong>
-          <template v-else-if="pending.length">新增 {{ adding }} 项 · 解除 {{ pending.length - adding }} 项</template>
-          <template v-else>已绑定 {{ selection.rows.value.filter(row => row.bound && !row.legacy).length }} 项</template>
+          <template v-if="pending.length">新增 {{ adding }} 项 · 移除 {{ pending.length - adding }} 项</template>
+          <template v-else-if="unavailable.length">部分清单未加载</template>
+          <template v-else>已选用 {{ selectedCount }} 项</template>
         </span>
-        <el-button v-if="pending.length" :disabled="applying" @click="reset">撤销更改</el-button>
-        <el-button v-else @click="editor?.close()">关闭</el-button>
-        <el-button :loading="applying" :disabled="!pending.length" type="primary" @click="apply">{{ failed.size ? '重试失败项' : '保存绑定' }}{{ pending.length ? ' (' + pending.length + ')' : '' }}</el-button>
+        <el-button v-if="pending.length" :disabled="savingConfig" @click="reset">撤销更改</el-button>
       </template>
     </AgentEditor>
   </template>
 </template>
 <style scoped>
 .selection-count { margin-right: auto; font-size: 13px; color: var(--text-muted); }
-.selection-count strong { color: var(--danger); }
 @media (max-width: 540px) {
   .selection-count { width: 100%; text-align: left; }
 }

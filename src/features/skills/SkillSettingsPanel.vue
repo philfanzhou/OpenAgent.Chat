@@ -24,7 +24,7 @@ const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
       <el-button :loading="uploadingSkill" @click="packageInput?.click()">上传 ZIP / MD</el-button>
       <el-button type="primary" @click="openSkillTextEditor()">＋ 编写 Skill</el-button>
     </template>
-    <template #columns><span>名称 / 标识</span><span>用途说明</span><span>来源文件</span><span>发布状态 / 版本</span><span>绑定 Agent</span><span>操作</span></template>
+    <template #columns><span>名称 / 标识</span><span>用途说明</span><span>来源文件</span><span>发布状态 / 版本</span><span>可用范围</span><span>操作</span></template>
     <template #default="{ item }">
       <div class="catalog-name"><i class="violet"><WorkspaceIcon name="skill" /></i>
         <div><strong :title="item.name">{{ item.name || item.skillId }}</strong>
@@ -36,7 +36,7 @@ const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
         <span class="catalog-model" :title="item.packageFileName || ''">{{ item.packageFileName || '未记录文件名' }}</span>
         <small :title="[item.source, item.packageFormat].filter(Boolean).join(' · ')">{{ item.resourceCount ?? 0 }} 个资源<span v-if="item.enabled === false" class="catalog-warning"> · 已停用</span></small>
       </div>
-      <div class="catalog-source" :title="item.canEditDefinition === false ? '仅可调整有权限管理的 Agent 绑定' : undefined">
+      <div class="catalog-source" :title="item.canEditDefinition === false ? '仅可调整有权限管理的 Agent 的可用范围' : undefined">
         <el-select size="small" :aria-label="item.skillId + ' 发布状态'" :model-value="item.status ?? 2"
           :disabled="item.canEditDefinition === false || changingSkillStatus.has(item.skillId)"
           @change="setSkillStatus(item, $event)">
@@ -46,7 +46,7 @@ const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
       </div>
       <span class="catalog-model" :title="describeResourceOwners(item, agents)">{{ describeResourceOwners(item, agents) }}</span>
       <div class="catalog-actions">
-        <el-button link :disabled="changingSkillStatus.has(item.skillId)" @click="editSkill(item)">{{ item.canEditDefinition === false ? '调整绑定' : '编辑' }}</el-button>
+        <el-button link :disabled="changingSkillStatus.has(item.skillId)" @click="editSkill(item)">{{ item.canEditDefinition === false ? '调整范围' : '编辑' }}</el-button>
         <button v-if="item.canEditDefinition !== false" type="button" class="catalog-icon" aria-label="删除 Skill" title="删除 Skill" :disabled="changingSkillStatus.has(item.skillId)" @click="deleteSkillCatalog(item)"><WorkspaceIcon name="trash" /></button>
       </div>
     </template>

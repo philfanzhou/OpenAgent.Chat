@@ -1,9 +1,9 @@
 import { createCatalogLoader } from '../../shared/catalogLoader'
 import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, ref, type Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import { isSafeConfigId } from '../../shared/configId'
-import type { AgentConfigEntity, AgentRagInstance, AgentSummary, RagInstanceConfig, RagTestResult } from '../../shared/contracts/types'
+import type { AgentRagInstance, AgentSummary, RagInstanceConfig, RagTestResult } from '../../shared/contracts/types'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 
@@ -16,14 +16,11 @@ export function createDefaultRag(): RagInstanceConfig {
 
 interface SettingsOptions {
   selectedAgentId: Ref<string>
-  config: Ref<AgentConfigEntity | null>
   agents: Ref<AgentSummary[]>
   notifyError: (error: unknown) => void
 }
 
 export function useRagSettings(options: SettingsOptions) {
-  const { config } = options
-
   const testingRag = ref(false)
 
   const showRagEditor = ref(false)
@@ -34,41 +31,6 @@ export function useRagSettings(options: SettingsOptions) {
   const catalog = createCatalogLoader(allRagInstances, () => api.listRagInstances(), options.notifyError)
   const selectedRagIndex = ref(-1)
   const ragResult = ref<RagTestResult | null>(null)
-  const availableRag = computed(() => {
-    const id = config.value?.agentId
-    return allRagInstances.value
-      .filter(({ agentId, instance }) => instance.agentIds == null
-        ? agentId === id : !instance.agentIds.length || (!!id && instance.agentIds.includes(id)))
-      .map(row => row.instance)
-  })
-
-  async function setRagAgents(row: AgentRagInstance, agentIds: string[]): Promise<boolean> {
-    const draft = config.value
-    const list = allRagInstances.value
-    const { agentId, sourceVersion } = row
-    if (!draft || !agentId || !sourceVersion || !list.includes(row)) return false
-    try {
-      if (draft.agentId === agentId && draft.currentVersion !== sourceVersion)
-        throw new Error('Agent 版本已变化，请重新打开配置。')
-      const updated = await api.setRagAgents(row.instance.id, agentId, sourceVersion, agentIds)
-      if (draft !== config.value || list !== allRagInstances.value) return true
-      const version = updated.sourceVersion
-      if (!version) throw new Error('未返回 RAG 来源版本，请刷新后检查绑定。')
-      // 同一来源的所有实例共用版本。只推进本次写入的版本，不覆盖正在编辑的基础信息。
-      row.instance = updated.instance
-      for (const item of list) {
-        if (item.agentId === agentId && item.sourceVersion === sourceVersion) item.sourceVersion = version
-      }
-      if (draft.agentId === agentId) draft.currentVersion = version
-      const source = options.agents.value.find(agent => agent.agentId === agentId)
-      if (source) source.currentVersion = version
-      return true
-    } catch (error) {
-      options.notifyError(error)
-      return false
-    }
-  }
-
   // 存储位置与可用范围分开，编辑资源无需切换当前 Agent。
   let sourceAgentId = ''
   let editVersion: string | undefined
@@ -82,8 +44,8 @@ export function useRagSettings(options: SettingsOptions) {
     showRagEditor.value = true
   }
 
-  async function loadRagInstances(): Promise<void> {
-    await catalog.load()
+  function loadRagInstances(agentId?: string): Promise<boolean> {
+    return catalog.load(undefined, () => api.listRagInstances(agentId))
   }
 
   function editRagOf(agentId: string, instanceId: string): boolean {
@@ -137,9 +99,9 @@ export function useRagSettings(options: SettingsOptions) {
     if (!row || !agentId || row.sourceVersion === null) return
     const { instance, sourceVersion } = row
     try {
-      await ElMessageBox.confirm(`确认移除 RAG「${instance.name || instance.id}」吗？`, '移除 RAG', { type: 'warning' })
+      await ElMessageBox.confirm(`确认删除 RAG「${instance.name || instance.id}」吗？已选用它的 Agent 将无法继续使用。`, '删除 RAG', { type: 'warning' })
       await api.deleteRag(instance.id, agentId, sourceVersion)
-      ElMessage.success('RAG 已移除')
+      ElMessage.success('RAG 已删除')
       await loadRagInstances()
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
@@ -152,7 +114,7 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   return {
-    agents: options.agents, testingRag, showRagEditor, ragDraft, allRagInstances, availableRag, setRagAgents,
+    agents: options.agents, testingRag, showRagEditor, ragDraft, allRagInstances,
     selectedRagIndex, ragResult, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances, resetRagCatalog: catalog.reset, saveRag, testRag,
   }
 }

@@ -9,7 +9,7 @@ vi.mock('./api', () => ({ api: { testConnection: vi.fn(), listMcpProfiles: vi.fn
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
 
 const makeResult = (name: string, latencyMs = 12): McpConnectionTestResult => ({ success: true, connected: true, latencyMs, serverName: name, serverVersion: '1', protocolVersion: '2026-07-28', tools: [], error: null })
-const options = { agentId: () => 'agent-1', agents: ref<AgentSummary[]>([]), notifyError: vi.fn() }
+const options = { agents: ref<AgentSummary[]>([]), notifyError: vi.fn() }
 
 function deferredResult() {
   let resolve!: (value: McpConnectionTestResult) => void
@@ -33,7 +33,7 @@ describe('useMcpSettings connection diagnostics', () => {
     state.mcpServers.value = [saved]
     vi.mocked(api.testConnection).mockResolvedValueOnce(makeResult('orders'))
     await state.testMcp({ ...saved, token: 'sample' })
-    expect(api.testConnection).toHaveBeenCalledWith(expect.objectContaining({ token: 'sample' }), undefined)
+    expect(api.testConnection).toHaveBeenCalledWith(expect.objectContaining({ token: 'sample' }))
     expect(state.mcpTestTarget.value?.token).toBeUndefined()
     await state.testMcp({ ...saved, url: 'https://different.test/orders' })
     expect(api.testConnection).toHaveBeenCalledTimes(1)
@@ -108,7 +108,7 @@ describe('useMcpSettings server names', () => {
     await state.saveMcp()
 
     expect(api.saveMcpProfile).not.toHaveBeenCalled()
-    expect(options.notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('重新绑定') }))
+    expect(options.notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('重新选用') }))
     expect(state.showMcpEditor.value).toBe(true)
   })
 
@@ -121,7 +121,7 @@ describe('useMcpSettings server names', () => {
 
     await state.saveMcp()
 
-    expect(api.saveMcpProfile).toHaveBeenCalledWith(name, { name, url: 'https://example.test/mcp', type: 'Http' }, false, undefined)
+    expect(api.saveMcpProfile).toHaveBeenCalledWith(name, { name, url: 'https://example.test/mcp', type: 'Http' }, false)
     expect(options.notifyError).not.toHaveBeenCalled()
     expect(state.showMcpEditor.value).toBe(false)
   })
@@ -139,30 +139,15 @@ describe('useMcpSettings server names', () => {
     expect(state.mcpServers.value).toEqual([first, { ...second, type: 'SSE' }])
   })
 
-  it('new servers start as generic unless created inside an Agent group', () => {
+  it('new servers are available to all Agents by default', () => {
     const state = useMcpSettings(options)
     state.newMcp()
     expect(state.mcpDraft.value.agentIds).toEqual([])
-    state.newMcp('agent-2')
-    expect(state.mcpDraft.value.agentIds).toEqual(['agent-2'])
   })
 })
 
 describe('useMcpSettings ownership', () => {
   beforeEach(() => vi.clearAllMocks())
-
-  it('binds a generic server to the current Agent', async () => {
-    const generic: McpServerConfig = { name: 'shared', url: 'https://example.test', type: 'Http', agentIds: [] }
-    const owned: McpServerConfig = { ...generic, agentIds: ['agent-1'] }
-    vi.mocked(api.setMcpAgents).mockResolvedValueOnce(owned)
-    const state = useMcpSettings(options)
-    state.mcpServers.value = [generic]
-
-    expect(await state.setMcpAgents(generic, ['agent-1'])).toBe(true)
-
-    expect(api.setMcpAgents).toHaveBeenCalledWith('shared', ['agent-1'], 'agent-1')
-    expect(state.mcpServers.value).toEqual([owned])
-  })
 
   it('filters the Agent catalog and preserves other bindings returned by older servers', async () => {
     const server: McpServerConfig = { name: 'other', url: 'https://example.test', type: 'Http', agentIds: ['agent-2'] }
@@ -174,24 +159,6 @@ describe('useMcpSettings ownership', () => {
     await state.loadMcpProfiles('agent-1')
     expect(api.listMcpProfiles).toHaveBeenCalledWith('agent-1')
     expect(state.mcpServers.value).toEqual([generic, own, shared])
-    expect(await state.setMcpAgents(server, ['agent-2', 'agent-1'])).toBe(false)
-    expect(await state.setMcpAgents(shared, [])).toBe(false)
-    expect(await state.setMcpAgents(generic, ['agent-2'])).toBe(false)
-    expect(api.setMcpAgents).not.toHaveBeenCalled()
-    vi.mocked(api.setMcpAgents).mockResolvedValueOnce({ ...shared, agentIds: ['agent-2'] })
-    expect(await state.setMcpAgents(shared, ['agent-2'])).toBe(true)
-    expect(api.setMcpAgents).toHaveBeenCalledWith('shared', ['agent-2'], 'agent-1')
-    expect(state.mcpServers.value).toEqual([generic, own])
-  })
-
-  it('removes a scoped row on 204 without making the remaining hidden bindings generic', async () => {
-    const server: McpServerConfig = { name: 'shared', url: 'https://example.test', type: 'Http', agentIds: ['agent-1'], canEditDefinition: false }
-    vi.mocked(api.setMcpAgents).mockResolvedValueOnce(undefined)
-    const state = useMcpSettings(options)
-    state.mcpServers.value = [server]
-    expect(await state.setMcpAgents(server, [])).toBe(true)
-    expect(api.setMcpAgents).toHaveBeenCalledWith('shared', [], 'agent-1')
-    expect(state.mcpServers.value).toEqual([])
   })
 
   it('does not overwrite binding changes when only editing connection details', async () => {
@@ -205,18 +172,6 @@ describe('useMcpSettings ownership', () => {
     expect(state.mcpServers.value[0].agentIds).toEqual(['agent-2'])
   })
 
-  it('keeps a server as generic when the last binding is removed', async () => {
-    const owned: McpServerConfig = { name: 'solo', url: 'https://example.test', type: 'Http', agentIds: ['agent-1'] }
-    vi.mocked(api.setMcpAgents).mockResolvedValueOnce({ ...owned, agentIds: [] })
-    const state = useMcpSettings(options)
-    state.mcpServers.value = [owned]
-
-    expect(await state.setMcpAgents(owned, [])).toBe(true)
-
-    expect(api.setMcpAgents).toHaveBeenCalledWith('solo', [], 'agent-1')
-    expect(state.mcpServers.value[0]?.agentIds).toEqual([])
-  })
-
   it('supports adding, replacing and removing owners without a temporary generic step', async () => {
     const server: McpServerConfig = { name: 'both', url: 'https://example.test', type: 'Http', agentIds: ['agent-1', 'agent-2'] }
     const state = useMcpSettings(options)
@@ -226,7 +181,7 @@ describe('useMcpSettings ownership', () => {
       state.mcpDraft.value.agentIds = agentIds
       vi.mocked(api.saveMcpProfile).mockResolvedValueOnce({ ...server, agentIds })
       await state.saveMcp()
-      expect(api.saveMcpProfile).toHaveBeenLastCalledWith('both', { ...server, agentIds }, true, undefined)
+      expect(api.saveMcpProfile).toHaveBeenLastCalledWith('both', { ...server, agentIds }, true)
       expect(state.mcpServers.value[0].agentIds).toEqual(agentIds)
     }
     expect(ElMessageBox.confirm).not.toHaveBeenCalled()
@@ -241,7 +196,7 @@ describe('useMcpSettings ownership', () => {
     state.mcpDraft.value.type = 'SSE'
     vi.mocked(api.saveMcpProfile).mockResolvedValueOnce({ ...server, type: 'SSE' })
     await state.saveMcp()
-    expect(api.saveMcpProfile).toHaveBeenCalledWith('both', { name: 'both', url: server.url, type: 'SSE' }, true, undefined)
+    expect(api.saveMcpProfile).toHaveBeenCalledWith('both', { name: 'both', url: server.url, type: 'SSE' }, true)
   })
 
   it('sends only visible bindings on partial access and blocks global clear and delete', async () => {
@@ -264,27 +219,17 @@ describe('useMcpSettings ownership', () => {
     expect(state.showMcpEditor.value).toBe(false)
   })
 
-  it('does not reinsert a server after access was reset while saving', async () => {
-    const server: McpServerConfig = { name: 'shared', url: 'https://example.test', type: 'Http', agentIds: [] }
+  it('does not reinsert a server if access changes while its scope is being saved', async () => {
+    const server: McpServerConfig = { name: 'shared', url: 'https://example.test', type: 'Http', agentIds: ['agent-1'], canEditDefinition: false }
     const state = useMcpSettings(options)
     state.mcpServers.value = [server]
-    vi.mocked(api.setMcpAgents).mockResolvedValueOnce({ ...server, agentIds: ['agent-1'] })
-    const pending = state.setMcpAgents(server, ['agent-1'])
+    state.editMcp(server)
+    state.mcpDraft.value.agentIds = ['agent-2']
+    vi.mocked(api.setMcpAgents).mockResolvedValueOnce({ ...server, agentIds: ['agent-2'] })
+    const pending = state.saveMcp()
     state.resetMcpCatalog()
     await pending
     expect(state.mcpServers.value).toEqual([])
-  })
-
-  it('reports a failed update without changing the scoped catalog', async () => {
-    const owned: McpServerConfig = { name: 'solo', url: 'https://example.test', type: 'Http', agentIds: ['agent-1'] }
-    const error = new Error('请刷新后重试')
-    vi.mocked(api.setMcpAgents).mockRejectedValueOnce(error)
-    const state = useMcpSettings(options)
-    state.mcpServers.value = [owned]
-
-    expect(await state.setMcpAgents(owned, [])).toBe(false)
-    expect(options.notifyError).toHaveBeenCalledWith(error)
-    expect(state.mcpServers.value).toEqual([owned])
   })
 })
 

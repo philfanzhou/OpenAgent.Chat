@@ -23,8 +23,6 @@ function isSameSkillId(a: string, b: string): boolean {
 }
 
 interface SettingsOptions {
-  /** 设置页正在编辑的 Agent；Agent 编辑器里的归属操作以它为准。 */
-  agentId: () => string | undefined
   agents: Ref<AgentSummary[]>
   notifyError: (error: unknown) => void
 }
@@ -61,13 +59,10 @@ export function useSkillSettings(options: SettingsOptions) {
   const skillCatalog = ref<SkillCatalogItem[]>([])
   const catalog = createCatalogLoader(skillCatalog, () => api.listSkills(), options.notifyError)
 
-  const currentAgentId = computed(() => options.agentId() ?? '')
-
   // 权限变化、刷新或切换 Agent 后，旧请求不能写入新的目录。
   function captureCatalog() {
     const list = skillCatalog.value
-    const agentId = currentAgentId.value
-    return () => list === skillCatalog.value && agentId === currentAgentId.value
+    return () => list === skillCatalog.value
   }
 
   function resetSkillCatalog(): void {
@@ -82,23 +77,6 @@ export function useSkillSettings(options: SettingsOptions) {
     const index = skillCatalog.value.findIndex(item => isSameSkillId(item.skillId, skill.skillId))
     if (index >= 0) skillCatalog.value[index] = skill
     else skillCatalog.value.unshift(skill)
-  }
-
-  async function setSkillAgents(skill: SkillCatalogItem, agentIds: string[] | null): Promise<SkillInstanceConfig | null> {
-    if (skill.canEditDefinition === false && !agentIds?.length) {
-      options.notifyError(new Error('请至少保留一个可管理的 Agent'))
-      return null
-    }
-    const isCurrent = captureCatalog()
-    try {
-      const saved = await api.setSkillAgents(skill.skillId, agentIds, skill.currentVersion || '1')
-      if (!isCurrent()) return null
-      upsert(saved)
-      return saved
-    } catch (error) {
-      if (isCurrent()) options.notifyError(error)
-      return null
-    }
   }
 
   async function setSkillStatus(skill: SkillCatalogItem, status: number): Promise<void> {
@@ -116,17 +94,17 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  function loadSkillCatalog(): Promise<boolean> {
-    return catalog.load()
+  function loadSkillCatalog(agentId?: string): Promise<boolean> {
+    return catalog.load(undefined, () => api.listSkills(agentId))
   }
 
   function currentSkillMarkdown(): string {
     return composeSkillMarkdown(skillEditorName.value, skillEditorDescription.value, skillEditorInstructions.value)
   }
 
-  function openSkillTextEditor(agentId?: string): void {
+  function openSkillTextEditor(): void {
     editorRequest++
-    skillAgentIds.value = agentId ? [agentId] : []
+    skillAgentIds.value = []
     editingSkill.value = null
     skillEditorStatus.value = 0
     skillEditorMode.value = 'form'
@@ -216,7 +194,7 @@ export function useSkillSettings(options: SettingsOptions) {
     if (skill.canEditDefinition === false) return
     const isCurrent = captureCatalog()
     try {
-      await ElMessageBox.confirm(`确认删除 Skill「${skill.name || skill.skillId}」吗？归属它的 Agent 将立即失去这个 Skill。`, '删除 Skill', { type: 'warning' })
+      await ElMessageBox.confirm(`确认删除 Skill「${skill.name || skill.skillId}」吗？已选用它的 Agent 将无法继续使用。`, '删除 Skill', { type: 'warning' })
       if (!isCurrent()) return
       await api.deleteSkillCatalog(skill.skillId)
       if (!isCurrent()) return
@@ -236,8 +214,11 @@ export function useSkillSettings(options: SettingsOptions) {
     uploadingSkill.value = true
     try {
       if (previous?.canEditDefinition === false) {
-        if (!await setSkillAgents(previous, skillAgentIds.value)) return
-        ElMessage.success('Skill 绑定已保存')
+        if (!skillAgentIds.value.length) throw new Error('请至少保留一个可管理的 Agent')
+        const updated = await api.setSkillAgents(previous.skillId, skillAgentIds.value, previous.currentVersion || '1')
+        if (!isCurrent()) return
+        upsert(updated)
+        ElMessage.success('Skill 可用范围已保存')
       } else {
         if (skillEditorMode.value === 'form') skillMarkdownDraft.value = currentSkillMarkdown()
         const markdown = skillMarkdownDraft.value
@@ -262,8 +243,8 @@ export function useSkillSettings(options: SettingsOptions) {
   }
 
   return {
-    skillCatalog, skillCatalogLoading: catalog.loading, skillCatalogLoaded: catalog.loaded, loadSkillCatalog, resetSkillCatalog,
-    agents: options.agents, currentAgentId, skillAgentIds, setSkillAgents, changingSkillStatus, setSkillStatus,
+    skillCatalog, loadSkillCatalog, resetSkillCatalog,
+    agents: options.agents, skillAgentIds, changingSkillStatus, setSkillStatus,
     editingSkill, skillBindingsOnly, skillEditorStatus, showSkillTextEditor, skillMarkdownDraft, skillEditorMode,
     skillEditorName, skillEditorDescription, skillEditorInstructions, openSkillTextEditor, switchSkillEditorMode,
     editSkill, uploadingSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill,

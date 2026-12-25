@@ -8,7 +8,7 @@ import { publishStatuses } from '../../shared/publishStatus'
 type ModelOption = Pick<LlmProviderProfile, 'id' | 'name' | 'modelId'>
 
 const showAgentEditor = defineModel<boolean>({ required: true })
-const props = defineProps<{ config: AgentConfigEntity | null; isNewAgent: boolean; savingConfig: boolean; pendingBindings: number; applying: boolean; modelsLoaded: boolean; modelOptions: ModelOption[] }>()
+const props = defineProps<{ config: AgentConfigEntity | null; isNewAgent: boolean; savingConfig: boolean; pendingCount: number; modelsLoaded: boolean; modelOptions: ModelOption[] }>()
 const emit = defineEmits<{ save: [] }>()
 
 const tab = ref<'basic' | 'resources'>('basic')
@@ -23,23 +23,19 @@ const defaultModelId = computed({
 // 默认模型指向已删除的模型连接时提示；保存会被服务端拒绝。
 const missingDefaultModel = computed(() =>
   props.modelsLoaded && Boolean(defaultModelId.value) && !props.modelOptions.some(model => model.id === defaultModelId.value))
-// RAG 绑定保存会推进同一个 Agent 的版本，版本回显不属于未保存的输入。
-const guard = useEditorGuard(showAgentEditor, () => [
-  props.config && { ...props.config, currentVersion: undefined }, props.pendingBindings,
-], () => props.applying)
-defineExpose({ close: guard.close })
+const guard = useEditorGuard(showAgentEditor, () => [props.config, props.pendingCount], () => props.savingConfig)
 </script>
 
 <template>
-  <el-dialog :before-close="guard.beforeClose" v-model="showAgentEditor" :show-close="!applying" class="editor-dialog agent-editor-dialog" modal-class="editor-overlay" width="min(920px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog :before-close="guard.beforeClose" v-model="showAgentEditor" :show-close="!savingConfig" class="editor-dialog agent-editor-dialog" modal-class="editor-overlay" width="min(920px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <template #header><div class="editor-dialog-header"><div><h3>{{ isNewAgent ? '创建 Agent' : (config?.name || 'Agent 配置') }}</h3></div><el-tag effect="plain" round>{{ config?.agentId }}</el-tag></div></template>
     <div v-if="config" class="agent-editor">
       <nav class="agent-sections" aria-label="Agent 设置">
         <button type="button" :aria-pressed="tab === 'basic'" @click="tab = 'basic'">基础信息</button>
-        <button type="button" :aria-pressed="tab === 'resources'" @click="tab = 'resources'">工具与知识库{{ pendingBindings ? ' (' + pendingBindings + ')' : '' }}</button>
+        <button type="button" :aria-pressed="tab === 'resources'" @click="tab = 'resources'">资源选用{{ pendingCount ? ' (' + pendingCount + ')' : '' }}</button>
       </nav>
       <section v-show="tab === 'basic'">
-        <el-form label-position="top" class="agent-form-grid">
+        <el-form label-position="top" class="agent-form-grid" :disabled="savingConfig">
           <el-form-item required label="Agent ID"><el-input v-model="config.agentId" :disabled="!isNewAgent" placeholder="例如 customer-support" /><small class="form-help">只能使用字母、数字、点、下划线或短横线。</small></el-form-item>
           <el-form-item required label="显示名称"><el-input v-model="config.name" placeholder="例如 客服助手" /></el-form-item>
           <el-form-item label="能力描述" class="span-two"><el-input v-model="config.description" type="textarea" :rows="2" placeholder="说明这个 Agent 擅长处理的请求，供意图识别 Agent 选择。" /></el-form-item>
@@ -59,13 +55,12 @@ defineExpose({ close: guard.close })
       </section>
     </div>
     <template #footer>
-      <div v-if="tab === 'resources' && !isNewAgent" class="agent-footer"><slot name="binding-footer" /></div>
-      <div v-else class="agent-footer">
-        <span class="agent-version">{{ config?.currentVersion ? '配置版本 ' + config.currentVersion + ' · 保存后自动递增' : '首次保存后生成版本 1' }}</span>
+      <div class="agent-footer">
+        <slot v-if="tab === 'resources' && !isNewAgent" name="resource-summary" />
+        <span v-else class="agent-version">{{ config?.currentVersion ? '配置版本 ' + config.currentVersion + ' · 保存后自动递增' : '首次保存后生成版本 1' }}</span>
         <div>
-          <el-button v-if="pendingBindings" type="primary" @click="tab = 'resources'">处理 {{ pendingBindings }} 项绑定变更</el-button>
-          <el-button v-else @click="guard.close()">取消</el-button>
-          <el-button v-if="!pendingBindings" type="primary" :loading="savingConfig" @click="emit('save')">保存 Agent 配置</el-button>
+          <el-button :disabled="savingConfig" @click="guard.close()">取消</el-button>
+          <el-button type="primary" :loading="savingConfig" @click="emit('save')">保存配置</el-button>
         </div>
       </div>
     </template>

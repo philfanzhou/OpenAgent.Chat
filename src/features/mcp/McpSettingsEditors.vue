@@ -1,14 +1,15 @@
 <script setup lang="ts">
+import AgentBindingSelect from '../../shared/AgentBindingSelect.vue'
 import { useEditorGuard } from '../../shared/useEditorGuard'
 import { computed } from 'vue'
 import { authMethods, transportTypes, type useMcpSettings } from './useMcpSettings'
 import { MCP_NAME_MAX_LENGTH, mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
 
 const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
-const { mcpServers, agents, showMcpEditor, mcpEditorAgentId, mcpDraft, selectedMcpIndex, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
+const { mcpServers, agents, showMcpEditor, mcpDraft, selectedMcpIndex, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
 
 const bindingsOnly = computed(() => mcpServers.value[selectedMcpIndex.value]?.canEditDefinition === false)
-const title = computed(() => bindingsOnly.value ? `调整 MCP 绑定 · ${mcpDraft.value.name}` : selectedMcpIndex.value < 0 ? '添加 MCP' : '编辑 MCP')
+const title = computed(() => bindingsOnly.value ? `调整 MCP 可用范围 · ${mcpDraft.value.name}` : selectedMcpIndex.value < 0 ? '添加 MCP' : '编辑 MCP')
 function changeAuth(value: keyof typeof authMethods) {
   if ((mcpDraft.value.tokenHeader || 'None') === value) return
   mcpDraft.value.tokenHeader = value
@@ -49,15 +50,7 @@ const guard = useEditorGuard(showMcpEditor, () => mcpDraft.value)
       </el-form-item>
     </el-form>
     <el-form label-position="top">
-      <el-form-item label="绑定 Agent" :required="bindingsOnly">
-        <el-select v-model="mcpDraft.agentIds" :disabled="!!mcpEditorAgentId" multiple filterable clearable
-          :placeholder="bindingsOnly ? '请保留至少一个可管理的 Agent' : '通用 · 所有 Agent'">
-          <el-option v-for="agent in agents" :key="agent.agentId" :label="agent.name || agent.agentId" :value="agent.agentId" />
-        </el-select>
-        <small v-if="mcpEditorAgentId" class="form-help">保存后绑定当前 Agent。可在「MCP 配置」中添加其他 Agent。</small>
-        <small v-else-if="bindingsOnly" class="form-help">只能调整可管理的绑定，其他绑定会保留。要移除最后一个可见绑定，请在对应 Agent 的配置中解除。</small>
-        <small v-else class="form-help">可多选。仅所选 Agent 可用，留空时所有 Agent 均可使用。</small>
-      </el-form-item>
+      <AgentBindingSelect v-model="mcpDraft.agentIds" :agents="agents" :bindings-only="bindingsOnly" />
     </el-form>
     <template #footer>
       <div class="mcp-editor-actions">
@@ -65,7 +58,7 @@ const guard = useEditorGuard(showMcpEditor, () => mcpDraft.value)
         <el-button v-if="!bindingsOnly" type="success" :loading="testingMcp" :disabled="!mcpDraft.url.trim() || testingMcp" @click="testMcp(mcpDraft)">测试连接</el-button>
         <el-button type="primary" :loading="props.context.savingMcp.value"
           :disabled="bindingsOnly ? !mcpDraft.agentIds?.length : !mcpDraft.name.trim() || !mcpDraft.url.trim() || Boolean(mcpNameError)"
-          @click="saveMcp">{{ bindingsOnly ? '保存绑定' : '保存 MCP 配置' }}</el-button>
+          @click="saveMcp">{{ bindingsOnly ? '保存范围' : '保存 MCP 配置' }}</el-button>
       </div>
     </template>
   </el-dialog>

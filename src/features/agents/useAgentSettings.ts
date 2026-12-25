@@ -10,6 +10,7 @@ import { api } from './api'
 interface AgentEditorOptions {
   config: Ref<AgentConfigEntity | null>
   agents: Ref<AgentSummary[]>
+  prepareConfig: (draft: AgentConfigEntity) => Promise<AgentConfigEntity | null>
   clearEditor: () => void
   loadConfig: (agentId: string) => Promise<boolean>
   notifyError: (error: unknown) => void
@@ -24,9 +25,9 @@ function createDefaultAgent(agentId: string, name: string): AgentConfigEntity {
     currentVersion: '',
     config: {
       instructions: '',
-      mcp: { servers: [] },
-      rag: createEmptyRagConfig(),
-      skills: { enabledSkills: [], instances: [] },
+      mcp: { servers: [], selectedServerIds: [] },
+      rag: { ...createEmptyRagConfig(), selectedInstanceKeys: [] },
+      skills: { enabledSkills: [], instances: [], selectedSkillIds: [] },
     },
   }
 }
@@ -74,7 +75,9 @@ export function useAgentSettings(options: AgentEditorOptions) {
     const draft = config.value
     savingConfig.value = true
     try {
-      const saved = await api.saveAgentConfig(agentId, draft)
+      const prepared = await options.prepareConfig(draft)
+      if (!prepared || config.value !== draft) return
+      const saved = await api.saveAgentConfig(agentId, prepared)
       if (config.value !== draft) return
       config.value = saved
       options.agents.value = [

@@ -22,7 +22,10 @@ const results = computed(() => {
   })
 })
 const visible = computed(() => results.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-const restricts = computed(() => props.items.some(row => !row.owners.length && selected.value.has(row.key)))
+watch(() => props.items, items => {
+  const available = new Set(items.map(row => row.key))
+  for (const key of selected.value) if (!available.has(key)) selected.value.delete(key)
+})
 watch([query, onlySelected], () => { page.value = 1 })
 watch([page, query, onlySelected], () => list.value?.scrollTo(0, 0))
 watch(() => selected.value.size, count => { if (!count) onlySelected.value = false })
@@ -66,7 +69,7 @@ function accept() {
     </div>
     <template #footer>
       <div class="picker-actions">
-        <span :class="{ warning: restricts }" :title="agent">{{ restricts ? '所选通用资源保存后仅限当前 Agent 使用' : '添加到 ' + agent }}</span>
+        <span :title="agent">添加到 {{ agent }}，保存配置后生效</span>
         <el-button @click="open = false">取消</el-button>
         <el-button type="primary" :disabled="!selected.size" @click="accept">添加所选 ({{ selected.size }})</el-button>
       </div>
@@ -99,7 +102,6 @@ function accept() {
 .picker-list p { text-align: center; margin: 20px auto; }
 .picker-pages { flex: none; justify-content: space-between; min-height: 48px; font-size: 12px; color: var(--text-muted); }
 .picker-actions > span { margin-right: auto; color: var(--text-muted); font-size: 12px; text-align: left; }
-.picker-actions > span.warning { color: var(--warn); white-space: normal; }
 .picker-actions .el-button { margin-left: 0; }
 @media (max-width: 600px) {
   .picker-list label { grid-template-columns: 16px minmax(0,1fr) 75px; gap: 4px 9px; padding-inline: 5px; }

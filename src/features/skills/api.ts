@@ -7,10 +7,9 @@ type SkillSource = Pick<SkillInstanceConfig, 'agentIds' | 'status' | 'currentVer
 
 export const api = {
   /** 直接上传文件不指定状态和绑定，重传时保留原有设置。 */
-  uploadSkillCatalog(file: File, agentId?: string | string[], status?: number, currentVersion?: string): Promise<{ skill: SkillInstanceConfig; storage: string }> {
+  uploadSkillCatalog(file: File, agentIds?: string[], status?: number, currentVersion?: string): Promise<{ skill: SkillInstanceConfig; storage: string }> {
     const fields: Record<string, string | string[]> = {}
-    if (Array.isArray(agentId)) fields.agentIds = agentId.length ? agentId : ['']
-    else if (agentId) fields.agentId = agentId
+    if (agentIds) fields.agentIds = agentIds.length ? agentIds : ['']
     if (status !== undefined) fields.status = String(status)
     if (currentVersion) fields.currentVersion = currentVersion
     return uploadForm(`${root}/packages`, file, fields)
@@ -29,8 +28,8 @@ export const api = {
     return request<void>(`${root}/${encodeURIComponent(skillId)}`, { method: 'DELETE' })
   },
 
-  listSkills(): Promise<SkillCatalogItem[]> {
-    return request<SkillCatalogItem[]>(root)
+  listSkills(agentId?: string): Promise<SkillCatalogItem[]> {
+    return request<SkillCatalogItem[]>(root + (agentId ? '?agentId=' + encodeURIComponent(agentId) : ''))
   },
 
   getSkillSource(skillId: string): Promise<SkillSource> {
@@ -40,8 +39,4 @@ export const api = {
   updateSkillSource(skillId: string, markdown: string, agentIds?: string[], status?: number, currentVersion?: string): Promise<SkillCatalogItem> {
     return request(`${root}/${encodeURIComponent(skillId)}/source`, jsonInit('PUT', { markdown, agentIds, status, currentVersion }))
   },
-
-  deleteSkillPackage(agentId: string, skillId: string): Promise<void> {
-    return request<void>(`${root}/${encodeURIComponent(agentId)}/${encodeURIComponent(skillId)}`, { method: 'DELETE' })
-  }
 }

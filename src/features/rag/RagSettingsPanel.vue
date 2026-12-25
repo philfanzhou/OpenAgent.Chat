@@ -9,15 +9,15 @@ const { agents, allRagInstances, newRag, editRagOf, testRagRowOf, deleteRagOf, l
 const types: Record<string, string> = { ragflow: 'RAGFlow', qdrant: 'Qdrant' }
 </script>
 <template>
-  <ResourceCatalog kind="RAG" :items="active ? allRagInstances : []" :item-key="row => JSON.stringify([row.agentId, row.instance.id])" @refresh="loadRagInstances"
-    summary="在明细中管理知识库连接、数据集和可使用它的 Agent。"
+  <ResourceCatalog kind="RAG" :items="active ? allRagInstances : []" :item-key="row => row.selectionKey" @refresh="loadRagInstances"
+    summary="在明细中管理知识库连接、数据集和可用范围。"
     placeholder="搜索名称、实例 ID、地址或数据集" :search="({ instance }) => [instance.name, instance.id, instance.apiEndpoint, instance.collectionName]"
     :filters="[
       { label: '类型', options: types, value: row => row.instance.type.toLowerCase() },
       { label: '状态', options: { true: '已启用', false: '已停用' }, value: row => String(row.instance.enabled) },
     ]">
     <template #create><el-button type="primary" :disabled="!agents.length" @click="newRag">＋ 添加 RAG</el-button></template>
-    <template #columns><span>名称与地址</span><span>实例 ID</span><span>类型与状态</span><span>数据集</span><span>绑定 Agent</span><span>操作</span></template>
+    <template #columns><span>名称与地址</span><span>实例 ID</span><span>类型与状态</span><span>数据集</span><span>可用范围</span><span>操作</span></template>
     <template #default="{ item: { agentId, instance, sourceVersion } }">
       <div class="catalog-name"><i><WorkspaceIcon name="data" /></i>
         <div><strong>{{ instance.name || instance.id }}</strong>
