@@ -97,11 +97,11 @@ function modelName(id?: string | null) {
           </el-tab-pane>
           <el-tab-pane label="MCP 配置" name="mcp">
             <template #label><WorkspaceIcon name="plug" />MCP 配置</template>
-            <McpSettingsPanel :context="props.context" />
+            <McpSettingsPanel :active="activeSettings === 'mcp'" :context="props.context" />
           </el-tab-pane>
           <el-tab-pane label="Skill 配置" name="skill">
             <template #label><WorkspaceIcon name="skill" />Skill 配置</template>
-            <SkillSettingsPanel :context="props.context" />
+            <SkillSettingsPanel :active="activeSettings === 'skill'" :context="props.context" />
           </el-tab-pane>
           <el-tab-pane label="Agent 配置" name="agent">
             <template #label><WorkspaceIcon name="agent" />Agent 配置</template>
@@ -145,7 +145,7 @@ function modelName(id?: string | null) {
           </el-tab-pane>
           <el-tab-pane label="RAG 配置" name="rag">
             <template #label><WorkspaceIcon name="data" />RAG 配置</template>
-            <RagSettingsPanel :context="props.context" />
+            <RagSettingsPanel :active="activeSettings === 'rag'" :context="props.context" />
           </el-tab-pane>
         </template>
         <el-tab-pane v-if="currentUser?.canManageAgentRoles" label="角色配置" name="role-access">

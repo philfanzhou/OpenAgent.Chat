@@ -4,12 +4,12 @@ import ResourceCatalog from '../../shared/ResourceCatalog.vue'
 import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import type { useRagSettings } from './useRagSettings'
 
-const props = defineProps<{ context: ReturnType<typeof useRagSettings> }>()
+const props = defineProps<{ active: boolean; context: ReturnType<typeof useRagSettings> }>()
 const { agents, allRagInstances, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances } = props.context
 const types: Record<string, string> = { ragflow: 'RAGFlow', qdrant: 'Qdrant' }
 </script>
 <template>
-  <ResourceCatalog kind="RAG" :items="allRagInstances" :item-key="row => JSON.stringify([row.agentId, row.instance.id])" @refresh="loadRagInstances"
+  <ResourceCatalog kind="RAG" :items="active ? allRagInstances : []" :item-key="row => JSON.stringify([row.agentId, row.instance.id])" @refresh="loadRagInstances"
     summary="在明细中管理知识库连接、数据集和可使用它的 Agent。"
     placeholder="搜索名称、实例 ID、地址或数据集" :search="({ instance }) => [instance.name, instance.id, instance.apiEndpoint, instance.collectionName]"
     :filters="[

@@ -1,10 +1,10 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { describeResourceOwners } from '../shared/agentOwnership'
 import { publishStatuses } from '../shared/publishStatus'
 import type { SettingsWorkspaceContext } from './settings.types'
 
 export type ResourceKind = 'Skill' | 'MCP' | 'RAG'
+export type ResourceRow = Resource & { bound: boolean; scope: string }
 
 interface Resource {
   key: string
@@ -23,11 +23,12 @@ interface Resource {
 export function useAgentResources(ctx: Pick<SettingsWorkspaceContext,
   'agents' | 'config' | 'skillCatalog' | 'mcpServers' | 'allRagInstances' | 'legacyInlineSkills' | 'legacyInlineMcpServers'
   | 'removeLegacySkill' | 'setSkillAgents' | 'setRagAgents' | 'setMcpAgents'>) {
-  const changes = ref(new Set<string>())
+  const edits = ref(new Map<string, 'add' | 'remove'>())
   const failed = ref(new Set<string>())
   const applying = ref(false)
   const agent = computed(() => ctx.config.value?.agentId || '')
-  const rows = computed(() => {
+  const agentNames = computed(() => new Map(ctx.agents.value.map(a => [a.agentId, a.name || a.agentId])))
+  const rows = computed<ResourceRow[]>(() => {
     const result: Resource[] = []
     for (const skill of ctx.skillCatalog.value) {
       const owners = skill.agentIds ?? []
@@ -73,20 +74,39 @@ export function useAgentResources(ctx: Pick<SettingsWorkspaceContext,
     }
     return result.map(row => ({
       ...row, bound: row.owners.includes(agent.value),
-      scope: describeResourceOwners({ agentIds: row.owners }, ctx.agents.value),
+      scope: row.owners.map(id => agentNames.value.get(id) ?? id).join('、') || '通用',
     }))
   })
-  const pending = computed(() => rows.value.filter(row => changes.value.has(row.key)))
+  // 刷新后若某项已经达到目标状态，不能把之前的操作反向提交。
+  const pending = computed(() => edits.value.size ? rows.value.filter(row =>
+    !row.readonly && edits.value.get(row.key) === (row.bound ? 'remove' : 'add')) : [])
+  const changes = computed(() => new Set(pending.value.map(row => row.key)))
+  watch(changes, valid => {
+    for (const key of edits.value.keys()) {
+      if (valid.has(key)) continue
+      edits.value.delete(key)
+      failed.value.delete(key)
+    }
+  })
   const adding = computed(() => pending.value.filter(row => !row.bound).length)
   function reset() {
-    changes.value.clear()
+    edits.value.clear()
     failed.value.clear()
   }
   watch(() => ctx.config.value, reset, { flush: 'sync' })
 
+  function add(kind: ResourceKind, keys: ReadonlySet<string>) {
+    if (applying.value) return
+    for (const row of rows.value) {
+      if (row.kind === kind && !row.bound && !row.readonly && keys.has(row.key)) edits.value.set(row.key, 'add')
+    }
+  }
+
   function toggle(key: string) {
-    if (applying.value || !rows.value.some(row => row.key === key && !row.readonly)) return
-    if (!changes.value.delete(key)) changes.value.add(key)
+    if (applying.value) return
+    const row = rows.value.find(item => item.key === key)
+    if (!row || row.readonly) return
+    if (!edits.value.delete(key)) edits.value.set(key, row.bound ? 'remove' : 'add')
     failed.value.delete(key)
   }
 
@@ -97,10 +117,11 @@ export function useAgentResources(ctx: Pick<SettingsWorkspaceContext,
     const batch = pending.value
     const restricted = batch.filter(row => !row.owners.length)
     const released = batch.filter(row => row.bound && row.owners.length === 1)
-    const summarize = (items: Resource[]) => items.map(item => item.name).join('、')
+    const summarize = (items: Resource[]) => '「' + items.slice(0, 3).map(item => item.name).join('、') + '」'
+      + (items.length > 3 ? '等 ' + items.length + ' 项' : '')
     const impact = [
-      restricted.length && ('「' + summarize(restricted) + '」将仅限当前 Agent 使用，其他 Agent 将失去访问权限。'),
-      released.length && ('解除「' + summarize(released) + '」时，若已无其他绑定，将恢复为所有 Agent 通用。'),
+      restricted.length && (summarize(restricted) + '将仅限当前 Agent 使用，其他 Agent 将失去访问权限。'),
+      released.length && ('解除' + summarize(released) + '时，若已无其他绑定，将恢复为所有 Agent 通用。'),
     ].filter(Boolean).join(' ')
     applying.value = true
     try {
@@ -112,10 +133,11 @@ export function useAgentResources(ctx: Pick<SettingsWorkspaceContext,
       failed.value.clear()
       for (const row of batch) {
         if (ctx.config.value !== draft) return
+        if (!changes.value.has(row.key)) continue
         const ids = row.bound ? row.owners.filter(owner => owner !== id) : [...row.owners, id]
         const saved = await row.save?.(ids)
         if (ctx.config.value !== draft) return
-        if (saved) changes.value.delete(row.key)
+        if (saved) edits.value.delete(row.key)
         else failed.value.add(row.key)
       }
       if (!failed.value.size) ElMessage.success('已保存 ' + batch.length + ' 项绑定变更')
@@ -124,5 +146,5 @@ export function useAgentResources(ctx: Pick<SettingsWorkspaceContext,
     }
   }
 
-  return { rows, changes, applying, failed, pending, adding, reset, toggle, apply }
+  return { rows, changes, applying, failed, pending, adding, reset, add, toggle, apply }
 }

@@ -5,13 +5,13 @@ import { describeResourceOwners } from '../../shared/agentOwnership'
 import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import McpTools from './McpTools.vue'
 import { authMethods, transportTypes, type useMcpSettings } from './useMcpSettings'
-const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
+const props = defineProps<{ active: boolean; context: ReturnType<typeof useMcpSettings> }>()
 const { mcpServers, agents, loadMcpProfiles, newMcp, editMcp, removeMcp, testMcpRow, testingMcp } = props.context
 const toolsId = ref('')
 const toolsServer = computed(() => mcpServers.value.find(item => item.name === toolsId.value))
 </script>
 <template>
-  <ResourceCatalog kind="MCP" :items="mcpServers" :item-key="item => item.name" @refresh="loadMcpProfiles"
+  <ResourceCatalog kind="MCP" :items="active ? mcpServers : []" :item-key="item => item.name" @refresh="loadMcpProfiles"
     summary="通用服务对所有 Agent 开放。可绑定多个 Agent，绑定后仅所选 Agent 可见、可调用。"
     placeholder="搜索名称、服务地址或协议版本" :search="item => [item.name, item.url, item.protocolVersion]"
     :filters="[

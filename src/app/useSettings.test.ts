@@ -189,6 +189,64 @@ describe('settings composition', () => {
     expect(save).toHaveBeenCalledWith('reports', markdown, [], 2, '1')
   })
 
+  it('stages large Skill selections once and preserves a pending removal without saving', () => {
+    const { state } = settings()
+    state.config.value = agentConfig()
+    state.skillCatalog.value = Array.from({ length: 1000 }, (_, i) => ({
+      skillId: 's' + i, name: 'Skill ' + i, enabled: true, agentIds: i < 2 ? ['agent-1'] : [],
+    }))
+    const save = vi.spyOn(skillsApi, 'setSkillAgents')
+    const selection = useAgentResources(state)
+    selection.toggle('skill/s0')
+    const keys = new Set(selection.rows.value.map(row => row.key))
+    selection.add('Skill', keys)
+    selection.add('Skill', keys)
+
+    expect(selection.adding.value).toBe(998)
+    expect(selection.pending.value).toHaveLength(999)
+    expect(selection.pending.value.filter(row => row.bound).map(row => row.key)).toEqual(['skill/s0'])
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('restricts additions by category, MCP visibility and RAG source permissions', () => {
+    const { state } = settings()
+    state.config.value = agentConfig()
+    const generic = { name: 'shared', type: 'Http' as const, url: 'https://example.test', agentIds: [] }
+    state.mcpServers.value = [generic, { ...generic, name: 'hidden', agentIds: ['agent-2'] }]
+    state.allRagInstances.value = [
+      { agentId: 'agent-2', sourceVersion: null, instance: { ...ragInstance, agentIds: [] } },
+      { agentId: 'agent-3', sourceVersion: '2', instance: { ...ragInstance, agentIds: [] } },
+    ]
+    const selection = useAgentResources(state)
+    const keys = new Set(selection.rows.value.map(row => row.key))
+    expect(keys.has('mcp/hidden')).toBe(false)
+    keys.add('mcp/hidden')
+    selection.add('MCP', keys)
+    expect(selection.pending.value.map(row => row.key)).toEqual(['mcp/shared'])
+    selection.add('RAG', keys)
+    expect(selection.pending.value).toHaveLength(2)
+    expect(selection.pending.value.find(row => row.kind === 'RAG')).toMatchObject({ readonly: false })
+  })
+
+  it('never reverses staged additions or removals when a refreshed catalog already reflects them', async () => {
+    const { state } = settings()
+    state.config.value = agentConfig()
+    const add = { skillId: 'add', name: 'Add', enabled: true, agentIds: ['agent-2'] }
+    const remove = { ...add, skillId: 'remove', name: 'Remove', agentIds: ['agent-2', 'agent-1'] }
+    const keep = { ...add, skillId: 'keep', name: 'Keep', currentVersion: '4' }
+    state.skillCatalog.value = [add, remove, keep]
+    const selection = useAgentResources(state)
+    selection.add('Skill', new Set(['skill/add', 'skill/keep']))
+    selection.toggle('skill/remove')
+    expect(selection.pending.value).toHaveLength(3)
+
+    state.skillCatalog.value = [{ ...add, agentIds: remove.agentIds }, { ...remove, agentIds: add.agentIds }, keep]
+    expect(selection.pending.value.map(row => row.key)).toEqual(['skill/keep'])
+    const save = vi.spyOn(skillsApi, 'setSkillAgents').mockResolvedValue({ ...keep, agentIds: ['agent-2', 'agent-1'] })
+    await selection.apply()
+    expect(save).toHaveBeenCalledExactlyOnceWith('keep', ['agent-2', 'agent-1'], '4')
+  })
+
   it('confirms a generic Skill by ID and keeps the last binding on dismissal', async () => {
     const { state, options } = settings()
     state.config.value = agentConfig()

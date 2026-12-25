@@ -6,14 +6,14 @@ import { publishStatuses } from '../../shared/publishStatus'
 import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import type { useSkillSettings } from './useSkillSettings'
 
-const props = defineProps<{ context: ReturnType<typeof useSkillSettings> }>()
+const props = defineProps<{ active: boolean; context: ReturnType<typeof useSkillSettings> }>()
 const { skillCatalog, agents, uploadingSkill, loadSkillCatalog, openSkillTextEditor, editSkill, uploadSkillPackage, deleteSkillCatalog, changingSkillStatus, setSkillStatus } = props.context
 const statusOptions = Object.fromEntries(publishStatuses.entries())
 const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
 </script>
 <template>
   <input ref="packageInput" type="file" hidden accept=".zip,.md" @change="uploadSkillPackage" />
-  <ResourceCatalog kind="Skill" :items="skillCatalog" :item-key="item => item.skillId" @refresh="loadSkillCatalog"
+  <ResourceCatalog kind="Skill" :items="active ? skillCatalog : []" :item-key="item => item.skillId" @refresh="loadSkillCatalog"
     summary="可直接调整发布状态。状态仅标记进度，不影响 Agent 调用。"
     placeholder="搜索名称、ID、用途或文件名" :search="item => [item.name, item.skillId, item.description, item.packageFileName, item.source, item.packageFormat]"
     :filters="[
