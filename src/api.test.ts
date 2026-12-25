@@ -378,6 +378,28 @@ describe('workspace API', () => {
     )
   })
 
+  it.each(['application/pdf', 'application/octet-stream'])('creates a PDF preview for %s', async type => {
+    const body = '%PDF-1.7\ncontent'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { headers: { 'Content-Type': type } })))
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf')
+    await expect(filesApi.loadPdfPreview('file/1', 'c/1', new AbortController().signal)).resolves.toBe('blob:pdf')
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/agent/files/file%2F1/content?conversationId=c%2F1')
+    const pdf = create.mock.calls[0][0] as Blob
+    expect(pdf.type).toBe('application/pdf')
+    expect(await pdf.text()).toBe(body)
+  })
+
+  it.each([
+    ['text/html', '%PDF-1.7'],
+    ['application/octet-stream', 'ordinary attachment'],
+    ['application/pdf', ''],
+  ])('rejects an invalid %s PDF response before creating an iframe URL', async (type, body) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { headers: { 'Content-Type': type } })))
+    const create = vi.spyOn(URL, 'createObjectURL')
+    await expect(filesApi.loadPdfPreview('file', 'c', new AbortController().signal)).rejects.toThrow('PDF')
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('pages llm interactions with an encoded conversation id', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('[]', {
       status: 200,

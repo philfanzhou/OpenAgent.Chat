@@ -49,6 +49,18 @@ export const api = {
     return fetchObjectUrl(fileContentUrl(fileId, conversationId), signal)
   },
 
+  async loadPdfPreview(fileId: string, conversationId: string, signal: AbortSignal): Promise<string> {
+    const response = await send(fileContentUrl(fileId, conversationId), { signal })
+    const blob = await response.blob()
+    const type = blob.type.split(';', 1)[0].trim()
+    if ((type !== 'application/pdf' && type !== 'application/octet-stream')
+      || await blob.slice(0, 5).text() !== '%PDF-') {
+      throw new Error('文件内容与 PDF 格式不符')
+    }
+    // 避免浏览器将按扩展名识别的二进制文件当成下载。
+    return URL.createObjectURL(blob.slice(0, blob.size, 'application/pdf'))
+  },
+
   async loadObjectPreview(objectKey: string, conversationId?: string, signal?: AbortSignal): Promise<string> {
     const query = new URLSearchParams({ path: objectKey })
     if (conversationId) query.set('conversationId', conversationId)

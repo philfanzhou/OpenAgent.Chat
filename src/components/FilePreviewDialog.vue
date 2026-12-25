@@ -16,7 +16,7 @@ const previewFailed = ref(false)
 const previewText = ref<string>()
 const previewImageUrl = ref<string>()
 const previewAudioUrl = ref<string>()
-const previewHtmlUrl = ref<string>()
+const previewFrameUrl = ref<string>()
 const previewIsMarkdown = computed(() => isMarkdownFile(props.file.mediaType, props.file.fileName))
 const previewIsHtml = computed(() => isHtmlFile(props.file.mediaType, props.file.fileName))
 const previewIsPdf = computed(() => isPdfFile(props.file.mediaType, props.file.fileName))
@@ -25,8 +25,8 @@ const officeHint = computed(() => {
   const ext = (props.file.fileName.toLowerCase().split('.').pop() ?? '').trim()
   const label: Record<string, string> = { doc: 'Word', docx: 'Word', xls: 'Excel', xlsx: 'Excel', ppt: 'PowerPoint', pptx: 'PowerPoint',
     odt: 'OpenDocument 文本', ods: 'OpenDocument 表格', odp: 'OpenDocument 演示' }
-  const name = label[ext] ?? '该'
-  return `${name} 文档（.${ext}）暂不支持在线预览。文件已成功上传，Agent 可以读取其内容；如需查看原文请下载。`
+  const name = Object.hasOwn(label, ext) ? `${label[ext]} 文档（.${ext}）` : '该文档'
+  return `${name}暂不支持在线预览，请下载后查看原文。`
 })
 const previewDialogWidth = computed(() => (previewIsHtml.value || previewIsPdf.value)
   ? 'min(1100px, calc(100vw - 40px))' : 'min(880px, calc(100vw - 40px))')
@@ -42,13 +42,18 @@ onMounted(async () => {
       ownedUrl = await schedulePreview(() => api.loadFilePreview(id, conversationId, signal), signal)
       if (signal.aborted) { URL.revokeObjectURL(ownedUrl); return }
       previewAudioUrl.value = ownedUrl
-    } else if (file.mediaType.startsWith('image/') || previewIsHtml.value || previewIsPdf.value) {
+    } else if (previewIsPdf.value) {
+      // PDF 阅读器不能使用 HTML 沙箱，只允许使用校验后的 PDF URL。
+      ownedUrl = await schedulePreview(() => api.loadPdfPreview(id, conversationId, signal), signal)
+      if (signal.aborted) { URL.revokeObjectURL(ownedUrl); return }
+      previewFrameUrl.value = ownedUrl
+    } else if (file.mediaType.startsWith('image/') || previewIsHtml.value) {
       const existing = file.previewUrl ?? (previewIsHtml.value ? undefined : await cachedInlineImage(conversationId, id))
       if (!existing) {
         ownedUrl = await schedulePreview(() => api.loadFilePreview(id, conversationId, signal), signal)
         if (signal.aborted) { URL.revokeObjectURL(ownedUrl); return }
       }
-      if (previewIsHtml.value || previewIsPdf.value) previewHtmlUrl.value = existing ?? ownedUrl
+      if (previewIsHtml.value) previewFrameUrl.value = existing ?? ownedUrl
       else previewImageUrl.value = existing ?? ownedUrl
     } else if (previewIsOffice.value) {
       // Office 文档浏览器无法原生渲染：不加载正文，直接给出明确提示与下载入口。
@@ -80,8 +85,8 @@ onBeforeUnmount(() => {
       <img v-if="previewImageUrl" :src="previewImageUrl" :alt="file?.fileName" />
       <audio v-else-if="previewAudioUrl" :src="previewAudioUrl" class="file-preview-audio" controls autoplay />
       <iframe
-        v-else-if="previewHtmlUrl"
-        :src="previewHtmlUrl"
+        v-else-if="previewFrameUrl"
+        :src="previewFrameUrl"
         class="file-preview-frame"
         referrerpolicy="no-referrer"
         :sandbox="previewIsPdf ? undefined : 'allow-scripts'"

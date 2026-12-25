@@ -37,7 +37,7 @@ const officeMediaPrefixes = [
   'application/vnd.oasis.opendocument.',
 ]
 
-/** Office 文档浏览器无法原生渲染：可上传、可下载、Agent 可读，但不提供在线预览。 */
+/** Office 文档浏览器无法原生渲染：仅显示下载提示。 */
 export function isOfficeFile(mediaType: string, fileName?: string): boolean {
   const lower = fileName?.toLowerCase() ?? ''
   const ext = lower.slice(lower.lastIndexOf('.'))
