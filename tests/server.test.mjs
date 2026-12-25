@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
@@ -44,8 +44,10 @@ function jwt(claims) {
   return data + '.' + sign('sha256', Buffer.from(data), privateKey).toString('base64url')
 }
 
-async function startHost(env, dev = false) {
-  const child = spawn('dotnet', ['tests/Host/bin/Debug/net10.0/Host.dll'], {
+async function startHost(env, dev = false, localDirectory) {
+  const host = join(process.cwd(), 'tests/Host/bin/Debug/net10.0/Host.dll')
+  const child = spawn('dotnet', localDirectory ? [host, '--local'] : [host], {
+    cwd: localDirectory,
     env: { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
       ASPNETCORE_ENVIRONMENT: dev ? 'Development' : 'Production', ...env },
   })
@@ -156,6 +158,19 @@ async function setup(prefix = '', mode = 'JwtBearer', options = {}, behavior = {
 
 // Each integration test starts a real .NET process, including on cold CI runners.
 describe('server', { timeout: 15_000 }, () => {
+  it('loads the project .env in local mode after process values and .env.local', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'chat-env-'))
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }))
+    mkdirSync(join(root, 'server'))
+    writeFileSync(join(root, '.env'), [
+      'OPENAGENT_CHAT_PUBLIC_ORIGIN=' + origin, 'OPENAGENT_CHAT_ROUTER_URL=http://127.0.0.1:5001',
+      'OPENAGENT_CHAT_AUTH_MODE=invalid', 'OPENAGENT_CHAT_LOGIN_FLOW_CAPACITY=0',
+    ].join('\n'))
+    writeFileSync(join(root, '.env.local'), 'OPENAGENT_CHAT_AUTH_MODE=Basic\nOPENAGENT_CHAT_LOGIN_FLOW_CAPACITY=0')
+    const { base } = await startHost({ OPENAGENT_CHAT_LOGIN_FLOW_CAPACITY: '10' }, false, join(root, 'server'))
+    expect(await (await fetch(base + '/auth/session', { headers })).json()).toMatchObject({ mode: 'Basic' })
+  })
+
   it('replaces only the oldest pending login at capacity and keeps established sessions', async () => {
     const { call, begin, login, advance, grants } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_LOGIN_FLOW_CAPACITY: '2' })
     const auth = await login()
