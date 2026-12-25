@@ -80,6 +80,12 @@ try {
       messageId: 'm' + i, role: i ? 'assistant' : 'user', sequence: i + 1, content, timestamp: startedAt,
       metadata: { extensions: { turnId: turn.id, runtimeProvider: 'OpenCode' } },
     })) }
+  const previewReads = []
+  const pdf = await page.pdf()
+  if (!process.env.TEST_DIST) record.messages[0].metadata.files = [
+    { fileId: 'pdf', fileName: 'report.pdf', mediaType: 'application/octet-stream', length: pdf.length },
+    { fileId: 'office', fileName: 'report.docx', mediaType: 'application/octet-stream', length: 1024 },
+  ]
   record.messages[1].processActivities = [
     { kind: 'reasoning', content: '正在读取销售明细' },
     { kind: 'tool', tool: { name: 'mcp__sales__weekly_report', callId: 'a', arguments: { period: '本周' }, result: '销售额 128,600 元' } },
@@ -105,6 +111,10 @@ try {
       record.status = 'Completed'
       record.messages.push({ sequence: 4, messageId: 'm3', role: 'assistant', content: '恢复成功', timestamp: startedAt })
       return route.fulfill({ status: 204 })
+    }
+    if (path.startsWith('/api/v1/agent/files/') && path !== '/api/v1/agent/files/catalog') {
+      previewReads.push(path)
+      return route.fulfill({ contentType: 'application/octet-stream', body: pdf })
     }
     if (path.endsWith('/approvals/ap1/approve')) pending = false
     const approval = { approvalId: 'ap1', state: pending ? 0 : 1, toolName: 'prepare_report', previewJson: '{}',
@@ -194,6 +204,21 @@ try {
   await page.getByText('生成汇总报表', { exact: true }).waitFor()
   await capture('execution')
   if (!process.env.TEST_DIST) {
+    // 预览按钮的 Enter 不能触发外层卡片下载，Office 仅显示提示。
+    const preview = page.locator('.user-files .message-file-preview-btn')
+    const dialog = page.locator('.file-preview-dialog')
+    await preview.first().press('Enter')
+    const frame = dialog.locator('iframe')
+    await frame.waitFor()
+    assert.equal(await frame.evaluate(async el => (await fetch(el.src)).headers.get('content-type')), 'application/pdf')
+    await dialog.locator('.el-dialog__headerbtn').click()
+    await dialog.waitFor({ state: 'hidden' })
+    await preview.last().click()
+    await dialog.getByText('Word 文档（.docx）暂不支持在线预览，请下载后查看原文。').waitFor()
+    await dialog.locator('.el-dialog__headerbtn').click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.deepEqual(previewReads, ['/api/v1/agent/files/pdf/content'])
+
     const processHead = page.locator('.reasoning > summary')
     const toolHead = page.locator('.reasoning details > summary')
     // 子组件内的折叠标题必须应用自身样式，防止原生三角和自定义箭头同时出现。
