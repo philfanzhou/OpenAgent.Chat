@@ -46,6 +46,18 @@ describe('MCP control', () => {
     expect(state.catalog.value?.tools[0].name).toBe('lookup')
     expect(state.error.value).toBe('')
   })
+  it('allows testing but prevents toggling tools without permission to edit the definition', async () => {
+    const state = useToolCatalog('a', () => false)
+    send.mockResolvedValueOnce(catalog)
+    await state.load()
+    const confirm = vi.fn(async () => true)
+    await state.toggle(tool, confirm)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledOnce()
+    send.mockResolvedValueOnce({ approvalId: '1' }).mockResolvedValueOnce({ success: true })
+    await state.test(tool, '{}', confirm)
+    expect(state.result.value?.success).toBe(true)
+  })
   it('rejects a mismatched catalog and never tests unsupported tools', async () => {
     const state = useToolCatalog('a')
     send.mockResolvedValueOnce({ ...catalog, serverId: 'b' })

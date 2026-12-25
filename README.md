@@ -10,7 +10,8 @@ Vue 3 工作台与 ASP.NET Core 10 服务同源部署。生产镜像只运行 .N
 ## 工作台导航和状态
 
 - Vue Router 使用 Hash 路由。支持 `#/chat/:conversationId`、`#/files`、`#/tasks/:turnId?conversation=会话ID`、`#/settings/agents`、`#/settings/models`、`#/settings/mcp` 和 `#/diagnostics`。任务链接保留会话 ID，任务离开列表首页后仍可回读轮次。资源权限由服务端校验。
-- Pinia 的 [工作台状态](src/app/workspace.ts) 管理身份、Agent 列表、聊天选择和任务刷新。[授权目录](src/app/useWorkspaceCatalog.ts) 负责刷新模型和运行时。编辑器草稿留在各功能域，切换设置、取消或保存不主动切换聊天 Agent。MCP 与 Skill 的即时绑定操作独立生效，取消编辑不撤销已保存的绑定。MCP 未绑定时通用，绑定后仅对应 Agent 可见，历史多重绑定需在 MCP 配置中修正。Skill 目录保留只读状态，可按文件类型和状态筛选。
+- Pinia 的 [工作台状态](src/app/workspace.ts) 管理身份、Agent 列表、聊天选择和任务刷新。[授权目录](src/app/useWorkspaceCatalog.ts) 负责刷新模型和运行时。编辑器草稿留在各功能域，切换设置、取消或保存不主动切换聊天 Agent。MCP 与 Skill 的即时绑定操作独立生效，取消编辑不撤销已保存的绑定。MCP 未绑定时通用，可在 MCP 配置中同时选择多个 Agent。绑定后仅名单中的 Agent 可见，单独移除一个绑定会保留其他绑定。Skill 目录保留只读状态，可按文件类型和状态筛选。
+- Agent 基础信息可设置草稿、待审核、已发布。状态不影响访问权限。每次保存成功后，配置版本按服务端回包更新，从 1 开始自动递增。
 - [流式控制器](src/features/chat/useChatStreaming.ts) 管理请求、重试和订阅。[事件处理](src/features/chat/turnReducer.ts) 更新当前轮次，[历史合并](src/features/chat/conversationReconciler.ts) 负责回读。已开始的轮次断流后，可恢复订阅。服务端确认仍在运行时禁止重复发送。步骤耗时只展示接口返回的值。
 - 任务中心和执行步骤依赖支持对应接口的 OpenAgent 版本。旧版本缺少任务接口时保留页面加载错误及重试入口。
 

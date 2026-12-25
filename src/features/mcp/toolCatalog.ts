@@ -43,7 +43,7 @@ export function parseArguments(text: string, schema: InputSchema | null): Record
   return value
 }
 
-export function useToolCatalog(id: string) {
+export function useToolCatalog(id: string, canEditDefinition = () => true) {
   const path = '/api/v1/admin/mcp/' + encodeURIComponent(id) + '/tools'
   const catalog = ref<Catalog>()
   const busy = ref(false)
@@ -74,7 +74,7 @@ export function useToolCatalog(id: string) {
   const current = (tool: Tool) => catalog.value?.tools.find(item => item.name === tool.name && item.supported)
   const load = () => run(read, '工具发现失败或超时，请检查服务和管理权限后重试。')
   const toggle = (tool: Tool, confirm: () => Promise<boolean>) => run(async () => {
-    if (current(tool)?.enabled !== tool.enabled || !await confirm() || disposed) return
+    if (!canEditDefinition() || current(tool)?.enabled !== tool.enabled || !await confirm() || disposed || !canEditDefinition()) return
     await request(path, jsonInit('PUT', { name: tool.name, enabled: !tool.enabled }))
     await read()
   }, '未能确认保存结果，请刷新工具列表。')

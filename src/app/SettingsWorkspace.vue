@@ -5,6 +5,7 @@ import { api as conversationsApi } from '../features/conversations/api'
 import WorkspaceIcon from '../shared/WorkspaceIcon.vue'
 import { computed, ref } from 'vue'
 import AgentEditor from '../features/agents/AgentEditor.vue'
+import { agentPublishStatuses } from '../features/agents/useAgentSettings'
 import RuntimeSettingsPanel from '../features/runtimes/RuntimeSettingsPanel.vue'
 import ModelSettingsPanel from '../features/models/ModelSettingsPanel.vue'
 import ModelSettingsEditors from '../features/models/ModelSettingsEditors.vue'
@@ -111,7 +112,7 @@ function modelName(id?: string | null) {
                 <el-input v-model="agentQuery" clearable placeholder="搜索名称、ID、模型或说明" />
                 <el-select v-model="agentStatus" aria-label="发布状态">
                   <el-option label="全部状态" value="all" />
-                  <el-option v-for="(label, index) in ['草稿', '待审核', '已发布']" :key="index" :label="label" :value="String(index)" />
+                  <el-option v-for="(label, index) in agentPublishStatuses" :key="index" :label="label" :value="String(index)" />
                 </el-select>
                 <el-select v-model="agentSort" aria-label="排序方式">
                   <el-option label="默认排序" value="default" />
@@ -130,7 +131,7 @@ function modelName(id?: string | null) {
                     </div>
                   </div>
                   <span class="overview-description" :title="agent.description">{{ agent.description || '暂无说明' }}</span>
-                  <span>{{ ['草稿', '待审核', '已发布'][agent.status] || '未知' }}</span>
+                  <span>{{ agentPublishStatuses[agent.status] || '未知' }}</span>
                   <span class="catalog-model">{{ agent.currentVersion || '—' }}</span>
                   <span v-if="!agent.defaultLlmProfileId && agent.hasEmbeddedModel">内嵌模型</span>
                   <span v-else class="catalog-model" :title="modelName(agent.defaultLlmProfileId)">{{ modelName(agent.defaultLlmProfileId) }}</span>
@@ -165,7 +166,7 @@ function modelName(id?: string | null) {
       :saving-config="savingConfig" @save="saveConfig">
           <div class="binding-groups">
             <article class="binding-group">
-              <div class="binding-group-heading"><div><strong>MCP</strong><small>绑定后仅当前 Agent 可见，解除后恢复通用。</small></div>
+              <div class="binding-group-heading"><div><strong>MCP</strong><small>仅显示通用和已绑定到此 Agent 的服务。多选绑定请前往「MCP 配置」。</small></div>
                 <div v-if="!isNewAgent" class="section-actions"><el-button link type="primary" :loading="props.context.mcpCatalogLoading.value" @click="openMcpPicker">添加 MCP</el-button><el-button link type="primary" @click="newMcp(currentAgentId)">新建 MCP</el-button></div></div>
               <div v-if="isNewAgent" class="binding-empty">保存 Agent 后可以配置 MCP。</div>
               <template v-else>

@@ -13,6 +13,7 @@ import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { useAgentSettings } from '../features/agents/useAgentSettings'
 import { shouldFallbackAgentSelection } from '../shared/agentSelection'
+import { isGenericResource, ownsResource } from '../shared/agentOwnership'
 import { AUTO_AGENT_ID, type AgentConfigEntity, type AgentSummary, type CurrentUserContext } from '../shared/contracts/types'
 
 export type SettingsPanel = 'gateway' | 'health' | 'runtime' | 'llm' | 'mcp' | 'skill' | 'agent' | 'role-access' | 'rag'
@@ -59,7 +60,8 @@ export function useSettings(options: SettingsOptions) {
   })
 
   // 归属功能之前内嵌在 Agent 配置里的 MCP/Skill 定义：只能原样保留（Skill 可移除），不能调整归属。
-  const legacyInlineMcpServers = computed(() => config.value?.config.mcp?.servers ?? [])
+  const legacyInlineMcpServers = computed(() => (config.value?.config.mcp?.servers ?? [])
+    .filter(server => isGenericResource(server) || ownsResource(server, mcp.currentAgentId.value)))
   const legacyInlineSkills = computed(() => (config.value?.config.skills.instances ?? [])
     .filter(item => !skill.skillCatalog.value.some(item2 => item2.skillId.toLowerCase() === item.skillId.toLowerCase())))
 

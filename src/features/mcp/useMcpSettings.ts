@@ -14,7 +14,7 @@ export const transportTypes = { Http: 'Streamable HTTP', SSE: 'Legacy SSE' } as 
 
 /**
  * Create a blank MCP server profile draft with the default connection settings.
- * New servers are generic until an Agent claims them.
+ * An empty binding list makes the server available to all Agents.
  */
 export function createDefaultMcp(): McpServerConfig {
   return { name: '', url: '', type: 'Http', protocolVersion: null, tokenHeader: 'None', agentIds: [] }
@@ -27,13 +27,17 @@ interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
 
+function sameBindings(current: string[], next: string[]): boolean {
+  return current.length === next.length && next.every(id => current.includes(id))
+}
+
 /**
  * MCP server settings state: loads the servers visible to the current user,
  * keeps the editor draft, manages Agent ownership, and runs connection tests
  * with stale-result guarding.
  *
  * Ownership lives on the server, not in the Agent configuration: generic servers
- * (empty agentIds) are available to every Agent, bound servers only to their single owner. Changes are saved immediately.
+ * (empty agentIds) are available to every Agent, bound servers only to the selected Agents.
  */
 export function useMcpSettings(options: SettingsOptions) {
   const showMcpEditor = ref(false)
@@ -56,7 +60,7 @@ export function useMcpSettings(options: SettingsOptions) {
   const currentAgentId = computed(() => options.agentId() ?? '')
 
   // 名称带 mcp 前缀：app 层会把各 feature 的返回值展开进同一个对象。
-  const ownedMcpServers = computed(() => mcpServers.value.filter(server => server.agentIds?.length === 1 && ownsResource(server, currentAgentId.value)))
+  const ownedMcpServers = computed(() => mcpServers.value.filter(server => ownsResource(server, currentAgentId.value)))
 
   const genericServers = computed(() => mcpServers.value.filter(isGenericResource))
 
@@ -71,18 +75,27 @@ export function useMcpSettings(options: SettingsOptions) {
     }
   }
 
-  async function setMcpAgents(server: McpServerConfig, agentIds: string[] | null): Promise<McpServerConfig | null> {
+  async function setMcpAgents(server: McpServerConfig, agentIds: string[]): Promise<boolean> {
     try {
       const id = currentAgentId.value
-      const canBind = isGenericResource(server) && agentIds?.length === 1 && agentIds[0] === id
-      const canUnbind = server.agentIds?.length === 1 && ownsResource(server, id) && !agentIds?.length
-      if (!id || (!canBind && !canUnbind)) throw new Error('只能绑定通用 MCP 或解除当前 Agent 的专属绑定')
+      const list = mcpServers.value
+      const canBind = isGenericResource(server) && agentIds.length === 1 && agentIds[0] === id
+      // 旧服务端可能回显多个绑定，解除时必须保留其余项。
+      const remaining = (server.agentIds ?? []).filter(owner => owner !== id)
+      const canUnbind = ownsResource(server, id) && sameBindings(remaining, agentIds)
+      if (!id || (!canBind && !canUnbind)) throw new Error('只能绑定通用 MCP 或解除当前 Agent 的绑定')
       const saved = await api.setMcpAgents(server.name, agentIds, id)
-      if (id === currentAgentId.value) upsert(saved)
-      return saved
+      if (id !== currentAgentId.value || list !== mcpServers.value) return true
+      if (saved && (isGenericResource(saved) || ownsResource(saved, id))) upsert(saved)
+      else {
+        // 204 表示该 MCP 仍绑定了其他 Agent，不能将它恢复成通用项。
+        const index = list.findIndex(item => item.name === server.name)
+        if (index >= 0) list.splice(index, 1)
+      }
+      return true
     } catch (error) {
       options.notifyError(error)
-      return null
+      return false
     }
   }
 
@@ -100,9 +113,9 @@ export function useMcpSettings(options: SettingsOptions) {
 
   function loadMcpProfiles(agentId?: string): Promise<boolean> {
     if (!agentId) return catalog.load()
-    // 兼容尚未支持 agentId 查询参数的服务端，同时丢弃历史多重绑定。
-    return catalog.load(undefined, async () => (await api.listMcpProfiles(agentId)).filter(server =>
-      isGenericResource(server) || (server.agentIds?.length === 1 && ownsResource(server, agentId))))
+    // 即使旧服务端忽略 agentId，也只向当前 Agent 展示可用的服务。
+    return catalog.load(undefined, async () => (await api.listMcpProfiles(agentId))
+      .filter(server => isGenericResource(server) || ownsResource(server, agentId)))
   }
 
   function selectMcp(index: number): void {
@@ -167,7 +180,7 @@ export function useMcpSettings(options: SettingsOptions) {
   }
 
   async function removeMcp(server: McpServerConfig): Promise<void> {
-    if (!server) return
+    if (!server || server.canEditDefinition === false) return
     try {
       await ElMessageBox.confirm(`确认删除 MCP「${server.name}」吗？归属它的 Agent 将立即失去这个 MCP。`, '删除 MCP', { type: 'warning' })
       await api.deleteMcpProfile(server.name)
@@ -184,50 +197,54 @@ export function useMcpSettings(options: SettingsOptions) {
   async function saveMcp(): Promise<void> {
     if (savingMcp.value) return
     const name = mcpDraft.value.name.trim()
-    const nameIssue = selectedMcpIndex.value >= 0 ? mcpLegacyNameIssue(name) : mcpNameIssue(name)
-    if (nameIssue) {
-      options.notifyError(new Error(nameIssue))
-      return
-    }
-    if (!isHttpEndpoint(mcpDraft.value.url)) {
-      options.notifyError(new Error('请输入有效的 MCP URL（HTTP 或 HTTPS）'))
-      return
-    }
-    const issue = tokenIssue(mcpDraft.value)
-    if (issue) return options.notifyError(new Error(issue))
-    // 目录主键区分大小写。新建仍阻止近似重名，旧条目按精确名称编辑。
-    if (selectedMcpIndex.value < 0 && mcpServers.value.some(item => item.name.trim().toLowerCase() === name.toLowerCase())) {
-      options.notifyError(new Error(`MCP「${name}」已经存在`))
-      return
-    }
-    const owners = mcpDraft.value.agentIds ?? []
-    const previous = mcpServers.value[selectedMcpIndex.value]
+    const list = mcpServers.value
+    const previous = list[selectedMcpIndex.value]
     if (selectedMcpIndex.value >= 0 && previous?.name !== name) {
       return options.notifyError(new Error('MCP 列表已变化，请刷新后重新编辑'))
     }
-    const wasBound = !!previous?.agentIds?.length
-    if (owners.length > 1 || (wasBound && owners.length && !previous.agentIds?.includes(owners[0]))) {
-      return options.notifyError(new Error('一个 MCP 只能绑定一个 Agent，改绑前请先解除原绑定'))
+    const owners = [...new Set(mcpDraft.value.agentIds ?? [])]
+    const original = previous?.agentIds ?? []
+    const changed = !sameBindings(original, owners)
+    const bindingsOnly = previous?.canEditDefinition === false
+    if (bindingsOnly) {
+      if (!owners.length) return options.notifyError(new Error('请至少保留一个可管理的 Agent，或前往 Agent 配置单独解除绑定'))
+      if (!changed) {
+        showMcpEditor.value = false
+        return
+      }
+    } else {
+      const nameIssue = previous ? mcpLegacyNameIssue(name) : mcpNameIssue(name)
+      if (nameIssue) return options.notifyError(new Error(nameIssue))
+      if (!isHttpEndpoint(mcpDraft.value.url)) return options.notifyError(new Error('请输入有效的 MCP URL（HTTP 或 HTTPS）'))
+      const issue = tokenIssue(mcpDraft.value)
+      if (issue) return options.notifyError(new Error(issue))
+      // 新建仍阻止近似重名，旧条目按精确名称编辑。
+      if (!previous && list.some(item => item.name.trim().toLowerCase() === name.toLowerCase())) {
+        return options.notifyError(new Error(`MCP「${name}」已经存在`))
+      }
     }
-    const saved: McpServerConfig = {
-      ...mcpDraft.value,
-      name,
-      url: mcpDraft.value.url.trim(),
-    }
+    const saved = { ...mcpDraft.value, name, url: mcpDraft.value.url.trim() }
+    delete saved.canEditDefinition
+    // 仅修改连接时不提交旧的绑定快照，避免覆盖其他人刚完成的改绑。
+    if (previous && !changed) delete saved.agentIds
+    else if (previous || saved.agentIds != null) saved.agentIds = owners
+    const agentId = mcpEditorAgentId.value
+    const isCurrent = () => list === mcpServers.value && (!agentId || agentId === currentAgentId.value)
     savingMcp.value = true
     try {
-      if (wasBound && !owners.length) {
+      if (original.length && !owners.length) {
         await ElMessageBox.confirm(`解除「${name}」的绑定后，所有 Agent 都可使用它。`, '恢复通用', { type: 'warning' })
       }
-      // 普通连接编辑不覆盖别人刚更改的绑定。
-      if (previous && previous.agentIds?.[0] === owners[0] && (previous.agentIds?.length ?? 0) === owners.length) delete saved.agentIds
-      const agentId = mcpEditorAgentId.value
-      const persisted = await api.saveMcpProfile(name, saved, !!previous, agentId)
-      if (agentId && agentId !== currentAgentId.value) return
+      if (!isCurrent()) return
+      const persisted = bindingsOnly
+        ? await api.setMcpAgents(name, owners)
+        : await api.saveMcpProfile(name, saved, !!previous, agentId)
+      if (!isCurrent()) return
+      if (!persisted) return options.notifyError(new Error('MCP 绑定已变化，请刷新后重新编辑'))
       upsert(persisted)
       selectedMcpIndex.value = mcpServers.value.findIndex(item => item.name === persisted.name)
       showMcpEditor.value = false
-      ElMessage.success('MCP 配置已保存')
+      ElMessage.success(bindingsOnly ? 'MCP 绑定已保存' : 'MCP 配置已保存')
     } catch (error) {
       if (!isDialogDismiss(error)) options.notifyError(error)
     } finally {

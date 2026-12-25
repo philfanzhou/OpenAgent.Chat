@@ -22,9 +22,9 @@ export const api = {
     return request<void>(`${root}/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
-  /** 设置归属：空数组与 null 均恢复通用。 */
-  setMcpAgents(id: string, agentIds: string[] | null, agentId?: string): Promise<McpServerConfig> {
-    return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}/agents${agentQuery(agentId)}`, jsonInit('PUT', { agentIds }))
+  /** 在 Agent 内解除绑定后，仍有其他绑定时返回 204，当前 Agent 不再可见。 */
+  setMcpAgents(id: string, agentIds: string[] | null, agentId?: string): Promise<McpServerConfig | undefined> {
+    return request<McpServerConfig | undefined>(`${root}/${encodeURIComponent(id)}/agents${agentQuery(agentId)}`, jsonInit('PUT', { agentIds }))
   },
   testConnection(server: McpServerConfig, agentId?: string): Promise<McpConnectionTestResult> {
     return request<McpConnectionTestResult>(`${root}/test-connection${agentQuery(agentId)}`, jsonInit('POST', server))

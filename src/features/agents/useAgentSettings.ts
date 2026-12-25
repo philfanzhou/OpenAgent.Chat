@@ -7,6 +7,9 @@ import type { AgentConfigEntity, AgentSummary } from '../../shared/contracts/typ
 import { createEmptyRagConfig } from '../../shared/ragConfig'
 import { api } from './api'
 
+// 数组下标与服务端 AgentPublishStatus 的数值保持一致。
+export const agentPublishStatuses = ['草稿', '待审核', '已发布'] as const
+
 interface AgentEditorOptions {
   config: Ref<AgentConfigEntity | null>
   agents: Ref<AgentSummary[]>
@@ -60,7 +63,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
   }
 
   async function saveConfig(): Promise<void> {
-    if (!config.value) return
+    if (!config.value || savingConfig.value) return
     const agentId = config.value.agentId.trim()
     if (!agentId || !isSafeConfigId(agentId)) {
       options.notifyError(new Error('Agent ID 只能使用字母、数字、点、下划线或短横线'))

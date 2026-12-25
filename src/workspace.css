@@ -1070,7 +1070,6 @@ html[data-theme='dark'] .context-panel { background: var(--bg-sink); }
 .agent-form-grid .el-select .el-select__wrapper { width: 100%; }
 .full-width { width: 100%; }
 .form-help { display: block; margin-top: 6px; color: var(--text-faint); font-size: 12px; line-height: 1.45; }
-.agent-readonly-value { display: flex; min-height: 32px; align-items: center; gap: 10px; color: var(--text-muted); font-size: 11px; }
 
 .binding-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .binding-group {

@@ -236,6 +236,8 @@ export interface AgentOwnershipFields {
 }
 
 export interface McpServerConfig extends AgentOwnershipFields {
+  /** 仅在响应中使用。false 表示只能维护当前可见的绑定。 */
+  canEditDefinition?: boolean
   tokenHeader?: 'None' | 'Authorization' | 'X-API-Key' | null
   token?: string
   name: string

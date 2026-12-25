@@ -27,6 +27,7 @@ export function createAgentBindings<T extends AgentOwnershipFields>(
       notifyError(new Error('请先选择 Agent'))
       return
     }
+    if (resource.agentIds?.includes(agentId)) return
     if (isGenericResource(resource)
       && !await confirm(`将「${name(resource)}」绑定到当前 Agent？未绑定的 Agent 将不可见、不可调用。`)) {
       return
@@ -36,10 +37,10 @@ export function createAgentBindings<T extends AgentOwnershipFields>(
 
   async function remove(resource: T): Promise<void> {
     const agentId = currentAgentId()
-    if (!agentId) return
-    const remaining = (resource.agentIds ?? []).filter(id => id !== agentId)
+    if (!agentId || !resource.agentIds?.includes(agentId)) return
+    const remaining = resource.agentIds.filter(id => id !== agentId)
     if (remaining.length === 0
-      && !await confirm(`「${name(resource)}」当前只绑定了一个 Agent，解除最后一个绑定后，所有 Agent 都可使用它。`)) {
+      && !await confirm(`解除当前 Agent 与「${name(resource)}」的绑定？若这是最后一个绑定，所有 Agent 都将可以使用它。`)) {
       return
     }
     if (currentAgentId() === agentId) await save(resource, remaining)

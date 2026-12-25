@@ -7,12 +7,8 @@ import { MCP_NAME_MAX_LENGTH, mcpLegacyNameIssue, mcpNameIssue } from './mcpServ
 const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
 const { mcpServers, agents, showMcpEditor, mcpEditorAgentId, mcpDraft, selectedMcpIndex, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
 
-const originalOwners = computed(() => mcpServers.value[selectedMcpIndex.value]?.agentIds ?? [])
-const conflict = computed(() => (mcpDraft.value.agentIds?.length ?? 0) > 1)
-const owner = computed({
-  get: () => conflict.value ? undefined : mcpDraft.value.agentIds?.[0] || '',
-  set: value => { mcpDraft.value.agentIds = value ? [value] : [] },
-})
+const bindingsOnly = computed(() => mcpServers.value[selectedMcpIndex.value]?.canEditDefinition === false)
+const title = computed(() => bindingsOnly.value ? `调整 MCP 绑定 · ${mcpDraft.value.name}` : selectedMcpIndex.value < 0 ? '添加 MCP' : '编辑 MCP')
 function changeAuth(value: keyof typeof authMethods) {
   if ((mcpDraft.value.tokenHeader || 'None') === value) return
   mcpDraft.value.tokenHeader = value
@@ -32,8 +28,8 @@ const guard = useEditorGuard(showMcpEditor, () => mcpDraft.value)
 </script>
 
 <template>
-  <el-dialog :before-close="guard.beforeClose" v-model="showMcpEditor" class="editor-dialog mcp-edit" @closed="mcpDraft.token = undefined" modal-class="editor-overlay" :title="selectedMcpIndex < 0 ? '添加 MCP' : '编辑 MCP'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
-    <el-form label-position="top">
+  <el-dialog :before-close="guard.beforeClose" v-model="showMcpEditor" class="editor-dialog mcp-edit" @closed="mcpDraft.token = undefined" modal-class="editor-overlay" :title="title" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
+    <el-form v-if="!bindingsOnly" label-position="top">
       <el-form-item required label="名称" :error="mcpNameError || undefined"><el-input v-model="mcpDraft.name" :disabled="selectedMcpIndex >= 0" placeholder="例如 local-tools" /><small class="form-help">用作工具名前缀，最多 {{ MCP_NAME_MAX_LENGTH }} 个字符，保存后不可修改。</small></el-form-item>
       <div class="mcp-pair">
       <el-form-item required label="传输类型"><el-select v-model="mcpDraft.type"><el-option v-for="(label, value) in transportTypes" :key="value" :label="label" :value="value" /></el-select></el-form-item>
@@ -51,22 +47,25 @@ const guard = useEditorGuard(showMcpEditor, () => mcpDraft.value)
         <el-input v-model="mcpDraft.token" type="password" show-password autocomplete="new-password" :placeholder="reuseToken ? '已保存，留空保留原 Token' : '请输入服务提供的 Token'" />
         <small class="form-help">{{ mcpDraft.tokenHeader === 'Authorization' ? '自动添加 Bearer 前缀。' : '通过 X-API-Key 请求头发送。' }}保存后不回显。</small>
       </el-form-item>
-      <el-form-item label="绑定 Agent">
-        <el-select v-model="owner" :disabled="!!mcpEditorAgentId" :empty-values="[null, undefined]" filterable placeholder="请选择一个 Agent 或恢复通用">
-          <el-option value="" label="通用 · 所有 Agent" />
-          <el-option v-for="agent in agents" :key="agent.agentId" :label="agent.name || agent.agentId" :value="agent.agentId"
-            :disabled="!!originalOwners.length && !originalOwners.includes(agent.agentId)" />
+    </el-form>
+    <el-form label-position="top">
+      <el-form-item label="绑定 Agent" :required="bindingsOnly">
+        <el-select v-model="mcpDraft.agentIds" :disabled="!!mcpEditorAgentId" multiple filterable clearable
+          :placeholder="bindingsOnly ? '请保留至少一个可管理的 Agent' : '通用 · 所有 Agent'">
+          <el-option v-for="agent in agents" :key="agent.agentId" :label="agent.name || agent.agentId" :value="agent.agentId" />
         </el-select>
-        <small v-if="mcpEditorAgentId" class="form-help">保存后仅当前 Agent 可用。</small>
-        <small v-else-if="conflict" class="form-help catalog-warning">历史记录绑定了多个 Agent，修正前暂停使用。请选一个原有 Agent 或恢复通用。</small>
-        <small v-else class="form-help">绑定后仅该 Agent 可用。改绑前需先恢复通用并保存。</small>
+        <small v-if="mcpEditorAgentId" class="form-help">保存后绑定当前 Agent。可在「MCP 配置」中添加其他 Agent。</small>
+        <small v-else-if="bindingsOnly" class="form-help">只能调整可管理的绑定，其他绑定会保留。要移除最后一个可见绑定，请在对应 Agent 的配置中解除。</small>
+        <small v-else class="form-help">可多选。仅所选 Agent 可用，留空时所有 Agent 均可使用。</small>
       </el-form-item>
     </el-form>
     <template #footer>
       <div class="mcp-editor-actions">
         <el-button @click="guard.close() && clearMcpTest()">取消</el-button>
-        <el-button type="success" :loading="testingMcp" :disabled="!mcpDraft.url.trim() || testingMcp || originalOwners.length > 1" @click="testMcp(mcpDraft)">测试连接</el-button>
-        <el-button type="primary" :loading="props.context.savingMcp.value" :disabled="!mcpDraft.name.trim() || !mcpDraft.url.trim() || Boolean(mcpNameError) || conflict" @click="saveMcp">保存 MCP 配置</el-button>
+        <el-button v-if="!bindingsOnly" type="success" :loading="testingMcp" :disabled="!mcpDraft.url.trim() || testingMcp" @click="testMcp(mcpDraft)">测试连接</el-button>
+        <el-button type="primary" :loading="props.context.savingMcp.value"
+          :disabled="bindingsOnly ? !mcpDraft.agentIds?.length : !mcpDraft.name.trim() || !mcpDraft.url.trim() || Boolean(mcpNameError)"
+          @click="saveMcp">{{ bindingsOnly ? '保存绑定' : '保存 MCP 配置' }}</el-button>
       </div>
     </template>
   </el-dialog>

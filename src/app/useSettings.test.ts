@@ -156,15 +156,19 @@ describe('settings composition', () => {
   it('loads the visible MCP and Skill catalogs together with the Agent config', async () => {
     const { state, options } = settings()
     const server = { name: 'orders', url: 'http://mcp', type: 'Http' as const, agentIds: ['agent-2'] }
-    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig())
-    vi.spyOn(mcpApi, 'listMcpProfiles').mockResolvedValue([server])
+    const shared = { ...server, name: 'shared', agentIds: ['agent-2', 'agent-1'] }
+    const config = agentConfig()
+    config.config.mcp = { servers: [server, shared] }
+    vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(config)
+    vi.spyOn(mcpApi, 'listMcpProfiles').mockResolvedValue([server, shared])
     vi.spyOn(skillsApi, 'listSkills').mockResolvedValue([{ skillId: 'reports', name: 'Reports', enabled: true, agentIds: [] }])
     vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-2', instance: { id: 'rag-2', name: 'K', enabled: true, type: 'ragflow', collectionName: 'c', apiEndpoint: 'http://rag' } }])
 
     await state.loadConfig()
 
     expect(mcpApi.listMcpProfiles).toHaveBeenCalledWith('agent-1')
-    expect(state.mcpServers.value).toEqual([])
+    expect(state.mcpServers.value).toEqual([shared])
+    expect(state.legacyInlineMcpServers.value).toEqual([shared])
     expect(state.skillCatalog.value).toEqual([expect.objectContaining({ skillId: 'reports' })])
     expect(state.allRagInstances.value).toEqual([expect.objectContaining({ agentId: 'agent-2' })])
     expect(options.notifyError).not.toHaveBeenCalled()

@@ -27,7 +27,7 @@ try {
     ['review', '代码审查', '检查代码变更与测试覆盖'],
     ['office', '办公助手', '整理会议记录与待办事项'],
   ].map(([agentId, name, description], i) => ({ agentId, name, description, status: i === 3 ? 0 : 2,
-    tenantId: 'demo', defaultLlmProfileId: 'default', currentVersion: 'v' + (5 - i) }))
+    tenantId: 'demo', defaultLlmProfileId: 'default', currentVersion: String(5 - i) }))
   const mcp = [
     { name: 'order-lookup', url: 'https://orders.example.com/mcp', type: 'Http', tokenHeader: 'Authorization', agentIds: ['support'] },
     { name: 'sales-reports', url: 'https://reports.example.com/mcp', type: 'Http', tokenHeader: 'X-API-Key', protocolVersion: '2025-11-25', agentIds: ['analysis'] },
@@ -95,6 +95,22 @@ try {
     }
     // Return the full list like an older server, exercising the client's Agent boundary too.
     if (path === '/api/v1/admin/mcp') mcpReads.push(new URL(request.url()).searchParams.get('agentId'))
+    if (path === '/api/v1/admin/mcp/order-lookup') {
+      assert.equal(request.method(), 'PUT')
+      const owners = request.postDataJSON().agentIds
+      assert.deepEqual([...owners].sort(), ['analysis', 'support'])
+      mcp[0].agentIds = owners
+      return route.fulfill({ json: mcp[0] })
+    }
+    if (path === '/api/v1/admin/agents/support/config') {
+      assert.equal(request.method(), 'PUT')
+      const draft = request.postDataJSON()
+      assert.equal(draft.currentVersion, agents[1].currentVersion)
+      assert.equal(draft.status, agents[1].status - 1)
+      agents[1].status = draft.status
+      agents[1].currentVersion = String(Number(draft.currentVersion) + 1)
+      return route.fulfill({ json: { ...draft, ...agents[1] } })
+    }
     const responses = {
       '/auth/session': { mode: 'Basic', authenticated: true, csrf: 'fixture' },
       '/api/v1/agent/me': { tenantId: 'demo', userId: 'demo-user', username: '演示用户', isAuthenticated: true, canManageSettings: admin },
@@ -166,10 +182,13 @@ try {
       const owner = page.locator('.mcp-edit .el-select').last()
       await owner.getByText('客户服务').waitFor()
       await owner.click()
-      assert.equal(await page.getByRole('option', { name: '数据分析助手' }).getAttribute('aria-disabled'), 'true')
+      await page.getByRole('option', { name: '数据分析助手' }).click()
       await page.keyboard.press('Escape')
-      await page.locator('.mcp-edit').getByText('取消').click()
+      await owner.getByText('数据分析助手').waitFor()
+      await capture('mcp-binding')
+      await button('保存 MCP 配置').click()
       await page.locator('.mcp-edit').waitFor({ state: 'hidden' })
+      assert.equal(mcp[0].agentIds.length, 2)
     }
     const search = panel.getByRole('textbox')
     await search.fill('客户服务')
@@ -192,7 +211,8 @@ try {
   await capture('agents')
   if (!process.env.TEST_DIST) {
     await page.waitForURL('**/#/settings/agents')
-    await page.locator('.agent-overview .catalog-row').filter({ hasText: '客户服务' }).getByText('编辑配置').click()
+    const support = page.locator('.agent-overview .catalog-row').filter({ hasText: '客户服务' })
+    await support.getByText('编辑配置').click()
     await page.locator('.agent-editor').waitFor()
     await capture('editor')
     await button('工具与知识库').click()
@@ -204,8 +224,20 @@ try {
     assert.deepEqual(mcpReads.slice(-2), ['support', 'support'])
     await page.locator('.resource-picker').getByText('取消').click()
     await page.locator('.resource-picker').waitFor({ state: 'hidden' })
-    await button('取消').click()
+    await button('基础信息').click()
+    for (const [label, version] of [['待审核', '5'], ['草稿', '6']]) {
+      await page.locator('.agent-editor .el-radio-button').filter({ hasText: label }).click()
+      await button('保存 Agent 配置').click()
+      await support.getByText(label, { exact: true }).waitFor()
+      await support.getByText(version, { exact: true }).waitFor()
+      if (label === '待审核') {
+        await support.getByText('编辑配置').click()
+        await page.locator('.agent-version').filter({ hasText: '配置版本 5' }).waitFor()
+      }
+    }
     await button('＋ 新建 Agent').click()
+    await page.locator('.agent-version').filter({ hasText: '首次保存后生成版本 1' }).waitFor()
+    assert.ok(await page.getByRole('radio', { name: '草稿', exact: true }).isChecked())
     await page.locator('.agent-editor input').nth(1).fill('未保存')
     let prompted = false
     page.once('dialog', async dialog => { prompted = true; await dialog.accept() })
@@ -271,7 +303,8 @@ try {
     await page.reload()
     await page.waitForURL('**/#/settings/account')
     assert.equal(await page.getByRole('tab', { name: 'Agent 配置' }).count(), 0)
-    assert.deepEqual(writes, ['/api/v1/agent/conversations/c1/approvals/ap1/approve', '/api/v1/agent/chat/stream'])
+    assert.deepEqual(writes, ['/api/v1/admin/mcp/order-lookup', '/api/v1/admin/agents/support/config',
+      '/api/v1/admin/agents/support/config', '/api/v1/agent/conversations/c1/approvals/ap1/approve', '/api/v1/agent/chat/stream'])
     // Let the identity check finish but keep the engine probe in flight until logout.
     let probe
     await page.route('**/health/report', route => route.fulfill({ json: { items: [], status: 'Healthy' } }))

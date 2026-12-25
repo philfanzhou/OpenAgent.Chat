@@ -3,9 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { useToolCatalog, type Tool } from './toolCatalog'
 
-const props = defineProps<{ id: string }>()
+const props = defineProps<{ id: string; canEditDefinition: boolean }>()
 defineEmits<{ close: [] }>()
-const { catalog, busy, error, result, agentId, load, toggle, test, dispose } = useToolCatalog(props.id)
+const { catalog, busy, error, result, agentId, load, toggle, test, dispose } = useToolCatalog(props.id, () => props.canEditDefinition)
 const selected = ref<Tool>()
 const input = ref('{}')
 const bindings = computed(() => catalog.value?.agents.map(a => a.name || a.agentId).join('、') || '暂无绑定')
@@ -45,13 +45,14 @@ function invoke() {
       <p v-if="busy && !catalog">正在发现工具…</p>
       <template v-if="catalog">
         <p>绑定 Agent · {{ bindings }}</p>
+        <p v-if="!canEditDefinition">仅显示可管理的 Agent。启停工具需要全部绑定 Agent 的管理权限。</p>
         <p>下一轮生效 · OpenCode {{ catalog.piSupported ? '和 Pi（HTTP）' : '支持，Pi 不支持 SSE' }}</p>
         <p v-if="!catalog.tools.length">服务器未提供工具。</p>
         <article v-for="(tool, index) in catalog.tools" :key="tool.name + index">
           <header>
             <strong>{{ tool.name }}</strong>
             <span>{{ tool.supported ? (tool.enabled ? '已启用' : '已停用') : '不支持单独控制，名称冲突或超限' }}</span>
-            <el-button size="small" :disabled="busy || !tool.supported" @click="change(tool)">{{ tool.enabled ? '停用' : '启用' }}</el-button>
+            <el-button v-if="canEditDefinition" size="small" :disabled="busy || !tool.supported" @click="change(tool)">{{ tool.enabled ? '停用' : '启用' }}</el-button>
             <el-button size="small" :disabled="busy" @click="edit(tool)">参数与测试</el-button>
           </header>
           <div v-if="selected === tool">
