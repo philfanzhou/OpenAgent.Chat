@@ -29,6 +29,10 @@ export function createDefaultLlm(): LlmProviderProfile {
   }
 }
 
+export function isImageProfile(profile: LlmProviderProfile): boolean {
+  return profile.format === 'OpenAIImages'
+}
+
 interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
@@ -110,9 +114,16 @@ export function useModelSettings(options: SettingsOptions) {
     }
   }
 
+  // A new chat profile uses PUT too. Reusing an image profile ID would replace that connection.
+  function imageDraft(): boolean {
+    const draft = llmDraft.value
+    return isImageProfile(draft) || llmProfiles.value.some(item => item.id === draft.id.trim() && isImageProfile(item))
+  }
+
   async function saveLlm(): Promise<void> {
     const profile = llmDraft.value
     const id = profile.id.trim()
+    if (imageDraft()) return options.notifyError(new Error('该 ID 属于生图连接，请为聊天模型使用其他 ID。'))
     if (!id || !isSafeConfigId(id)) return options.notifyError(new Error('模型配置 ID 只能使用字母、数字、点、下划线或短横线'))
     if (!profile.name.trim() || !profile.endpoint.trim() || !profile.modelId.trim() || !Number.isInteger(profile.contextTokens) || profile.contextTokens <= 0) return options.notifyError(new Error('请填写名称、Endpoint、模型 ID 和有效的上下文大小'))
     profile.id = id
@@ -136,6 +147,7 @@ export function useModelSettings(options: SettingsOptions) {
   }
 
   async function testLlm(): Promise<void> {
+    if (imageDraft()) return options.notifyError(new Error('请通过 API 测试生图连接，或使用其他聊天模型 ID。'))
     if (!isHttpEndpoint(llmDraft.value.endpoint) || !llmDraft.value.modelId.trim()) {
       options.notifyError(new Error('请填写模型 ID 和有效的 HTTP 或 HTTPS Endpoint 后再测试'))
       return
