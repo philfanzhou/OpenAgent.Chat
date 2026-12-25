@@ -13,6 +13,10 @@ describe('MCP control', () => {
   beforeEach(() => { send.mockReset() })
   it('checks JSON and declared scalar types', () => {
     expect(() => parseArguments('[]', null)).toThrow()
+    expect(() => parseArguments('{"n":{"q":1e999}}', null)).toThrow()
+    expect(() => parseArguments('{"a":1,"a":2}', null)).toThrow()
+    expect(() => parseArguments(JSON.stringify({ text: 'x'.repeat(16384) }), null)).toThrow()
+    expect(() => parseArguments('{"token":"my-private-value",}', null)).toThrow('请检查 JSON 格式、重复字段和数字范围。')
     expect(() => parseArguments('{}', { required: ['q'] })).toThrow()
     expect(() => parseArguments('{"n":1.5}', { properties: { n: { type: 'integer' } } })).toThrow()
   })
@@ -68,6 +72,18 @@ describe('MCP control', () => {
     await state.load()
     await state.test(tool, '{}', async () => true)
     expect(send).toHaveBeenCalledTimes(2)
+  })
+  it('requires the currently offered Agent and current input schema before requesting approval', async () => {
+    const state = useToolCatalog('a')
+    send.mockResolvedValueOnce({ ...catalog, tools: [{ ...tool, inputSchema: { required: ['orderId'] } }] })
+    await state.load()
+    const confirm = vi.fn(async () => true)
+    await state.test(tool, '{}', confirm)
+    expect(state.error.value).toContain('orderId')
+    state.agentId.value = 'unavailable'
+    await state.test(tool, '{"orderId":"SO-2"}', confirm)
+    expect(send).toHaveBeenCalledOnce()
+    expect(confirm).not.toHaveBeenCalled()
   })
   it('never submits an approved call on cancellation and suppresses double clicks', async () => {
     const state = useToolCatalog('a')

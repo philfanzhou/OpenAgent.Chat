@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { preview } from 'vite'
+import { checkMcpTools } from './mcpTools.mjs'
 
 // Exercise the production bundle, including lazy chunks, without an IdP or live writes.
 const server = await preview({ build: { outDir: process.env.TEST_DIST || 'dist' }, preview: { host: '127.0.0.1', port: 0 } })
@@ -247,6 +248,7 @@ try {
     if (process.env.TEST_DIST) continue
     const panel = page.locator('.el-tab-pane:visible')
     if (kind === 'MCP') {
+      await checkMcpTools(page, capture)
       await panel.locator('.catalog-row').filter({ hasText: 'order-lookup' }).getByText('编辑').click()
       const owner = page.locator('.mcp-edit .el-select').last()
       await owner.getByText('客户服务').waitFor()
