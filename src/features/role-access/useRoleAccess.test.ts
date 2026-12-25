@@ -9,8 +9,10 @@ vi.mock('./api', () => ({
     getConfiguration: vi.fn(),
     getUserSummary: vi.fn(),
     listUsers: vi.fn(),
+    matchUsers: vi.fn(),
     createRole: vi.fn(),
     setUserRole: vi.fn(),
+    deleteUser: vi.fn(),
     createInvitation: vi.fn(),
     setInvitationRole: vi.fn(),
     deleteInvitation: vi.fn(),
@@ -47,6 +49,7 @@ const lastFilter = (): UserFilter => {
 describe('useRoleAccess', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    vi.mocked(roleAccessApi.matchUsers).mockResolvedValue([])
     vi.mocked(roleAccessApi.getConfiguration).mockResolvedValue({ roles: [finance, engineering], agents: [], policies: [] })
   })
 
@@ -57,7 +60,12 @@ describe('useRoleAccess', () => {
     stubUsers([signedIn('alice', finance.id), pending('dave', finance.id)])
     const state = useRoleAccess(options)
 
-    await state.load()
+    const pendingLoad = state.load()
+    expect(state.loadingConfiguration.value).toBe(true)
+    expect(state.loadingUsers.value).toBe(true)
+    await pendingLoad
+    expect(state.loadingConfiguration.value).toBe(false)
+    expect(state.loadingUsers.value).toBe(false)
 
     expect(roleAccessApi.listUsers).toHaveBeenCalledWith({ search: '' }, 0)
     expect(state.chips.value).toEqual([
@@ -189,7 +197,7 @@ describe('useRoleAccess', () => {
     const state = useRoleAccess(options)
     await state.loadUsers()
 
-    await state.removePending(state.users.value[0])
+    await state.removeUser(state.users.value[0])
 
     expect(state.users.value[0]).toMatchObject({ username: 'dave', pending: false, roleId: finance.id })
     expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('已不存在'))
@@ -202,10 +210,43 @@ describe('useRoleAccess', () => {
     const state = useRoleAccess(options)
     await state.loadUsers()
 
-    await state.removePending(state.users.value[0])
+    await state.removeUser(state.users.value[0])
 
     expect(roleAccessApi.deleteInvitation).not.toHaveBeenCalled()
     expect(state.savingUserId.value).toBeNull()
+  })
+
+  it('deletes a signed-in user only after confirmation and refreshes counts and permissions', async () => {
+    const user = signedIn('alice', finance.id, 7)
+    stubUsers([user])
+    const state = useRoleAccess(options)
+    await state.load()
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    await state.removeUser(user)
+    expect(roleAccessApi.deleteUser).not.toHaveBeenCalled()
+
+    stubUsers([])
+    await state.removeUser(user)
+    expect(roleAccessApi.deleteUser).toHaveBeenCalledWith(user)
+    expect(roleAccessApi.deleteInvitation).not.toHaveBeenCalled()
+    expect(options.onChanged).toHaveBeenCalledOnce()
+    expect(roleAccessApi.getUserSummary).toHaveBeenCalledTimes(2)
+    expect(state.users.value).toEqual([])
+  })
+
+  it('explains last-administrator protection and keeps the row on conflict', async () => {
+    const user = signedIn('alice', 'admin', 1)
+    stubUsers([user])
+    vi.mocked(roleAccessApi.getConfiguration).mockResolvedValue({
+      agents: [], policies: [], roles: [{ name: 'Admin', id: 'admin', isAdministrator: true }],
+    })
+    vi.mocked(roleAccessApi.deleteUser).mockRejectedValue(new ApiError('conflict', 409))
+    const state = useRoleAccess(options)
+    await state.load()
+    await state.removeUser(user)
+    expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('至少一名已登录的管理员'))
+    expect(state.users.value).toEqual([user])
+    expect(options.onChanged).not.toHaveBeenCalled()
   })
 
   it('applies a bulk role to signed-in users and pre-assignments alike', async () => {
@@ -271,6 +312,7 @@ describe('useRoleAccess', () => {
 
     await state.addInvitation()
 
+    expect(roleAccessApi.matchUsers).toHaveBeenCalledWith('WangWu@corp.com')
     expect(roleAccessApi.createInvitation).toHaveBeenCalledWith('WangWu@corp.com', finance.id)
     expect(state.invitationLogin.value).toBe('')
     // 连续给多人预分配同一个角色时不必重复选择。
@@ -278,6 +320,53 @@ describe('useRoleAccess', () => {
     expect(lastFilter()).toEqual({ search: 'WangWu@corp.com' })
     expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('首次登录后生效'))
     expect(state.chips.value.map(chip => chip.count)).toEqual([2, 1, 1, null])
+  })
+
+  it('confirms the exact existing account and changes its role by id and revision instead of pre-assigning', async () => {
+    const user = signedIn('alice', finance.id, 3)
+    stubUsers([user])
+    vi.mocked(roleAccessApi.matchUsers).mockResolvedValue([user])
+    const state = useRoleAccess(options)
+    await state.load()
+    state.invitationLogin.value = '  Alice@corp.com  '
+    state.invitationRoleId.value = engineering.id
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    await state.addInvitation()
+    expect(roleAccessApi.setUserRole).not.toHaveBeenCalled()
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith(
+      expect.stringContaining('sub-alice'), expect.any(String), expect.any(Object))
+
+    await state.addInvitation()
+    expect(roleAccessApi.matchUsers).toHaveBeenCalledWith('Alice@corp.com')
+    expect(roleAccessApi.setUserRole).toHaveBeenCalledWith(user, engineering.id)
+    expect(roleAccessApi.createInvitation).not.toHaveBeenCalled()
+    expect(options.onChanged).toHaveBeenCalledOnce()
+    expect(state.invitationLogin.value).toBe('')
+  })
+
+  it('displays ambiguous identities for manual selection and never assigns automatically', async () => {
+    const users = [signedIn('alice'), { ...signedIn('alice'), id: 'alice2', issuer: 'https://other' }]
+    stubUsers(users)
+    vi.mocked(roleAccessApi.matchUsers).mockResolvedValue(users)
+    const state = useRoleAccess(options)
+    await state.load()
+    state.invitationLogin.value = 'alice'
+    state.invitationRoleId.value = 'admin'
+    await state.addInvitation()
+    expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('多个已登录用户'))
+    expect(lastFilter()).toEqual({ search: 'alice' })
+    expect(roleAccessApi.setUserRole).not.toHaveBeenCalled()
+    expect(roleAccessApi.createInvitation).not.toHaveBeenCalled()
+  })
+
+  it('never creates an invitation when login lookup fails', async () => {
+    vi.mocked(roleAccessApi.matchUsers).mockRejectedValue(new ApiError('network error', 500))
+    const state = useRoleAccess(options)
+    state.invitationLogin.value = 'alice'
+    state.invitationRoleId.value = finance.id
+    await state.addInvitation()
+    expect(roleAccessApi.createInvitation).not.toHaveBeenCalled()
+    expect(ElMessage.error).toHaveBeenCalledWith('network error')
   })
 
   it('points at the existing row when the login is already in the list', async () => {

@@ -21,6 +21,7 @@ const fresh = (): RuntimeProfile => ({ id: '', name: '', provider: 'OpenCode', t
 export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: unknown) => void) {
   const profiles = ref<RuntimeProfile[]>([])
   const selectableProfiles = ref<RuntimeProfile[]>([])
+  const loading = ref(false)
   const draft = ref<RuntimeProfile>(fresh())
   const editing = ref(false)
   const saving = ref(false)
@@ -28,6 +29,7 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
   let revision = 0
   async function load(includeManagement = true): Promise<void> {
     const current = ++revision
+    loading.value = true
     try {
       const [saved, available] = await Promise.allSettled([includeManagement ? runtimeApi.list() : Promise.resolve([]), runtimeApi.available()])
       if (current !== revision) return
@@ -37,7 +39,11 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
       const preset = available.status === 'fulfilled' ? available.value : []
       selectableProfiles.value = [...custom, ...preset.filter(profile => profile.id !== 'openagent-opencode' && !custom.some(saved => saved.id === profile.id))]
       if (!selectableProfiles.value.some(profile => profile.id === selected.value)) selected.value = ''
-    } catch (error) { notifyError(error) }
+    } catch (error) {
+      if (current === revision) notifyError(error)
+    } finally {
+      if (current === revision) loading.value = false
+    }
   }
   function create(): void { draft.value = fresh(); creating.value = true; editing.value = true }
   function edit(profile: RuntimeProfile): void { if (isBuiltIn(profile.id)) return; draft.value = { ...profile }; creating.value = false; editing.value = true }
@@ -65,6 +71,6 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
       await load()
     } catch (error) { if (!isDialogDismiss(error)) notifyError(error) }
   }
-  function reset(): void { revision++; profiles.value = []; selectableProfiles.value = []; draft.value = fresh(); editing.value = false; creating.value = true }
-  return { isBuiltIn, profiles, selectableProfiles, draft, editing, saving, creating, load, create, edit, save, remove, reset }
+  function reset(): void { revision++; loading.value = false; profiles.value = []; selectableProfiles.value = []; draft.value = fresh(); editing.value = false; creating.value = true }
+  return { isBuiltIn, profiles, selectableProfiles, loading, draft, editing, saving, creating, load, create, edit, save, remove, reset }
 }

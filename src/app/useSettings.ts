@@ -1,14 +1,13 @@
 import { createCatalogLoader } from '../shared/catalogLoader'
-import { isDialogDismiss } from '../shared/dialogDismiss'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, ref, type Ref } from 'vue'
+import { useAgentResources } from './useAgentResources'
+import { ElMessage } from 'element-plus'
+import { ref, type Ref } from 'vue'
 import { api } from '../features/agents/api'
 import { api as authApi } from '../features/auth/api'
 import { api as diagnostics } from '../features/diagnostics/api'
 import { createDefaultMcp, useMcpSettings } from '../features/mcp/useMcpSettings'
 import { createDefaultLlm, useModelSettings } from '../features/models/useModelSettings'
 import { createDefaultRag, useRagSettings } from '../features/rag/useRagSettings'
-import { api as skillApi } from '../features/skills/api'
 import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
 import { useAgentSettings } from '../features/agents/useAgentSettings'
@@ -31,8 +30,7 @@ interface SettingsOptions {
  * Settings panel state: wires the per-feature settings composables, loads and
  * saves Agent configs, and manages panel and editor visibility.
  *
- * MCP 和 Skill 的归属保存在资源自身上，由各 feature 即时保存；这里不再把它们写回
- * Agent 配置。Agent 配置里的旧绑定列表原样回传，保证尚未归类的资源继续按旧绑定生效。
+ * 选用清单和 Agent 配置一次保存。可用范围仅在资源页面维护。
  */
 export function useSettings(options: SettingsOptions) {
   const runtimeSettings = useRuntimeSettings(options.selectedRuntimeId ?? ref(''), options.notifyError)
@@ -45,42 +43,21 @@ export function useSettings(options: SettingsOptions) {
 
   const config = ref<AgentConfigEntity | null>(null)
 
-  const { resetLlmCatalog, llmProfilesLoaded, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ notifyError: options.notifyError })
-  const mcp = useMcpSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
-  const skill = useSkillSettings({ agentId: () => config.value?.agentId, agents: options.agents, notifyError: options.notifyError })
+  const { resetLlmCatalog, llmProfilesLoaded, loadingLlmProfiles, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ notifyError: options.notifyError })
+  const mcp = useMcpSettings({ agents: options.agents, notifyError: options.notifyError })
+  const skill = useSkillSettings({ agents: options.agents, notifyError: options.notifyError })
   const rag = useRagSettings({
-    selectedAgentId: options.selectedAgentId, config, agents: options.agents,
+    selectedAgentId: options.selectedAgentId, agents: options.agents,
     notifyError: options.notifyError,
   })
 
+  const selection = useAgentResources({
+    config, skillCatalog: skill.skillCatalog, mcpServers: mcp.mcpServers, allRagInstances: rag.allRagInstances,
+  })
   const { savingConfig, showAgentEditor, isNewAgent, createAgent, editAgent, saveConfig } = useAgentSettings({
     config, agents: options.agents, notifyError: options.notifyError,
-    clearEditor: handleAgentChange, loadConfig,
+    clearEditor: handleAgentChange, loadConfig, prepareConfig: selection.prepareConfig,
   })
-
-  // 归属功能之前内嵌在 Agent 配置里的 MCP/Skill 定义：只能原样保留（Skill 可移除），不能调整归属。
-  const legacyInlineMcpServers = computed(() => config.value?.config.mcp?.servers ?? [])
-  const legacyInlineSkills = computed(() => (config.value?.config.skills.instances ?? [])
-    .filter(item => !skill.skillCatalog.value.some(item2 => item2.skillId.toLowerCase() === item.skillId.toLowerCase())))
-
-  const deletingSkill = ref(false)
-  async function removeLegacySkill(skillId: string): Promise<void> {
-    const draft = config.value
-    const canDelete = () => skill.skillCatalogLoaded.value && legacyInlineSkills.value.some(item => item.skillId === skillId)
-    if (!draft?.agentId || deletingSkill.value || !canDelete()) return
-    deletingSkill.value = true
-    try {
-      await ElMessageBox.confirm(`将立即删除「${draft.name || draft.agentId}」的内嵌 Skill「${skillId}」及其包文件。此操作无法撤销。`, '删除内嵌 Skill', { type: 'warning', confirmButtonText: '删除' })
-      if (config.value !== draft || !canDelete()) return
-      await skillApi.deleteSkillPackage(draft.agentId, skillId)
-      if (config.value === draft) await loadConfig(draft.agentId)
-      ElMessage.success('已删除内嵌 Skill')
-    } catch (error) {
-      if (!isDialogDismiss(error)) options.notifyError(error)
-    } finally {
-      deletingSkill.value = false
-    }
-  }
 
   async function refreshAgents(showSuccess = true): Promise<void> {
     await agentCatalog.load(() => {
@@ -95,41 +72,45 @@ export function useSettings(options: SettingsOptions) {
   // 并发加载守卫：快速切换 Agent/打开设置时，迟到的旧响应不得覆盖新选择，
   // 否则编辑器会显示旧 Agent 的配置并可能把旧配置保存到错误的 agentId 上。
   let loadConfigRequestSeq = 0
+  const loadingAgentId = ref('')
 
   async function loadConfig(agentId = options.selectedAgentId.value): Promise<boolean> {
     if (!agentId || agentId === AUTO_AGENT_ID) return false
     const requestId = ++loadConfigRequestSeq
+    loadingAgentId.value = agentId
     try {
-      const [loadedConfig] = await Promise.all([
+      const [loadedConfig, mcpLoaded, skillLoaded, ragLoaded] = await Promise.all([
         api.getAgentConfig(agentId),
-        mcp.loadMcpProfiles(),
-        skill.loadSkillCatalog(),
-        rag.loadRagInstances(),
+        mcp.loadMcpProfiles(agentId),
+        skill.loadSkillCatalog(agentId),
+        rag.loadRagInstances(agentId),
       ])
       if (requestId !== loadConfigRequestSeq) return false
       if (!loadedConfig?.config) throw new Error('未获取到 Agent 配置，请刷新后重试。')
+      // 目录失败时仍允许编辑基础信息，但不能用残缺的候选项替换这类资源的清单。
+      selection.unavailable.value = []
+      if (!skillLoaded) selection.unavailable.value.push('Skill')
+      if (!mcpLoaded) selection.unavailable.value.push('MCP')
+      if (!ragLoaded) selection.unavailable.value.push('RAG')
       config.value = loadedConfig
       return true
     } catch (error) {
       if (requestId === loadConfigRequestSeq) options.notifyError(error)
       return false
+    } finally {
+      if (requestId === loadConfigRequestSeq) loadingAgentId.value = ''
     }
   }
 
   function handleAgentChange(): void {
     loadConfigRequestSeq++
+    loadingAgentId.value = ''
     config.value = null
+    selection.unavailable.value = []
     mcp.resetMcpCatalog()
-    mcp.showMcpPicker.value = false
     skill.resetSkillCatalog()
-    skill.showSkillPicker.value = false
     rag.resetRagCatalog()
     rag.selectedRagIndex.value = -1
-  }
-
-  async function switchToAgent(agentId: string): Promise<boolean> {
-    handleAgentChange()
-    return loadConfig(agentId)
   }
 
   // Permission changes outlive the dialog. Reopening it must not lose a pending reload.
@@ -193,7 +174,7 @@ export function useSettings(options: SettingsOptions) {
   }
 
   async function createAgentWithCatalog(): Promise<void> {
-    await Promise.all([loadLlmProfiles(), createAgent(), mcp.loadMcpProfiles(), skill.loadSkillCatalog(), rag.loadRagInstances()])
+    await Promise.all([loadLlmProfiles(), createAgent()])
   }
 
   async function testHealth(path: '/health' | '/ready'): Promise<void> {
@@ -231,19 +212,19 @@ export function useSettings(options: SettingsOptions) {
     showSettings,
     activeSettings,
     refreshingAgents,
+    loadingAgentId,
+    loadingLlmProfiles,
     config,
     resetLlmCatalog, llmProfilesLoaded, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm,
     ...mcp,
     ...skill,
     ...rag,
-    legacyInlineMcpServers,
-    legacyInlineSkills,
-    removeLegacySkill, deletingSkill,
+    selection,
     savingConfig,
     showAgentEditor,
     isNewAgent,
     loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm,
-    refreshAgents, refreshAccess, refreshPermissions, loadConfig, switchToAgent,
+    refreshAgents, refreshAccess, refreshPermissions, loadConfig,
     editAgent: editAgentWithCatalog,
     createAgent: createAgentWithCatalog,
     saveConfig, handleAgentChange, openSettings, handleSettingsTabChange, resetSettings,

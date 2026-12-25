@@ -3,20 +3,24 @@ import type { McpConnectionTestResult, McpServerConfig } from '../../shared/cont
 
 const root = '/api/v1/admin/mcp'
 
+function agentQuery(agentId?: string) {
+  return agentId ? `?agentId=${encodeURIComponent(agentId)}` : ''
+}
+
 export const api = {
-  listMcpProfiles(): Promise<McpServerConfig[]> {
-    return request<McpServerConfig[]>(root)
+  listMcpProfiles(agentId?: string): Promise<McpServerConfig[]> {
+    return request<McpServerConfig[]>(root + agentQuery(agentId))
   },
 
-  saveMcpProfile(id: string, server: McpServerConfig): Promise<McpServerConfig> {
-    return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}`, jsonInit('PUT', server))
+  saveMcpProfile(id: string, server: McpServerConfig, expectedExists: boolean): Promise<McpServerConfig> {
+    const query = new URLSearchParams({ expectedExists: String(expectedExists) })
+    return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}?${query}`, jsonInit('PUT', server))
   },
 
   deleteMcpProfile(id: string): Promise<void> {
     return request<void>(`${root}/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
-  /** 设置归属：空数组与 null 均恢复通用。 */
   setMcpAgents(id: string, agentIds: string[] | null): Promise<McpServerConfig> {
     return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}/agents`, jsonInit('PUT', { agentIds }))
   },

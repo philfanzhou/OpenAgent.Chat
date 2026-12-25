@@ -2,11 +2,11 @@ import { onScopeDispose, watch, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 // Snapshot only the editable fields. Never persist credentials in history or storage.
-export function useEditorGuard(open: Ref<boolean>, fields: () => unknown) {
+export function useEditorGuard(open: Ref<boolean>, fields: () => unknown, busy: () => boolean = () => false) {
   let baseline = ''
   watch(open, visible => { baseline = visible ? JSON.stringify(fields()) : '' }, { immediate: true, flush: 'post' })
   const dirty = () => open.value && baseline !== JSON.stringify(fields())
-  const discard = () => !dirty() || window.confirm('有未保存的修改，确定放弃吗？')
+  const discard = () => !busy() && (!dirty() || window.confirm('有未保存的修改，确定放弃吗？'))
   function close() {
     if (!discard()) return false
     open.value = false

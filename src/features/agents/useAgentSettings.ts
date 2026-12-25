@@ -10,6 +10,7 @@ import { api } from './api'
 interface AgentEditorOptions {
   config: Ref<AgentConfigEntity | null>
   agents: Ref<AgentSummary[]>
+  prepareConfig: (draft: AgentConfigEntity) => AgentConfigEntity
   clearEditor: () => void
   loadConfig: (agentId: string) => Promise<boolean>
   notifyError: (error: unknown) => void
@@ -24,9 +25,9 @@ function createDefaultAgent(agentId: string, name: string): AgentConfigEntity {
     currentVersion: '',
     config: {
       instructions: '',
-      mcp: { servers: [] },
-      rag: createEmptyRagConfig(),
-      skills: { enabledSkills: [], instances: [] },
+      mcp: { servers: [], selectedServerIds: [] },
+      rag: { ...createEmptyRagConfig(), selectedInstanceKeys: [] },
+      skills: { enabledSkills: [], instances: [], selectedSkillIds: [] },
     },
   }
 }
@@ -60,7 +61,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
   }
 
   async function saveConfig(): Promise<void> {
-    if (!config.value) return
+    if (!config.value || savingConfig.value) return
     const agentId = config.value.agentId.trim()
     if (!agentId || !isSafeConfigId(agentId)) {
       options.notifyError(new Error('Agent ID 只能使用字母、数字、点、下划线或短横线'))
@@ -74,7 +75,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
     const draft = config.value
     savingConfig.value = true
     try {
-      const saved = await api.saveAgentConfig(agentId, draft)
+      const saved = await api.saveAgentConfig(agentId, options.prepareConfig(draft))
       if (config.value !== draft) return
       config.value = saved
       options.agents.value = [

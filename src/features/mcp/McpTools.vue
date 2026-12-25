@@ -1,89 +1,182 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElPagination, ElPopover, ElSkeleton } from 'element-plus'
+import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
+import McpToolTrial from './McpToolTrial.vue'
 import { useToolCatalog, type Tool } from './toolCatalog'
 
-const props = defineProps<{ id: string }>()
+const props = defineProps<{ id: string; canEditDefinition: boolean }>()
 defineEmits<{ close: [] }>()
-const { catalog, busy, error, result, agentId, load, toggle, test, dispose } = useToolCatalog(props.id)
-const selected = ref<Tool>()
-const input = ref('{}')
-const bindings = computed(() => catalog.value?.agents.map(a => a.name || a.agentId).join('、') || '暂无绑定')
+const context = useToolCatalog(props.id)
+const { catalog, busy, error, result, load, dispose } = context
+const query = ref('')
+const page = ref(1)
+const pageSize = 10
+const picked = ref<Tool>()
+const showDetails = ref(false)
+const list = ref<HTMLElement>()
+const tools = computed(() => catalog.value?.tools ?? [])
+const agentNames = computed(() => catalog.value?.agents.map(a => a.name || a.agentId) ?? [])
+const scope = computed(() => agentNames.value.length > 2 ? agentNames.value.length + ' 个 Agent' : agentNames.value.join('、'))
+const matches = computed(() => {
+  const words = query.value.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  if (!words.length) return tools.value
+  return tools.value.filter(tool => {
+    const text = [tool.name, ...Object.keys(tool.inputSchema?.properties ?? {}), ...(tool.inputSchema?.required ?? [])].join(' ').toLowerCase()
+    return words.every(word => text.includes(word))
+  })
+})
+const visible = computed(() => matches.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const selected = computed(() => picked.value && visible.value.includes(picked.value) ? picked.value : visible.value[0])
+
+watch(query, () => { page.value = 1 })
+watch([page, query], () => { list.value?.scrollTo(0, 0) }, { flush: 'post' })
+watch(selected, tool => {
+  result.value = undefined
+  if (tool) error.value = ''
+})
+watch(catalog, data => {
+  if (!data) return
+  page.value = Math.min(page.value, Math.max(1, Math.ceil(matches.value.length / pageSize)))
+  const previous = picked.value
+  picked.value = previous && visible.value.find(tool => tool.name === previous.name)
+  if (!picked.value) showDetails.value = false
+})
 onMounted(load)
 onBeforeUnmount(dispose)
 
-function ask(text: string): Promise<boolean> {
-  return ElMessageBox.confirm(text, '确认操作', { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' })
-    .then(() => true, () => false)
-}
-function edit(tool: Tool) {
-  selected.value = tool
-  result.value = undefined
-  error.value = ''
-  input.value = JSON.stringify(Object.fromEntries((tool.inputSchema?.required ?? []).map(key => [key, null])), null, 2)
-}
-async function refresh() {
-  selected.value = undefined
-  await load()
-}
-async function change(tool: Tool) {
-  selected.value = undefined
-  await toggle(tool, () => ask(`${tool.enabled ? '停用' : '启用'} ${props.id} / ${tool.name}？下一轮生效。影响范围为 ${bindings.value}。`))
-}
-function invoke() {
-  const tool = selected.value
-  if (tool) void test(tool, input.value, () => ask(`将以 ${agentId.value} 调用 ${props.id} / ${tool.name} 一次，可能修改外部数据或产生费用。确认执行？`))
+function select(tool: Tool) {
+  picked.value = tool
+  showDetails.value = true
 }
 </script>
 
 <template>
-  <el-dialog :model-value="true" append-to-body :title="id + ' · MCP 工具'" width="min(680px, 92vw)"
-    :close-on-click-modal="false" @closed="$emit('close')">
-    <div class="catalog">
-      <el-button size="small" :disabled="busy" @click="refresh">刷新工具</el-button>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <p v-if="busy && !catalog">正在发现工具…</p>
-      <template v-if="catalog">
-        <p>绑定 Agent · {{ bindings }}</p>
-        <p>下一轮生效 · OpenCode {{ catalog.piSupported ? '和 Pi（HTTP）' : '支持，Pi 不支持 SSE' }}</p>
-        <p v-if="!catalog.tools.length">服务器未提供工具。</p>
-        <article v-for="(tool, index) in catalog.tools" :key="tool.name + index">
-          <header>
-            <strong>{{ tool.name }}</strong>
-            <span>{{ tool.supported ? (tool.enabled ? '已启用' : '已停用') : '不支持单独控制，名称冲突或超限' }}</span>
-            <el-button size="small" :disabled="busy || !tool.supported" @click="change(tool)">{{ tool.enabled ? '停用' : '启用' }}</el-button>
-            <el-button size="small" :disabled="busy" @click="edit(tool)">参数与测试</el-button>
-          </header>
-          <div v-if="selected === tool">
-            <pre>{{ JSON.stringify(tool.inputSchema, null, 2) }}</pre>
-            <p v-if="!agentId">请先绑定 Agent 再测试。</p>
-            <template v-else-if="tool.enabled && tool.supported">
-              <label>调用身份
-                <select v-model="agentId" :disabled="busy">
-                  <option v-for="a in catalog.agents" :key="a.agentId" :value="a.agentId">{{ a.name || a.agentId }}</option>
-                </select>
-              </label>
-              <label>测试参数（JSON，请勿填写凭据）
-                <textarea v-model="input" rows="5" maxlength="16384" spellcheck="false" :disabled="busy" />
-              </label>
-              <el-button type="primary" :disabled="busy" @click="invoke">测试调用</el-button>
-              <p v-if="result" role="status">{{ result.success ? '调用成功，返回 ' + result.blocks + ' 个内容块（正文已隐藏）' : '调用失败或超时，请核实外部结果' }} · {{ result.latencyMs }} ms</p>
-            </template>
+  <el-dialog :model-value="true" append-to-body class="mcp-tools-dialog" width="min(1020px, calc(100vw - 40px))"
+    :title="id + ' · MCP 工具'" :close-on-click-modal="false" @close="dispose" @closed="$emit('close')">
+    <template #header="{ titleId }">
+      <div class="tool-heading">
+        <i><WorkspaceIcon name="plug" /></i>
+        <div class="tool-title">
+          <h2 :id="titleId">MCP 工具 <span :title="id">{{ id }}</span></h2>
+          <div v-if="catalog" class="tool-meta">
+            <ElPopover v-if="catalog.agents.length" trigger="click" :width="264" placement="bottom-start">
+              <template #reference>
+                <button type="button" class="scope" aria-label="查看可用范围">
+                  <span>{{ canEditDefinition ? '可用范围' : '可见范围' }} · {{ scope }}</span><WorkspaceIcon name="down" />
+                </button>
+              </template>
+              <strong>范围内可见的 Agent（{{ catalog.agents.length }}）</strong>
+              <ul class="scope-agents">
+                <li v-for="agent in catalog.agents" :key="agent.agentId">{{ agent.name || agent.agentId }}
+                  <small v-if="agent.name && agent.name !== agent.agentId">{{ agent.agentId }}</small>
+                </li>
+              </ul>
+            </ElPopover>
+            <span v-else>暂无可用 Agent</span>
+            <span class="runtime">{{ catalog.piSupported ? 'OpenCode / Pi' : 'OpenCode · Pi 不支持 SSE' }}</span>
           </div>
-        </article>
-      </template>
+        </div>
+        <el-button :disabled="busy" aria-label="刷新工具" class="reload-tools" @click="load">
+          <WorkspaceIcon name="retry" /><span>刷新工具</span>
+        </el-button>
+      </div>
+    </template>
+
+    <div v-if="busy && !catalog" class="discover" role="status" aria-busy="true">
+      <strong>正在读取工具目录…</strong>
+      <el-skeleton :rows="7" animated />
+    </div>
+    <div v-else-if="!catalog || !tools.length" class="tool-empty">
+      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-else>此服务尚未提供工具。</p>
+      <el-button v-if="error" @click="load">重新加载</el-button>
+    </div>
+    <div v-else class="tool-browser" :class="{ inspecting: showDetails && selected }">
+      <aside>
+        <div class="tool-search">
+          <strong>工具列表 <small>{{ query.trim() ? matches.length + ' / ' : '' }}{{ tools.length }}</small></strong>
+          <el-input v-model="query" placeholder="搜索工具名或参数" aria-label="搜索工具" clearable :disabled="busy">
+            <template #prefix><WorkspaceIcon name="search" /></template>
+          </el-input>
+        </div>
+        <div ref="list" class="tool-list">
+          <button v-for="(tool, index) in visible" :key="tool.name + index" type="button"
+            :aria-pressed="tool === selected" :disabled="busy" @click="select(tool)">
+            <span :title="tool.name">{{ tool.name }}</span>
+            <small v-if="!tool.supported || !tool.enabled || !catalog.agents.length">仅查看</small>
+          </button>
+          <div v-if="!visible.length" class="tool-empty">
+            没有匹配的工具
+            <el-button link type="primary" @click="query = ''">清空搜索</el-button>
+          </div>
+        </div>
+        <el-pagination v-model:current-page="page" :disabled="busy" :page-size="pageSize" :total="matches.length"
+          hide-on-single-page layout="prev, pager, next" size="small" :pager-count="5" />
+      </aside>
+      <section v-if="selected" :key="tools.indexOf(selected)" class="tool-detail" aria-label="工具详情">
+        <el-button class="back" link aria-label="返回列表" :disabled="busy" @click="showDetails = false">← 返回列表</el-button>
+        <h3><template v-for="(part, i) in selected.name.split(/(?<=[_.-])/)" :key="i">{{ part }}<wbr /></template></h3>
+        <McpToolTrial :tool="selected" :context="context" />
+      </section>
+      <div v-else class="tool-empty no-selection">输入其他工具名或参数名试试</div>
     </div>
   </el-dialog>
 </template>
 
 <style scoped>
-.catalog { max-height: 65vh; overflow: auto; overflow-wrap: anywhere; }
-article { border-top: 1px solid var(--el-border-color); padding: 14px 0; }
-header { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-strong { flex: 1; }
-pre, textarea, select { padding: 8px; border: 1px solid var(--el-border-color); background: var(--el-fill-color-light); color: inherit; border-radius: 6px; }
-pre { max-height: 160px; overflow: auto; }
-label, textarea { display: block; margin: 10px 0; }
-textarea { width: 100%; box-sizing: border-box; }
-[role=alert] { color: var(--el-color-danger); }
+:global(.el-dialog.mcp-tools-dialog) { margin: auto; display: flex; flex-direction: column; padding: 0; height: min(728px, calc(100dvh - 64px)); overflow: hidden; }
+:global(.mcp-tools-dialog .el-dialog__header) { padding: 17px 64px 17px 22px; margin: 0; border-bottom: 1px solid var(--border); }
+:global(.mcp-tools-dialog .el-dialog__headerbtn) { top: 24px; }
+:global(.mcp-tools-dialog .el-dialog__body) { flex: 1; min-height: 0; padding: 0; color: var(--text); }
+.tool-heading, .tool-meta { display: flex; align-items: center; gap: 12px; }
+.tool-heading i { flex: none; display: grid; place-items: center; width: 38px; height: 38px; color: var(--accent-hover); background: var(--accent-soft); border-radius: 10px; }
+.tool-heading i svg { width: 22px; height: 22px; }
+.tool-title { min-width: 0; margin-right: auto; }
+h2, h3 { color: var(--text); line-height: 1.4; margin: 0; }
+h2 { display: flex; gap: 12px; align-items: center; font-size: 18px; white-space: nowrap; }
+h2 span { font: 500 14px var(--font-mono); color: var(--text-muted); }
+.tool-meta { color: var(--text-muted); font-size: 12px; margin-top: 4px; }
+.scope { display: flex; align-items: center; gap: 4px; padding: 0; min-width: 0; background: none; border: 0; cursor: pointer; }
+.scope:hover { color: var(--accent-hover); }
+.scope svg { flex: none; width: 13px; height: 13px; }
+.scope-agents { list-style: none; padding: 0; max-height: min(250px, 45dvh); overflow: auto; margin: 8px 0 0; }
+.scope-agents li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; font-size: 13px; overflow-wrap: anywhere; }
+.scope-agents small { color: var(--text-muted); }
+.runtime { border-left: 1px solid var(--border); padding-left: 12px; flex: none; }
+.scope span, h2 span, .tool-list button > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.reload-tools span { margin-left: 7px; }
+.tool-browser { display: grid; height: 100%; grid-template-columns: 308px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+aside { display: flex; flex-direction: column; background: var(--bg-subtle); border-right: 1px solid var(--border); min-width: 0; }
+.tool-search { display: grid; gap: 12px; padding: 18px 16px 12px; font-size: 14px; }
+.tool-search small { font-weight: 400; color: var(--text-muted); margin-left: 4px; }
+.tool-list { flex: 1; overflow-y: auto; padding: 0 9px 12px; min-height: 0; }
+.tool-list button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 10px; border: 0; border-radius: 8px; margin-bottom: 2px; text-align: left; font: 500 13px/20px var(--font-mono); cursor: pointer; background: none; }
+.tool-list button:hover { background: var(--bg-hover); }
+.tool-list button[aria-pressed=true] { color: var(--accent-hover); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.tool-list small { flex: none; margin-left: auto; font: 400 12px/20px var(--font-sans); color: var(--text-muted); }
+.el-pagination { padding: 12px 4px; justify-content: center; border-top: 1px solid var(--border); --el-color-primary: var(--accent-hover); }
+.tool-detail { overflow: auto; padding: 24px 28px; min-width: 0; }
+h3 { font: 600 18px/1.5 var(--font-mono); overflow-wrap: anywhere; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 22px; }
+.tool-empty { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; min-height: 145px; height: 100%; font-size: 13px; color: var(--text-muted); padding: 16px; }
+.tool-empty p { margin: 0; }
+.discover { padding: 32px; display: grid; gap: 24px; }
+.back { display: none; }
+@media (max-width: 760px) {
+  :global(.el-dialog.mcp-tools-dialog) { width: calc(100vw - 16px); height: calc(100dvh - 24px); }
+  :global(.mcp-tools-dialog .el-dialog__header) { padding: 14px 58px 14px 16px; }
+  :global(.mcp-tools-dialog .el-dialog__headerbtn) { top: 18px; }
+  .tool-heading { gap: 8px; }
+  .tool-heading i, .reload-tools span, .no-selection, .tool-detail { display: none; }
+  .tool-meta { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .scope { max-width: 100%; }
+  .runtime { padding-left: 0; border: 0; }
+  .reload-tools { width: 32px; padding: 0; }
+  .tool-browser { grid-template-columns: minmax(0, 1fr); }
+  .tool-browser.inspecting aside { display: none; }
+  .tool-browser.inspecting .tool-detail { display: block; padding: 16px; }
+  .tool-list button { padding-block: 14px; }
+  .tool-list button[aria-pressed=true] { color: var(--text); background: none; box-shadow: none; }
+  .back { display: inline-flex; margin-bottom: 16px; }
+}
 </style>

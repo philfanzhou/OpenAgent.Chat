@@ -252,7 +252,7 @@ describe('workspace API', () => {
     expect(error.retryAfterSeconds).toBe(7)
   })
 
-  it('uploads a skill to the catalog with an optional owning Agent', async () => {
+  it('uploads a Skill with an optional scope of multiple Agents', async () => {
     const responseBody = { skill: { skillId: 'weather', name: 'weather', enabled: true, agentIds: ['support'] }, storage: 'object-storage' }
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(responseBody), {
       status: 200,
@@ -261,7 +261,7 @@ describe('workspace API', () => {
     vi.stubGlobal('fetch', fetchMock)
     const file = new File(['official skill package'], 'skill.zip', { type: 'application/zip' })
 
-    const result = await skillsApi.uploadSkillCatalog(file, 'support')
+    const result = await skillsApi.uploadSkillCatalog(file, ['support', 'analysis'])
     await skillsApi.uploadSkillCatalog(file)
 
     const first = fetchMock.mock.calls[0] as [string, RequestInit]
@@ -269,9 +269,29 @@ describe('workspace API', () => {
     expect(first[1].body).toBeInstanceOf(FormData)
     expect(((first[1].body as FormData).get('file') as File).name).toBe(file.name)
     expect(result.storage).toBe('object-storage')
-    expect((first[1].body as FormData).get('agentId')).toBe('support')
+    expect((first[1].body as FormData).getAll('agentIds')).toEqual(['support', 'analysis'])
     const second = fetchMock.mock.calls[1] as [string, RequestInit]
-    expect((second[1].body as FormData).get('agentId')).toBeNull()
+    expect((second[1].body as FormData).get('agentIds')).toBeNull()
+  })
+
+  it('scopes resource catalogs to the Agent and keeps MCP writes on the resource page', async () => {
+    const calls = vi.fn().mockImplementation(async () => Response.json([]))
+    vi.stubGlobal('fetch', calls)
+    await mcpApi.listMcpProfiles()
+    await mcpApi.listMcpProfiles('a&b')
+    const server = { name: 'tools', url: 'https://example.test', type: 'Http' as const }
+    await skillsApi.listSkills('a&b')
+    await ragApi.listRagInstances('a&b')
+    await mcpApi.saveMcpProfile('tools', server, false)
+    await mcpApi.saveMcpProfile('tools', server, true)
+    await mcpApi.testConnection(server)
+    expect(calls.mock.calls.map(call => call[0])).toEqual([
+      '/api/v1/admin/mcp', '/api/v1/admin/mcp?agentId=a%26b',
+      '/api/v1/admin/skills?agentId=a%26b', '/api/v1/admin/rag/instances?agentId=a%26b',
+      '/api/v1/admin/mcp/tools?expectedExists=false',
+      '/api/v1/admin/mcp/tools?expectedExists=true',
+      '/api/v1/admin/mcp/test-connection',
+    ])
   })
 
   it('sets MCP and Skill ownership through dedicated endpoints', async () => {
@@ -295,7 +315,7 @@ describe('workspace API', () => {
   })
 
   it('lists RAG instances across the visible Agents', async () => {
-    const responseBody = [{ agentId: 'support', instance: { id: 'knowledge', name: 'Knowledge', enabled: true, type: 'ragflow', collectionName: 'default', apiEndpoint: 'https://rag.example.test' } }]
+    const responseBody = [{ agentId: 'support', selectionKey: 'opaque-ref', instance: { id: 'knowledge', name: 'Knowledge', enabled: true, type: 'ragflow', collectionName: 'default', apiEndpoint: 'https://rag.example.test' } }]
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(responseBody), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
