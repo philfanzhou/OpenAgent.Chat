@@ -5,7 +5,7 @@ import { computed, inject, shallowRef, onMounted, nextTick, onBeforeUnmount, ref
 import { around, extend, locateRow } from './messageWindow'
 import { chatFilePreview } from './filePreview'
 import CompactionMessage from './CompactionMessage.vue'
-import { isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
+import { isMarkdownFile, isOfficeFile, isPdfFile, isTextPreview } from '../../shared/presentation/fileMedia'
 import { partitionAssistantFiles } from '../../shared/presentation/inlineHtml'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
 import { fileLabel, formatFileSize } from './messagePresentation'
@@ -184,6 +184,8 @@ function isPreviewable(file: MessageFile): boolean {
     file.mediaType.startsWith('image/')
     || file.mediaType.startsWith('audio/')
     || isTextPreview(file.mediaType)
+    || isPdfFile(file.mediaType, file.fileName)
+    || isOfficeFile(file.mediaType, file.fileName)
     || isMarkdownFile(file.mediaType, file.fileName))
 }
 
