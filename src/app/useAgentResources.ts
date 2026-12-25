@@ -105,7 +105,11 @@ export function useAgentResources(ctx: ResourceContext) {
   const pending = computed(() => edits.value.size ? rows.value.filter(row => edits.value.get(row.key) === !row.selected) : [])
   const changes = computed(() => new Set(pending.value.map(row => row.key)))
   const adding = computed(() => pending.value.filter(row => !row.selected).length)
-  const selectedCount = computed(() => rows.value.filter(row => row.selected !== changes.value.has(row.key)).length)
+  const selectedRows = computed(() => [
+    ...pending.value.filter(row => !row.selected),
+    ...rows.value.filter(row => row.selected && !changes.value.has(row.key)),
+  ])
+  const selectedCount = computed(() => selectedRows.value.length)
   watch(changes, valid => {
     for (const key of edits.value.keys()) if (!valid.has(key)) edits.value.delete(key)
   })
@@ -121,39 +125,45 @@ export function useAgentResources(ctx: ResourceContext) {
     for (const row of rows.value) if (row.kind === kind && keys.has(row.key)) stage(row, true)
   }
 
+  let confirming = false
+  async function confirmRemoval(removing: ResourceRow[]) {
+    const draft = ctx.config.value
+    if (!draft || !removing.length || confirming) return
+    const snapshot = selectedRows.value
+    const message = h('div', [
+      h('p', `从「${draft.name || draft.agentId}」的选用清单中移除以下资源？点击「保存配置」后才会生效，其他 Agent 和资源可用范围不受影响。`),
+      h('ul', { style: { maxHeight: '32vh', overflow: 'auto', overflowWrap: 'anywhere', paddingLeft: '20px', margin: '10px 0 0' } },
+        removing.map(row => h('li', `${row.kind} · ${row.name}`))),
+    ])
+    confirming = true
+    try {
+      await ElMessageBox.confirm(message, `确认移除 ${removing.length} 项资源？`, {
+        type: 'warning', confirmButtonText: '确认移除', cancelButtonText: '取消',
+      })
+      if (ctx.config.value !== draft || snapshot !== selectedRows.value) return
+      for (const row of removing) stage(row, false)
+    } catch (error) {
+      if (!isDialogDismiss(error)) throw error
+    } finally { confirming = false }
+  }
+
   function removeAll(kind: ResourceKind) {
-    for (const row of rows.value) if (row.kind === kind) stage(row, false)
+    return confirmRemoval(selectedRows.value.filter(row => row.kind === kind))
   }
 
   function toggle(key: string) {
     const row = rows.value.find(item => item.key === key)
-    if (row) stage(row, changes.value.has(key) ? row.selected : !row.selected)
+    if (!row) return
+    if (changes.value.has(key)) edits.value.delete(key)
+    else if (row.selected) return confirmRemoval([row])
+    else stage(row, true)
   }
 
   // 仅在提交时生成清单，失败或撤销时仍以原配置为基准，未编辑的类别保持缺省或原值。
-  async function prepareConfig(draft: AgentConfigEntity): Promise<AgentConfigEntity | null> {
-    const editsToSave = pending.value
-    if (ctx.config.value !== draft) return null
-    if (!editsToSave.length) return draft
-    const removing = editsToSave.filter(row => row.selected)
-    if (removing.length) {
-      const message = h('div', [
-        h('p', `保存后，「${draft.name || draft.agentId}」将不再使用以下资源。资源本身、可用范围和其他 Agent 均不受影响。`),
-        h('ul', { style: { maxHeight: '32vh', overflow: 'auto', overflowWrap: 'anywhere', paddingLeft: '20px', margin: '10px 0 0' } },
-          removing.map(row => h('li', `${row.kind} · ${row.name}`))),
-      ])
-      try {
-        await ElMessageBox.confirm(message, `确认移除 ${removing.length} 项资源？`, {
-          type: 'warning', confirmButtonText: '确认移除并保存', cancelButtonText: '返回编辑',
-        })
-      } catch (error) {
-        if (isDialogDismiss(error)) return null
-        throw error
-      }
-      if (ctx.config.value !== draft || pending.value !== editsToSave) return null
-    }
+  function prepareConfig(draft: AgentConfigEntity): AgentConfigEntity {
+    if (ctx.config.value !== draft || !pending.value.length) return draft
     const config = { ...draft.config }
-    const changed = new Set(editsToSave.map(row => row.kind))
+    const changed = new Set(pending.value.map(row => row.kind))
     const ids = (kind: ResourceKind) => rows.value.filter(row =>
       row.kind === kind && row.selected !== changes.value.has(row.key)).map(row => row.id)
     if (changed.has('Skill')) config.skills = { ...config.skills, selectedSkillIds: ids('Skill') }
@@ -162,5 +172,5 @@ export function useAgentResources(ctx: ResourceContext) {
     return { ...draft, config }
   }
 
-  return { rows, lists, unavailable, changes, pending, adding, selectedCount, reset, add, toggle, removeAll, prepareConfig }
+  return { rows, lists, unavailable, changes, pending, adding, selectedRows, selectedCount, reset, add, toggle, removeAll, prepareConfig }
 }

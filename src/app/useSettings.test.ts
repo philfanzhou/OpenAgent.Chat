@@ -203,7 +203,7 @@ describe('settings composition', () => {
     })
   })
 
-  it('stages a large selection once, supports clearing and undoing, and keeps the original draft', () => {
+  it('stages a large selection once, supports clearing and undoing, and keeps the original draft', async () => {
     const { state } = settings()
     const draft = agentConfig()
     draft.config.skills.selectedSkillIds = ['s0']
@@ -217,7 +217,7 @@ describe('settings composition', () => {
     selection.add('Skill', keys)
     expect(selection.adding.value).toBe(999)
     expect(selection.selectedCount.value).toBe(1000)
-    selection.removeAll('Skill')
+    await selection.removeAll('Skill')
     expect(selection.selectedCount.value).toBe(0)
     expect(selection.pending.value.map(row => row.key)).toEqual(['skill/s0'])
     selection.add('Skill', new Set(['skill/s0', 'skill/s999']))
@@ -274,27 +274,41 @@ describe('settings composition', () => {
     expect(selection.pending.value).toHaveLength(0)
   })
 
-  it.each(['close', 'cancel'])('keeps changes without writing when removal confirmation is dismissed (%s)', async action => {
+  it.each(['close', 'cancel'])('keeps the row on dismissal and only writes after explicit save (%s)', async action => {
     const { state, options } = settings()
     state.config.value = agentConfig()
     state.showAgentEditor.value = true
     state.skillCatalog.value = [{ skillId: 'legacy', name: 'Legacy', enabled: true }]
     state.mcpServers.value = [{ name: 'orders', type: 'Http', url: 'http://mcp' }]
-    state.selection.toggle('skill/legacy')
-    state.selection.removeAll('MCP')
     const confirm = vi.mocked(ElMessageBox.confirm).mockClear().mockRejectedValueOnce(action)
     const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(agentConfig())
-    await Promise.all([state.saveConfig(), state.saveConfig()])
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.anything(), '确认移除 2 项资源？', expect.anything())
-    expect(save).not.toHaveBeenCalled()
+    const { selection } = state
+    await selection.toggle('skill/legacy')
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.anything(), '确认移除 1 项资源？', expect.anything())
+    expect(selection.pending.value).toHaveLength(0)
+    expect(selection.selectedRows.value).toHaveLength(2)
     expect(options.notifyError).not.toHaveBeenCalled()
-    expect(state.showAgentEditor.value).toBe(true)
-    expect(state.savingConfig.value).toBe(false)
-    expect(state.selection.pending.value).toHaveLength(2)
-    state.selection.reset()
+    await Promise.all([selection.toggle('skill/legacy'), selection.toggle('skill/legacy')])
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(selection.selectedRows.value.map(row => row.key)).toEqual(['mcp/orders'])
+    expect(selection.pending.value.map(row => row.key)).toEqual(['skill/legacy'])
+    expect(state.config.value.config.skills.selectedSkillIds).toBeUndefined()
+    expect(save).not.toHaveBeenCalled()
     await state.saveConfig()
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveBeenCalledTimes(2)
     expect(save).toHaveBeenCalledTimes(1)
+    expect(save.mock.calls[0][1].config.skills.selectedSkillIds).toEqual([])
+  })
+
+  it('ignores a removal confirmed after switching Agent', async () => {
+    const { state } = settings()
+    state.config.value = agentConfig()
+    state.skillCatalog.value = [{ skillId: 'shared', name: 'Shared', enabled: true }]
+    const previous = state.selection.toggle('skill/shared')
+    state.config.value = agentConfig('agent-2')
+    await previous
+    expect(state.selection.pending.value).toHaveLength(0)
+    expect(state.selection.selectedRows.value).toHaveLength(1)
   })
 
   it('converts only an edited automatic selection to an explicit list and respects an explicit empty list', async () => {
@@ -309,7 +323,7 @@ describe('settings composition', () => {
     state.allRagInstances.value = [{ agentId: 'agent-1', selectionKey: 'local', instance: ragInstance }]
     const { selection } = state
     expect(selection.selectedCount.value).toBe(3)
-    selection.toggle('skill/general')
+    await selection.toggle('skill/general')
     const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(agentConfig())
     await state.saveConfig()
     const config = save.mock.calls[0][1].config
@@ -331,7 +345,7 @@ describe('settings composition', () => {
     state.config.value = draft
     const { selection } = state
     expect(selection.rows.value.filter(row => row.selected).map(row => row.key)).toEqual(['skill/report'])
-    selection.toggle('skill/report')
+    await selection.toggle('skill/report')
     selection.add('MCP', new Set(['mcp/notes']))
     const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockImplementation(async (_, value) => value)
     await state.saveConfig()
@@ -340,7 +354,7 @@ describe('settings composition', () => {
     expect(config.mcp).toEqual({ ...draft.config.mcp, selectedServerIds: ['notes'] })
     expect(selection.rows.value.filter(row => row.selected).map(row => row.key)).toEqual(['mcp/notes'])
     selection.add('Skill', new Set(['skill/report', 'skill/old']))
-    selection.toggle('mcp/notes')
+    await selection.toggle('mcp/notes')
     await state.saveConfig()
     expect(save.mock.calls[1][1].config.skills.selectedSkillIds).toEqual(['report', 'old'])
     expect(save.mock.calls[1][1].config.mcp).toEqual({ ...draft.config.mcp, selectedServerIds: [] })
@@ -377,7 +391,7 @@ describe('settings composition', () => {
     vi.mocked(skillsApi.listSkills).mockRejectedValueOnce(new Error('offline'))
     await state.editAgent('agent-1')
     expect(state.selection.unavailable.value).toEqual(['Skill'])
-    state.selection.removeAll('Skill')
+    await state.selection.removeAll('Skill')
     expect(state.selection.pending.value).toEqual([])
     const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(draft)
     await state.saveConfig()

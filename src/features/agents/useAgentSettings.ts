@@ -10,7 +10,7 @@ import { api } from './api'
 interface AgentEditorOptions {
   config: Ref<AgentConfigEntity | null>
   agents: Ref<AgentSummary[]>
-  prepareConfig: (draft: AgentConfigEntity) => Promise<AgentConfigEntity | null>
+  prepareConfig: (draft: AgentConfigEntity) => AgentConfigEntity
   clearEditor: () => void
   loadConfig: (agentId: string) => Promise<boolean>
   notifyError: (error: unknown) => void
@@ -75,9 +75,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
     const draft = config.value
     savingConfig.value = true
     try {
-      const prepared = await options.prepareConfig(draft)
-      if (!prepared || config.value !== draft) return
-      const saved = await api.saveAgentConfig(agentId, prepared)
+      const saved = await api.saveAgentConfig(agentId, options.prepareConfig(draft))
       if (config.value !== draft) return
       config.value = saved
       options.agents.value = [

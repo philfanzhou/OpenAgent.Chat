@@ -6,7 +6,7 @@ import type { ResourceKind } from './useAgentResources'
 import type { SettingsWorkspaceContext } from './settings.types'
 
 const { context: ctx } = defineProps<{ context: SettingsWorkspaceContext }>()
-const { changes, pending, toggle, rows, add, removeAll, lists, unavailable } = ctx.selection
+const { changes, pending, toggle, rows, selectedRows, add, removeAll, lists, unavailable } = ctx.selection
 const kinds = [
   { name: 'Skill', icon: 'skill' },
   { name: 'MCP', icon: 'plug' },
@@ -21,10 +21,7 @@ const busy = ctx.savingConfig
 const hasAutomatic = computed(() => kinds.some(kind => lists.value[kind.name] === null))
 const candidates = computed(() => rows.value.filter(row =>
   row.kind === picking.value && row.selected === changes.value.has(row.key)))
-const items = computed(() => review.value ? pending.value : [
-  ...pending.value.filter(row => !row.selected),
-  ...rows.value.filter(row => row.selected),
-])
+const items = computed(() => review.value ? pending.value : selectedRows.value)
 const searchable = computed(() => items.value.length > pageSize)
 const groups = computed(() => {
   const term = query.value.trim().toLowerCase()
@@ -32,9 +29,8 @@ const groups = computed(() => {
     const matches = items.value.filter(row => row.kind === kind.name && (!term ||
       [row.name, row.detail, row.info].some(field => field.toLowerCase().includes(term))))
     const start = (pages[kind.name] - 1) * pageSize
-    const selected = matches.filter(row => row.selected !== changes.value.has(row.key)).length
     const automatic = lists.value[kind.name] === null && !pending.value.some(row => row.kind === kind.name)
-    return { ...kind, total: matches.length, items: matches.slice(start, start + pageSize), selected, automatic }
+    return { ...kind, total: matches.length, items: matches.slice(start, start + pageSize), automatic }
   }).filter(group => group.total || (!review.value && !term))
 })
 watch([query, review, ctx.config], () => { for (const kind of kinds) pages[kind.name] = 1 })
@@ -60,9 +56,9 @@ function stage(kind: ResourceKind, keys: ReadonlySet<string>) {
       <header :class="group.name.toLowerCase()">
         <WorkspaceIcon :name="group.icon" /><strong>{{ group.name }}</strong>
         <span v-if="unavailable.includes(group.name)">加载失败</span>
-        <span v-else>{{ review || query.trim() ? group.total + ' 项' : (group.automatic ? '自动选用 ' : '已选用 ') + group.selected + ' 项' }}</span>
+        <span v-else>{{ review || query.trim() ? group.total + ' 项' : (group.automatic ? '自动选用 ' : '已选用 ') + group.total + ' 项' }}</span>
         <template v-if="!review && !unavailable.includes(group.name)">
-          <el-button v-if="group.selected > 1 && !query.trim()" link :disabled="busy" @click="removeAll(group.name)">移除全部</el-button>
+          <el-button v-if="group.total > 1 && !query.trim()" link :disabled="busy" @click="removeAll(group.name)">移除全部</el-button>
           <el-button type="primary" plain size="small" :aria-label="'添加 ' + group.name" :disabled="busy" @click="picking = group.name">＋ 添加 {{ group.name }}</el-button>
         </template>
       </header>
