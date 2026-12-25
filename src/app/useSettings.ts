@@ -43,7 +43,7 @@ export function useSettings(options: SettingsOptions) {
 
   const config = ref<AgentConfigEntity | null>(null)
 
-  const { resetLlmCatalog, llmProfilesLoaded, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ notifyError: options.notifyError })
+  const { resetLlmCatalog, llmProfilesLoaded, loadingLlmProfiles, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm } = useModelSettings({ notifyError: options.notifyError })
   const mcp = useMcpSettings({ agents: options.agents, notifyError: options.notifyError })
   const skill = useSkillSettings({ agents: options.agents, notifyError: options.notifyError })
   const rag = useRagSettings({
@@ -72,10 +72,12 @@ export function useSettings(options: SettingsOptions) {
   // 并发加载守卫：快速切换 Agent/打开设置时，迟到的旧响应不得覆盖新选择，
   // 否则编辑器会显示旧 Agent 的配置并可能把旧配置保存到错误的 agentId 上。
   let loadConfigRequestSeq = 0
+  const loadingAgentId = ref('')
 
   async function loadConfig(agentId = options.selectedAgentId.value): Promise<boolean> {
     if (!agentId || agentId === AUTO_AGENT_ID) return false
     const requestId = ++loadConfigRequestSeq
+    loadingAgentId.value = agentId
     try {
       const [loadedConfig, mcpLoaded, skillLoaded, ragLoaded] = await Promise.all([
         api.getAgentConfig(agentId),
@@ -95,11 +97,14 @@ export function useSettings(options: SettingsOptions) {
     } catch (error) {
       if (requestId === loadConfigRequestSeq) options.notifyError(error)
       return false
+    } finally {
+      if (requestId === loadConfigRequestSeq) loadingAgentId.value = ''
     }
   }
 
   function handleAgentChange(): void {
     loadConfigRequestSeq++
+    loadingAgentId.value = ''
     config.value = null
     selection.unavailable.value = []
     mcp.resetMcpCatalog()
@@ -207,6 +212,8 @@ export function useSettings(options: SettingsOptions) {
     showSettings,
     activeSettings,
     refreshingAgents,
+    loadingAgentId,
+    loadingLlmProfiles,
     config,
     resetLlmCatalog, llmProfilesLoaded, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm,
     ...mcp,

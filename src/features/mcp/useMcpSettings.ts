@@ -197,5 +197,5 @@ export function useMcpSettings(options: SettingsOptions) {
     }
   }
 
-  return { savingMcp, agents: options.agents, showMcpEditor, mcpDraft, mcpServers, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, loadMcpProfiles, resetMcpCatalog: catalog.reset, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
+  return { savingMcp, loadingMcp: catalog.loading, agents: options.agents, showMcpEditor, mcpDraft, mcpServers, selectedMcpIndex, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest, testMcp, testMcpRow, loadMcpProfiles, resetMcpCatalog: catalog.reset, selectMcp, editMcp, newMcp, removeMcp, saveMcp }
 }

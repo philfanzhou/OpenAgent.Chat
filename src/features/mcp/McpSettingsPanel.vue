@@ -6,12 +6,12 @@ import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import McpTools from './McpTools.vue'
 import { authMethods, transportTypes, type useMcpSettings } from './useMcpSettings'
 const props = defineProps<{ active: boolean; context: ReturnType<typeof useMcpSettings> }>()
-const { mcpServers, agents, loadMcpProfiles, newMcp, editMcp, removeMcp, testMcpRow, testingMcp } = props.context
+const { mcpServers, loadingMcp, agents, loadMcpProfiles, newMcp, editMcp, removeMcp, testMcpRow, testingMcp } = props.context
 const toolsId = ref('')
 const toolsServer = computed(() => mcpServers.value.find(item => item.name === toolsId.value))
 </script>
 <template>
-  <ResourceCatalog kind="MCP" :items="active ? mcpServers : []" :item-key="item => item.name" @refresh="loadMcpProfiles"
+  <ResourceCatalog kind="MCP" :loading="active && loadingMcp" :items="active ? mcpServers : []" :item-key="item => item.name" @refresh="loadMcpProfiles"
     summary="在这里设置哪些 Agent 可以选用服务，具体选用的服务在 Agent 配置中管理。"
     placeholder="搜索名称、服务地址或协议版本" :search="item => [item.name, item.url, item.protocolVersion]"
     :filters="[

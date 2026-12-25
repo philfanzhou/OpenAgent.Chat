@@ -51,9 +51,10 @@ export function useSkillSettings(options: SettingsOptions) {
 
   const skillAgentIds = ref<string[]>([])
   const editingSkill = ref<SkillCatalogItem | null>(null)
+  const loadingSkillId = ref('')
   const skillEditorStatus = ref(0)
   const skillBindingsOnly = computed(() => editingSkill.value?.canEditDefinition === false)
-  const changingSkillStatus = ref(new Set<string>())
+  let initialContent = ''
   let editorRequest = 0
 
   const skillCatalog = ref<SkillCatalogItem[]>([])
@@ -68,30 +69,16 @@ export function useSkillSettings(options: SettingsOptions) {
   function resetSkillCatalog(): void {
     catalog.reset()
     editorRequest++
+    loadingSkillId.value = ''
     showSkillTextEditor.value = false
     editingSkill.value = null
-    changingSkillStatus.value = new Set()
+    initialContent = ''
   }
 
   function upsert(skill: SkillInstanceConfig): void {
     const index = skillCatalog.value.findIndex(item => isSameSkillId(item.skillId, skill.skillId))
     if (index >= 0) skillCatalog.value[index] = skill
     else skillCatalog.value.unshift(skill)
-  }
-
-  async function setSkillStatus(skill: SkillCatalogItem, status: number): Promise<void> {
-    const pending = changingSkillStatus.value
-    if (skill.canEditDefinition === false || status === (skill.status ?? 2) || pending.has(skill.skillId)) return
-    const isCurrent = captureCatalog()
-    pending.add(skill.skillId)
-    try {
-      const saved = await api.setSkillStatus(skill.skillId, status, skill.currentVersion || '1')
-      if (isCurrent()) upsert(saved)
-    } catch (error) {
-      if (isCurrent()) options.notifyError(error)
-    } finally {
-      pending.delete(skill.skillId)
-    }
   }
 
   function loadSkillCatalog(agentId?: string): Promise<boolean> {
@@ -102,8 +89,13 @@ export function useSkillSettings(options: SettingsOptions) {
     return composeSkillMarkdown(skillEditorName.value, skillEditorDescription.value, skillEditorInstructions.value)
   }
 
+  function editorContent(): string {
+    return skillEditorMode.value === 'form' ? currentSkillMarkdown() : skillMarkdownDraft.value
+  }
+
   function openSkillTextEditor(): void {
     editorRequest++
+    loadingSkillId.value = ''
     skillAgentIds.value = []
     editingSkill.value = null
     skillEditorStatus.value = 0
@@ -143,6 +135,7 @@ export function useSkillSettings(options: SettingsOptions) {
 
   async function editSkill(skill: SkillCatalogItem): Promise<void> {
     const request = ++editorRequest
+    loadingSkillId.value = skill.canEditDefinition === false ? '' : skill.skillId
     const isCurrent = captureCatalog()
     try {
       const source = skill.canEditDefinition === false ? null : await api.getSkillSource(skill.skillId)
@@ -158,9 +151,13 @@ export function useSkillSettings(options: SettingsOptions) {
       } else {
         skillEditorMode.value = 'markdown'
       }
+      // 表单模式会规范化 frontmatter，比较回填后的编辑值，避免仅改状态时重写原始文件。
+      initialContent = editorContent()
       showSkillTextEditor.value = true
     } catch (error) {
       if (request === editorRequest && isCurrent()) options.notifyError(error)
+    } finally {
+      if (request === editorRequest) loadingSkillId.value = ''
     }
   }
 
@@ -219,9 +216,16 @@ export function useSkillSettings(options: SettingsOptions) {
         if (!isCurrent()) return
         upsert(updated)
         ElMessage.success('Skill 可用范围已保存')
+      } else if (previous && skillEditorStatus.value !== (previous.status ?? 2)
+        && editorContent() === initialContent
+        && (previous.agentIds?.length ?? 0) === skillAgentIds.value.length
+        && skillAgentIds.value.every(id => previous.agentIds?.includes(id))) {
+        const updated = await api.setSkillStatus(previous.skillId, skillEditorStatus.value, previous.currentVersion || '1')
+        if (!isCurrent()) return
+        upsert(updated)
+        ElMessage.success('Skill 发布状态已保存')
       } else {
-        if (skillEditorMode.value === 'form') skillMarkdownDraft.value = currentSkillMarkdown()
-        const markdown = skillMarkdownDraft.value
+        const markdown = editorContent()
         const frontmatter = parseSkillMarkdown(markdown)
         if (!frontmatter) throw new Error('Skill Markdown 必须以 YAML frontmatter 开始，并包含 name 与 description')
         if (previous) {
@@ -243,10 +247,10 @@ export function useSkillSettings(options: SettingsOptions) {
   }
 
   return {
-    skillCatalog, loadSkillCatalog, resetSkillCatalog,
-    agents: options.agents, skillAgentIds, changingSkillStatus, setSkillStatus,
+    skillCatalog, loadingSkills: catalog.loading, loadSkillCatalog, resetSkillCatalog,
+    agents: options.agents, skillAgentIds,
     editingSkill, skillBindingsOnly, skillEditorStatus, showSkillTextEditor, skillMarkdownDraft, skillEditorMode,
     skillEditorName, skillEditorDescription, skillEditorInstructions, openSkillTextEditor, switchSkillEditorMode,
-    editSkill, uploadingSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill,
+    editSkill, loadingSkillId, uploadingSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill,
   }
 }

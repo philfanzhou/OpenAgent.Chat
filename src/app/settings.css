@@ -90,6 +90,11 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
 .catalog-icon { flex-shrink: 0; display: grid; place-items: center; border-radius: 7px; border: none; color: var(--text-muted); background: transparent; width: 32px; height: 32px; cursor: pointer; }
 .catalog-icon:hover { background: var(--bg-hover); color: var(--text); }
 .catalog-filters .catalog-icon { margin-left: auto; border: 1px solid var(--border); }
+.catalog-filters .catalog-icon:disabled { color: var(--accent-hover); cursor: wait; }
+@media (prefers-reduced-motion: no-preference) {
+  .catalog-filters .catalog-icon:disabled svg { animation: catalog-refresh 1s linear infinite; }
+}
+@keyframes catalog-refresh { to { transform: rotate(360deg); } }
 .catalog-grid { border: 1px solid var(--border); overflow: hidden; border-radius: 12px; }
 .catalog-row {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(126px, 27%) 152px;

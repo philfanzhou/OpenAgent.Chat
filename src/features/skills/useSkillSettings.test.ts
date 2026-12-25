@@ -40,34 +40,48 @@ describe('Skill publishing', () => {
     expect(state.skillCatalog.value[0].currentVersion).toBe('1')
   })
 
-  it('changes ZIP status without reading source and uses server versions including legacy defaults', async () => {
+  it.each([
+    ['reports.zip', markdown.replace('name: reports', 'name: "reports"'), undefined, '1'],
+    ['reports.md', markdown.replace('description: Reports', 'description: Reports\nmetadata:\n  version: 1.2.3'), '7', '7'],
+  ])('saves only the changed status for %s through the editor', async (packageFileName, source, version, expectedVersion) => {
     const { state, fetch } = settings()
-    state.skillCatalog.value = [skill]
-    await state.setSkillStatus(skill, 2)
-    expect(fetch).not.toHaveBeenCalled()
-    const saved = { ...skill, status: 0, currentVersion: '8' }
-    fetch.mockResolvedValueOnce(Response.json(saved))
-    await Promise.all([state.setSkillStatus(skill, 0), state.setSkillStatus(skill, 1)])
-    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/skills/reports/status', expect.objectContaining({
-      method: 'PUT', body: JSON.stringify({ status: 0, currentVersion: '1' }),
+    const item = { ...skill, packageFileName }
+    state.skillCatalog.value = [item]
+    const saved = { ...item, status: 0, currentVersion: '8' }
+    fetch.mockResolvedValueOnce(Response.json({ markdown: source, currentVersion: version, agentIds: ['support'] }))
+      .mockResolvedValueOnce(Response.json(saved))
+    await state.editSkill(item)
+    expect(state.skillEditorStatus.value).toBe(2)
+    state.skillEditorStatus.value = 0
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(state.skillCatalog.value).toEqual([item])
+    await Promise.all([state.saveTextSkill(), state.saveTextSkill()])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenLastCalledWith('/api/v1/admin/skills/reports/status', expect.objectContaining({
+      method: 'PUT', body: JSON.stringify({ status: 0, currentVersion: expectedVersion }),
     }))
     expect(state.skillCatalog.value).toEqual([saved])
-    expect(state.changingSkillStatus.value.size).toBe(0)
+    expect(state.showSkillTextEditor.value).toBe(false)
   })
 
-  it('saves source, status and bindings from the same snapshot in one update', async () => {
+  it.each(['scope', 'content'])('saves status and changed %s from the same snapshot in one update', async change => {
     const { state, fetch } = settings()
     const source = { markdown, currentVersion: '4', status: 0, agentIds: ['support'] }
-    const saved = { ...skill, currentVersion: '5', status: 1, agentIds: ['support'] }
+    const agentIds = change === 'scope' ? ['support', 'office'] : source.agentIds
+    const saved = { ...skill, currentVersion: '5', status: 1, agentIds }
     fetch.mockResolvedValueOnce(Response.json(source)).mockResolvedValueOnce(Response.json(saved))
     await state.editSkill({ ...skill, currentVersion: '2', status: 2, agentIds: ['other'] })
     expect(state.skillEditorStatus.value).toBe(0)
     state.skillEditorStatus.value = 1
+    state.skillAgentIds.value = [...agentIds]
+    if (change === 'content') state.skillEditorInstructions.value = 'Changed'
     await state.saveTextSkill()
     expect(fetch).toHaveBeenCalledTimes(2)
     const [url, init] = fetch.mock.calls[1]
     expect([url, init?.method]).toEqual(['/api/v1/admin/skills/reports/source', 'PUT'])
-    expect(JSON.parse(String(init?.body))).toEqual({ ...source, status: 1 })
+    expect(JSON.parse(String(init?.body))).toEqual({
+      ...source, status: 1, agentIds, markdown: change === 'content' ? markdown.replace('Body', 'Changed') : markdown,
+    })
     expect(state.skillCatalog.value).toEqual([saved])
     expect(state.showSkillTextEditor.value).toBe(false)
   })
@@ -76,8 +90,6 @@ describe('Skill publishing', () => {
     const { state, notifyError, fetch } = settings()
     state.skillCatalog.value = [skill]
     fetch.mockImplementation(async () => Response.json({ detail: 'refresh' }, { status: 409 }))
-    await state.setSkillStatus(skill, 1)
-    expect(state.changingSkillStatus.value.size).toBe(0)
     vi.spyOn(api, 'getSkillSource').mockResolvedValueOnce({ markdown })
     await state.editSkill(skill)
     state.skillEditorStatus.value = 0
@@ -85,17 +97,17 @@ describe('Skill publishing', () => {
     expect(state.skillCatalog.value).toEqual([skill])
     expect(state.showSkillTextEditor.value).toBe(true)
     expect(state.skillEditorStatus.value).toBe(0)
-    expect(notifyError).toHaveBeenCalledTimes(2)
+    expect(notifyError).toHaveBeenCalledOnce()
     expect(notifyError).toHaveBeenCalledWith(expect.objectContaining({ status: 409 }))
   })
 
   it('permits only visible binding updates with partial access', async () => {
     const { state, notifyError, fetch } = settings()
     const limited = { ...skill, canEditDefinition: false, agentIds: ['support'], currentVersion: '3' }
-    await state.setSkillStatus(limited, 1)
     await state.deleteSkillCatalog(limited)
     await state.editSkill(limited)
     expect(state.skillBindingsOnly.value).toBe(true)
+    state.skillEditorStatus.value = 0
     state.skillAgentIds.value = []
     await state.saveTextSkill()
     expect(notifyError).toHaveBeenCalledOnce()
@@ -110,15 +122,43 @@ describe('Skill publishing', () => {
     expect(state.skillCatalog.value).toEqual([saved])
   })
 
+  it('tracks the current catalog and source requests independently', async () => {
+    const { state, notifyError } = settings()
+    vi.spyOn(api, 'listSkills').mockResolvedValue([skill])
+    let finish!: () => void
+    const gate = new Promise<void>(resolve => { finish = resolve })
+    vi.spyOn(api, 'getSkillSource').mockResolvedValueOnce({ markdown }).mockImplementationOnce(async () => {
+      await gate
+      throw new Error('offline')
+    })
+    const catalog = state.loadSkillCatalog()
+    expect(state.loadingSkills.value).toBe(true)
+    await catalog
+    expect(state.loadingSkills.value).toBe(false)
+    const first = state.editSkill(skill)
+    expect(state.loadingSkillId.value).toBe('reports')
+    const second = state.editSkill({ ...skill, skillId: 'other' })
+    await first
+    expect(state.loadingSkillId.value).toBe('other')
+    finish()
+    await second
+    expect(state.showSkillTextEditor.value).toBe(false)
+    expect(state.loadingSkillId.value).toBe('')
+    expect(notifyError).toHaveBeenCalledOnce()
+  })
+
   it('ignores stale results after a catalog reset', async () => {
     const { state, notifyError } = settings()
     vi.spyOn(api, 'setSkillStatus').mockResolvedValue({ ...skill, status: 1 })
     vi.spyOn(api, 'getSkillSource').mockResolvedValue({ markdown })
-    const pending = Promise.all([state.setSkillStatus(skill, 1), state.editSkill(skill)])
+    await state.editSkill(skill)
+    state.skillEditorStatus.value = 1
+    const pending = Promise.all([state.saveTextSkill(), state.editSkill(skill)])
     state.resetSkillCatalog()
     await pending
     expect(state.skillCatalog.value).toEqual([])
     expect(state.showSkillTextEditor.value).toBe(false)
+    expect(state.loadingSkillId.value).toBe('')
     expect(notifyError).not.toHaveBeenCalled()
   })
 })

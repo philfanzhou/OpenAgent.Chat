@@ -8,7 +8,7 @@ import type { useSkillSettings } from './useSkillSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useSkillSettings> }>()
 const { agents, skillAgentIds, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkill, skillBindingsOnly, skillEditorStatus, switchSkillEditorMode, saveTextSkill } = props.context
-const title = computed(() => skillBindingsOnly.value ? `调整 Skill 可用范围 · ${editingSkill.value?.skillId}` : editingSkill.value ? '编辑 Markdown Skill' : '新增 Markdown Skill')
+const title = computed(() => skillBindingsOnly.value ? `调整 Skill 可用范围 · ${editingSkill.value?.skillId}` : editingSkill.value ? `编辑 Skill · ${editingSkill.value.skillId}` : '新增 Markdown Skill')
 const guard = useEditorGuard(showSkillTextEditor, () => [skillAgentIds.value, skillEditorStatus.value, skillMarkdownDraft.value, skillEditorName.value, skillEditorDescription.value, skillEditorInstructions.value])
 </script>
 

@@ -7,14 +7,14 @@ import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import type { useSkillSettings } from './useSkillSettings'
 
 const props = defineProps<{ active: boolean; context: ReturnType<typeof useSkillSettings> }>()
-const { skillCatalog, agents, uploadingSkill, loadSkillCatalog, openSkillTextEditor, editSkill, uploadSkillPackage, deleteSkillCatalog, changingSkillStatus, setSkillStatus } = props.context
+const { skillCatalog, loadingSkills, agents, uploadingSkill, loadSkillCatalog, openSkillTextEditor, editSkill, loadingSkillId, uploadSkillPackage, deleteSkillCatalog } = props.context
 const statusOptions = Object.fromEntries(publishStatuses.entries())
 const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
 </script>
 <template>
   <input ref="packageInput" type="file" hidden accept=".zip,.md" @change="uploadSkillPackage" />
-  <ResourceCatalog kind="Skill" :items="active ? skillCatalog : []" :item-key="item => item.skillId" @refresh="loadSkillCatalog"
-    summary="可直接调整发布状态。状态仅标记进度，不影响 Agent 调用。"
+  <ResourceCatalog kind="Skill" :loading="active && loadingSkills" :items="active ? skillCatalog : []" :item-key="item => item.skillId" @refresh="loadSkillCatalog"
+    summary="在编辑窗口调整发布状态。状态仅标记进度，不影响 Agent 调用。"
     placeholder="搜索名称、ID、用途或文件名" :search="item => [item.name, item.skillId, item.description, item.packageFileName, item.source, item.packageFormat]"
     :filters="[
       { label: '文件类型', options: { zip: 'ZIP', md: 'Markdown' }, value: item => item.packageFileName?.split('.').pop()?.toLowerCase() || '' },
@@ -37,17 +37,13 @@ const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
         <small :title="[item.source, item.packageFormat].filter(Boolean).join(' · ')">{{ item.resourceCount ?? 0 }} 个资源<span v-if="item.enabled === false" class="catalog-warning"> · 已停用</span></small>
       </div>
       <div class="catalog-source" :title="item.canEditDefinition === false ? '仅可调整有权限管理的 Agent 的可用范围' : undefined">
-        <el-select size="small" :aria-label="item.skillId + ' 发布状态'" :model-value="item.status ?? 2"
-          :disabled="item.canEditDefinition === false || changingSkillStatus.has(item.skillId)"
-          @change="setSkillStatus(item, $event)">
-          <el-option v-for="(label, value) in publishStatuses" :key="value" :label="label" :value="value" />
-        </el-select>
+        <span>{{ publishStatuses[item.status ?? 2] || '未知' }}</span>
         <small class="catalog-model">版本 {{ item.currentVersion || '1' }}</small>
       </div>
       <span class="catalog-model" :title="describeResourceOwners(item, agents)">{{ describeResourceOwners(item, agents) }}</span>
       <div class="catalog-actions">
-        <el-button link :disabled="changingSkillStatus.has(item.skillId)" @click="editSkill(item)">{{ item.canEditDefinition === false ? '调整范围' : '编辑' }}</el-button>
-        <button v-if="item.canEditDefinition !== false" type="button" class="catalog-icon" aria-label="删除 Skill" title="删除 Skill" :disabled="changingSkillStatus.has(item.skillId)" @click="deleteSkillCatalog(item)"><WorkspaceIcon name="trash" /></button>
+        <el-button link :loading="loadingSkillId === item.skillId" @click="editSkill(item)">{{ item.canEditDefinition === false ? '调整范围' : '编辑' }}</el-button>
+        <button v-if="item.canEditDefinition !== false" type="button" class="catalog-icon" aria-label="删除 Skill" title="删除 Skill" :disabled="loadingSkillId === item.skillId" @click="deleteSkillCatalog(item)"><WorkspaceIcon name="trash" /></button>
       </div>
     </template>
   </ResourceCatalog>

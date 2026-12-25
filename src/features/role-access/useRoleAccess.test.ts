@@ -60,7 +60,12 @@ describe('useRoleAccess', () => {
     stubUsers([signedIn('alice', finance.id), pending('dave', finance.id)])
     const state = useRoleAccess(options)
 
-    await state.load()
+    const pendingLoad = state.load()
+    expect(state.loadingConfiguration.value).toBe(true)
+    expect(state.loadingUsers.value).toBe(true)
+    await pendingLoad
+    expect(state.loadingConfiguration.value).toBe(false)
+    expect(state.loadingUsers.value).toBe(false)
 
     expect(roleAccessApi.listUsers).toHaveBeenCalledWith({ search: '' }, 0)
     expect(state.chips.value).toEqual([

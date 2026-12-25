@@ -1,9 +1,11 @@
 <script setup lang="ts" generic="T">
 import { computed, ref } from 'vue'
 import WorkspaceIcon from './WorkspaceIcon.vue'
+import CatalogGrid from './CatalogGrid.vue'
 
 const props = defineProps<{
   kind: 'MCP' | 'Skill' | 'RAG'
+  loading: boolean
   summary: string
   items: T[]
   itemKey: (item: T) => string
@@ -30,7 +32,7 @@ function clear() {
 <template>
   <section class="settings-section catalog">
     <header>
-      <div><h3>{{ kind }} 配置 <small aria-live="polite">{{ filtered ? rows.length + ' / ' : '' }}{{ items.length }}</small></h3>
+      <div><h3>{{ kind }} 配置 <small v-if="!loading" aria-live="polite">{{ filtered ? rows.length + ' / ' : '' }}{{ items.length }}</small></h3>
         <p>{{ summary }}</p>
       </div>
       <div class="catalog-actions"><slot name="create" /></div>
@@ -42,10 +44,10 @@ function clear() {
         <el-option v-for="(label, value) in filter.options" :key="value" :value="value" :label="label" />
       </el-select>
       <el-button v-if="filtered" link @click="clear">清除筛选</el-button>
-      <button type="button" class="catalog-icon" title="刷新列表" aria-label="刷新列表" @click="$emit('refresh')"><WorkspaceIcon name="retry" /></button>
+      <button type="button" class="catalog-icon" title="刷新列表" aria-label="刷新列表" :disabled="loading" @click="$emit('refresh')"><WorkspaceIcon name="retry" /></button>
     </div>
-    <div class="catalog-grid" :class="kind.toLowerCase() + '-overview'">
-      <div class="catalog-row catalog-head"><slot name="columns" /></div>
+    <CatalogGrid :kind="kind" :loading="loading">
+      <template #columns><slot name="columns" /></template>
       <div v-for="item in rows" :key="itemKey(item)" class="catalog-row">
         <slot :item="item" />
       </div>
@@ -53,6 +55,6 @@ function clear() {
         <strong>{{ items.length ? '没有匹配的 ' + kind : '尚未添加 ' + kind }}</strong>
         <span v-if="items.length">可清除筛选，或尝试其他关键词。</span>
       </div>
-    </div>
+    </CatalogGrid>
   </section>
 </template>

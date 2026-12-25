@@ -116,7 +116,9 @@ describe('settings composition', () => {
       .mockResolvedValueOnce([])
 
     const slow = Promise.all([state.loadSkillCatalog(), state.loadMcpProfiles()])
+    expect([state.loadingSkills.value, state.loadingMcp.value]).toEqual([true, true])
     const current = await Promise.all([state.loadSkillCatalog(), state.loadMcpProfiles()])
+    expect([state.loadingSkills.value, state.loadingMcp.value]).toEqual([false, false])
     release()
     await slow
 
@@ -143,7 +145,9 @@ describe('settings composition', () => {
       .mockResolvedValueOnce(agentConfig('agent-2', 'Fast'))
 
     const slow = state.loadConfig('agent-1')
+    expect(state.loadingAgentId.value).toBe('agent-1')
     await state.loadConfig('agent-2')
+    expect(state.loadingAgentId.value).toBe('')
     releaseSlow()
     await slow
 
@@ -445,7 +449,9 @@ describe('settings composition', () => {
     vi.spyOn(agentsApi, 'getAgentConfig').mockResolvedValue(agentConfig())
 
     const editing = state.editAgent('agent-1')
+    expect(state.loadingAgentId.value).toBe('agent-1')
     state.resetSettings()
+    expect(state.loadingAgentId.value).toBe('')
     await editing
 
     expect(state.config.value).toBeNull()

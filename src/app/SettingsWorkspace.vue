@@ -3,6 +3,7 @@ import { api as agentsApi } from '../features/agents/api'
 import { api as authApi } from '../features/auth/api'
 import { api as conversationsApi } from '../features/conversations/api'
 import WorkspaceIcon from '../shared/WorkspaceIcon.vue'
+import CatalogGrid from '../shared/CatalogGrid.vue'
 import { computed, ref } from 'vue'
 import AgentEditor from '../features/agents/AgentEditor.vue'
 import { publishStatuses } from '../shared/publishStatus'
@@ -22,7 +23,7 @@ import AgentResources from './AgentResources.vue'
 import './settings.css'
 defineEmits<{ back: [] }>()
 const props = defineProps<{ context: SettingsWorkspaceContext }>()
-const { endpoint, statusText, authSession, currentUser, agents, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, config, showAgentEditor, isNewAgent, llmProfiles, refreshAgents, editAgent, createAgent, saveConfig, handleSettingsTabChange } = props.context
+const { endpoint, statusText, authSession, currentUser, agents, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, loadingAgentId, config, showAgentEditor, isNewAgent, llmProfiles, refreshAgents, editAgent, createAgent, saveConfig, handleSettingsTabChange } = props.context
 const { pending, selectedCount, reset, adding, unavailable } = props.context.selection
 const healthOwner = computed(() => JSON.stringify([endpoint, currentUser.value?.tenantId, currentUser.value?.userId]))
 const agentQuery = ref('')
@@ -104,7 +105,7 @@ function modelName(id?: string | null) {
             <template #label><WorkspaceIcon name="agent" />Agent 配置</template>
             <section class="settings-section catalog">
               <header>
-                <div><h3>Agent 配置 <small>{{ agents.length }}</small></h3><p>管理助手的默认模型、指令和可用工具。</p></div>
+                <div><h3>Agent 配置 <small v-if="!refreshingAgents">{{ agents.length }}</small></h3><p>管理助手的默认模型、指令和可用工具。</p></div>
                 <el-button type="primary" @click="createAgent">＋ 新建 Agent</el-button>
               </header>
               <div class="catalog-filters">
@@ -120,8 +121,8 @@ function modelName(id?: string | null) {
                 </el-select>
                 <button class="catalog-icon" title="刷新列表" aria-label="刷新列表" :disabled="refreshingAgents" @click="refreshAgents()"><WorkspaceIcon name="retry" /></button>
               </div>
-              <div class="catalog-grid agent-overview">
-                <div class="catalog-row catalog-head"><span>名称 / Agent ID</span><span>能力描述</span><span>发布状态</span><span>版本</span><span>默认模型</span><span>操作</span></div>
+              <CatalogGrid kind="Agent" :loading="refreshingAgents">
+                <template #columns><span>名称 / Agent ID</span><span>能力描述</span><span>发布状态</span><span>版本</span><span>默认模型</span><span>操作</span></template>
                 <div v-for="agent in agentRows" :key="agent.agentId" class="catalog-row">
                   <div class="catalog-name">
                     <i><WorkspaceIcon name="agent" /></i>
@@ -134,10 +135,10 @@ function modelName(id?: string | null) {
                   <span class="catalog-model">{{ agent.currentVersion || '—' }}</span>
                   <span v-if="!agent.defaultLlmProfileId && agent.hasEmbeddedModel">内嵌模型</span>
                   <span v-else class="catalog-model" :title="modelName(agent.defaultLlmProfileId)">{{ modelName(agent.defaultLlmProfileId) }}</span>
-                  <div class="catalog-actions"><el-button link @click="editAgent(agent.agentId)">编辑配置</el-button></div>
+                  <div class="catalog-actions"><el-button link :loading="loadingAgentId === agent.agentId" @click="editAgent(agent.agentId)">编辑配置</el-button></div>
                 </div>
                 <div v-if="!agentRows.length" class="catalog-empty">{{ agents.length ? '没有匹配的 Agent' : '暂无可用 Agent' }}</div>
-              </div>
+              </CatalogGrid>
             </section>
           </el-tab-pane>
           <el-tab-pane label="RAG 配置" name="rag">

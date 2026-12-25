@@ -114,7 +114,7 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   return {
-    agents: options.agents, testingRag, showRagEditor, ragDraft, allRagInstances,
+    agents: options.agents, loadingRag: catalog.loading, testingRag, showRagEditor, ragDraft, allRagInstances,
     selectedRagIndex, ragResult, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances, resetRagCatalog: catalog.reset, saveRag, testRag,
   }
 }

@@ -45,6 +45,18 @@ try {
   ].map(item => ({ selectionKey: 'key-' + item.id, agentId: item.id === 'handbook' ? '' : 'support',
     sourceVersion: item.id === 'handbook' ? null : '4', instance: { ...item, apiEndpoint: 'https://kb.example.com/' + item.id } }))
   const resourceReads = new Map()
+  const delayedReads = new Map()
+  async function duringLoad(path, start, check) {
+    let release
+    delayedReads.set(path, new Promise(resolve => { release = resolve }))
+    try {
+      await start()
+      await check()
+    } finally {
+      delayedReads.delete(path)
+      release()
+    }
+  }
   let config = {
     instructions: '', skills: { instances: [], enabledSkills: [], selectedSkillIds: ['order-status'] },
     mcp: { servers: [], selectedServerIds: ['order-lookup'] },
@@ -78,6 +90,7 @@ try {
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (!/^\/(api|auth)\//.test(path)) return route.continue()
+    if (request.method() === 'GET' && delayedReads.has(path)) await delayedReads.get(path)
     if (request.method() !== 'GET') writes.push(path)
     if (path === '/api/v1/agent/chat/stream') {
       assert.equal(request.postDataJSON().context.agentId, 'analysis')
@@ -133,7 +146,7 @@ try {
     }
     const responses = {
       '/auth/session': { mode: 'Basic', authenticated: true, csrf: 'fixture' },
-      '/api/v1/agent/me': { tenantId: 'demo', userId: 'demo-user', username: '演示用户', isAuthenticated: true, canManageSettings: admin },
+      '/api/v1/agent/me': { tenantId: 'demo', userId: 'demo-user', username: '演示用户', isAuthenticated: true, canManageSettings: admin, canManageAgentRoles: admin },
       '/api/v1/agent/agents': agents,
       '/api/v1/agent/models': { models: [{ id: 'default', name: '通用模型', modelId: 'general' }] },
       '/api/v1/agent/conversation-directory': { items: [{ ...record, messages: [], turns: [] }] },
@@ -144,9 +157,14 @@ try {
       '/api/v1/agent/files/catalog': { items: [] },
       '/api/v1/admin/mcp': mcp,
       '/api/v1/admin/skills': skills,
+      '/api/v1/admin/skills/weekly-report/source': { ...skills[0],
+        markdown: '---\nname: weekly-report\ndescription: Weekly sales report\n---\n\nSummarize the sales data.' },
       '/api/v1/admin/rag/instances': rag,
       '/api/v1/admin/llm': [{ id: 'default', name: '通用模型', modelId: 'general', contextTokens: 128000 }],
       '/api/v1/admin/agents/support': { ...agents[1], config },
+      '/api/v1/admin/role-access/configuration': { roles: [], agents, policies: [] },
+      '/api/v1/admin/role-access/users': { users: [], hasMore: false },
+      '/api/v1/admin/role-access/users/summary': { total: 0, unassigned: 0, pending: 0, roles: [] },
     }
     if (!admin && path.startsWith('/api/v1/admin/')) errors.push(path)
     return route.fulfill({ json: responses[path] ?? [] })
@@ -158,6 +176,16 @@ try {
     await page.screenshot({ path: process.env.SCREEN_DIR + '/' + name + '.png', animations: 'disabled' })
   }
   const button = name => page.getByRole('button', { name, exact: true })
+  async function checkCatalogLoading(kind, captureFirst = false) {
+    const panel = page.locator('.el-tab-pane:visible')
+    const grid = panel.locator('.catalog-grid[aria-busy="true"]')
+    await grid.getByRole('status', { name: '正在加载 ' + kind }).waitFor()
+    assert.equal(await grid.locator('.catalog-empty').count(), 0)
+    assert.equal(await grid.locator('.catalog-actions').count(), 0)
+    assert.ok(await button('刷新列表').isDisabled())
+    assert.ok(await grid.locator('.skeleton-row').count() > 0)
+    if (captureFirst) await capture('skill-loading')
+  }
   await page.goto(base)
   await page.getByText(record.title, { exact: true }).first().click()
   await page.locator('[data-message-id="m1"]').waitFor()
@@ -191,8 +219,29 @@ try {
   }
   await page.locator('textarea').first().fill('下周跟进')
   await page.locator('.identity-button').click()
+  if (!process.env.TEST_DIST) {
+    const busyTable = page.locator('.el-tab-pane:visible .el-table[aria-busy="true"]:visible')
+    for (const [name, path, label] of [
+      ['运行时配置', '/api/v1/admin/runtimes', '运行时配置'],
+      ['模型配置', '/api/v1/admin/llm', '模型配置'],
+      ['角色配置', '/api/v1/admin/role-access/configuration', '用户和角色'],
+    ]) {
+      await duringLoad(path, () => page.getByRole('tab', { name }).click(), async () => {
+        await busyTable.getByText('正在加载' + label + '…').waitFor()
+        assert.ok(await button('刷新').isDisabled())
+        if (name === '角色配置') {
+          await button('Agent 访问范围').click()
+          await busyTable.getByText('正在加载 Agent 访问范围…').waitFor()
+        }
+      })
+      await busyTable.waitFor({ state: 'hidden' })
+    }
+  }
   for (const [kind, name] of [['MCP', 'order-lookup'], ['Skill', 'order-status'], ['RAG', '员工手册']]) {
-    await page.getByRole('tab', { name: kind + ' 配置' }).click()
+    const open = () => page.getByRole('tab', { name: kind + ' 配置' }).click()
+    const path = { MCP: '/api/v1/admin/mcp', Skill: '/api/v1/admin/skills', RAG: '/api/v1/admin/rag/instances' }[kind]
+    if (process.env.TEST_DIST) await open()
+    else await duringLoad(path, open, () => checkCatalogLoading(kind, kind === 'Skill'))
     await page.getByText(name, { exact: true }).first().waitFor()
     await capture(kind.toLowerCase())
     if (process.env.TEST_DIST) continue
@@ -222,13 +271,29 @@ try {
     if (kind === 'Skill') {
       const row = panel.locator('.catalog-row:not(.catalog-head)')
       await row.getByText('版本 2', { exact: true }).waitFor()
+      await row.getByText('待审核', { exact: true }).waitFor()
       assert.equal(await row.getByRole('switch').count(), 0)
+      assert.equal(await row.getByRole('combobox').count(), 0)
+      await duringLoad(path, () => button('刷新列表').click(), () => checkCatalogLoading(kind))
+      await row.getByText('待审核', { exact: true }).waitFor()
+      assert.equal(await row.count(), 1)
     }
     await button('清除筛选').click()
     if (kind === 'Skill') {
       await page.getByRole('option', { name: '待审核', exact: true }).waitFor({ state: 'hidden' })
-      await panel.locator('.catalog-row').filter({ hasText: 'weekly-report' }).locator('.el-select').click()
-      await page.getByRole('option', { name: '待审核', exact: true }).click()
+      const weekly = panel.locator('.catalog-row').filter({ hasText: 'weekly-report' })
+      await weekly.getByText('已发布', { exact: true }).waitFor()
+      assert.equal(await panel.locator('.catalog-grid .el-select').count(), 0)
+      const beforeStatus = writes.length
+      await duringLoad('/api/v1/admin/skills/weekly-report/source',
+        () => weekly.getByRole('button', { name: '编辑' }).click(),
+        () => weekly.locator('button.is-loading').waitFor())
+      await page.getByText('编辑 Skill · weekly-report').waitFor()
+      await page.locator('.skill-status .el-radio-button').filter({ hasText: '待审核' }).click()
+      await capture('skill-edit-status')
+      assert.equal(writes.length, beforeStatus)
+      await button('校验并保存 Skill').click()
+      await weekly.getByText('待审核', { exact: true }).waitFor()
       await panel.getByText('版本 8', { exact: true }).waitFor()
       await button('＋ 编写 Skill').click()
       await page.locator('.skill-version').filter({ hasText: '首次保存后生成版本 1' }).waitFor()
@@ -237,7 +302,9 @@ try {
       await button('取消').click()
     }
   }
-  await page.getByRole('tab', { name: 'Agent 配置' }).click()
+  const openAgents = () => page.getByRole('tab', { name: 'Agent 配置' }).click()
+  if (process.env.TEST_DIST) await openAgents()
+  else await duringLoad('/api/v1/agent/agents', openAgents, () => checkCatalogLoading('Agent'))
   await page.locator('.agent-overview .catalog-actions').last().waitFor()
   await capture('agents')
   if (!process.env.TEST_DIST) {
@@ -254,7 +321,8 @@ try {
         status: 2, currentVersion: String(i + 1), agentIds: i === 998 ? ['office'] : i % 2 ? [] : ['office', 'support'] }
     }))
     const support = page.locator('.agent-overview .catalog-row').filter({ hasText: '客户服务' })
-    await support.getByText('编辑配置').click()
+    await duringLoad('/api/v1/admin/agents/support', () => support.getByText('编辑配置').click(),
+      () => support.locator('button.is-loading').waitFor())
     await page.locator('.agent-editor').waitFor()
     await capture('editor')
     await button('资源选用').click()
