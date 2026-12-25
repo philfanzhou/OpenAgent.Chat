@@ -2,7 +2,7 @@ import { ref, type Ref } from 'vue'
 import { ApiError, AUTH_FAILURE_EVENT, setSessionContext } from '../../shared/api/http'
 import { HEALTH_CHECK_CACHE_KEY, browserStorage, tabStorage } from '../../shared/sessionStorageKeys'
 import { api } from './api'
-import { LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from './auth'
+import { FORBIDDEN_HASH, LOGIN_HASH, sanitizeReturnHash, WORKSPACE_HASH } from './auth'
 import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
 
 export interface AuthenticationOptions {
@@ -178,7 +178,12 @@ export function useAuthentication(options: AuthenticationOptions) {
         showLogin()
       }
     } catch (error) {
-      if (error instanceof ApiError && [401, 403].includes(error.status) && authSession.value) return
+      if (error instanceof ApiError && [401, 403].includes(error.status) && authSession.value) {
+        // A host may probe directly before the global authentication listener is mounted.
+        if (!recovering && authView.value !== 'login' && authView.value !== 'forbidden')
+          showLogin('无法确认登录身份，请重新登录。')
+        return
+      }
       authSession.value = null
       showLogin()
       authError.value = '无法恢复登录状态，请检查服务后重试。'
@@ -235,7 +240,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       else void recover()
     } else if (status === 403 && authView.value !== 'login') {
       authView.value = 'forbidden'
-      replaceHash('#/forbidden')
+      replaceHash(FORBIDDEN_HASH)
     }
   }
 

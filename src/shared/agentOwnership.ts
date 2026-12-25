@@ -1,5 +1,11 @@
 import type { AgentOwnershipFields, AgentSummary } from './contracts/types'
 
+/** Omit untouched bindings on edits so the server keeps the latest owners. */
+export function sameOwners(initial: readonly string[], current?: string[] | null): boolean {
+  const owners = [...(current ?? [])].sort()
+  return initial.length === owners.length && [...initial].sort().every((id, index) => id === owners[index])
+}
+
 export function isGenericResource(resource: AgentOwnershipFields): boolean {
   return !resource.agentIds?.length
 }

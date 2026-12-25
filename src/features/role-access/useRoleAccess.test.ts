@@ -157,6 +157,16 @@ describe('useRoleAccess', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('已把 alice 的角色设为「财务」')
   })
 
+  it('distinguishes the last administrator from stale role data', async () => {
+    stubUsers([signedIn('alice', null, 3)])
+    vi.mocked(roleAccessApi.setUserRole).mockRejectedValue(new ApiError('last', 409, 'LastAdministrator'))
+    const state = useRoleAccess(options)
+    await state.loadUsers()
+    await state.changeRole(state.users.value[0], finance.id)
+    expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('至少保留一名管理员'))
+    expect(roleAccessApi.listUsers).toHaveBeenCalledOnce()
+  })
+
   it('leaves the role unchanged and reloads the list when someone else changed it first', async () => {
     stubUsers([signedIn('alice', null, 3)])
     vi.mocked(roleAccessApi.setUserRole).mockRejectedValue(new ApiError('conflict', 409))

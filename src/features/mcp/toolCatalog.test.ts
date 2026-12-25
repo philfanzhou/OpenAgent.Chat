@@ -7,7 +7,7 @@ vi.mock('../../shared/api/http', () => ({
 }))
 const send = vi.mocked(request)
 const tool = { name: 'lookup', inputSchema: null, enabled: true, supported: true }
-const catalog = { serverId: 'a', tools: [tool], agents: [{ agentId: 'agent' }] }
+const catalog = { serverId: 'a', revision: 'v1', tools: [tool], agents: [{ agentId: 'agent' }] }
 
 describe('MCP tool catalog and trials', () => {
   beforeEach(() => { send.mockReset() })
@@ -56,6 +56,7 @@ describe('MCP tool catalog and trials', () => {
     send.mockResolvedValueOnce({ approvalId: '1' }).mockResolvedValueOnce({ success: true })
     await state.test(tool, '{}', confirm)
     expect(confirm).toHaveBeenCalledOnce()
+    for (const [, init] of send.mock.calls.slice(1)) expect(init?.body).toMatchObject({ revision: 'v1' })
     expect(send.mock.calls.map(([path, init]) => [path, init?.method ?? 'GET'])).toEqual([
       ['/api/v1/admin/mcp/a/tools', 'GET'],
       ['/api/v1/admin/mcp/a/tools/test', 'POST'],

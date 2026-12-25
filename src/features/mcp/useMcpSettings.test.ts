@@ -149,6 +149,20 @@ describe('useMcpSettings server names', () => {
 describe('useMcpSettings ownership', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('keeps a stale draft when the list refreshes with a same-name replacement', async () => {
+    const state = useMcpSettings(options)
+    const profile: McpServerConfig = { name: 'tools', url: 'https://example.test', type: 'Http', revision: 'first' }
+    state.mcpServers.value = [profile]
+    state.editMcp(profile)
+    state.mcpDraft.value.url = 'https://draft.test'
+    state.mcpServers.value = [{ ...profile, revision: 'second' }]
+    await state.saveMcp()
+    expect(api.saveMcpProfile).not.toHaveBeenCalled()
+    expect(state.showMcpEditor.value).toBe(true)
+    expect(state.mcpDraft.value).toMatchObject({ revision: 'first', url: 'https://draft.test' })
+  })
+
+
   it('filters the Agent catalog and preserves other bindings returned by older servers', async () => {
     const server: McpServerConfig = { name: 'other', url: 'https://example.test', type: 'Http', agentIds: ['agent-2'] }
     const generic = { ...server, name: 'generic', agentIds: [] }
@@ -200,7 +214,7 @@ describe('useMcpSettings ownership', () => {
   })
 
   it('sends only visible bindings on partial access and blocks global clear and delete', async () => {
-    const server: McpServerConfig = { name: 'shared', url: 'https://example.test', type: 'Http', agentIds: ['agent-1'], canEditDefinition: false }
+    const server: McpServerConfig = { name: 'shared', revision: 'shared-version', url: 'https://example.test', type: 'Http', agentIds: ['agent-1'], canEditDefinition: false }
     const state = useMcpSettings(options)
     state.mcpServers.value = [server]
     state.editMcp(server)
@@ -213,14 +227,14 @@ describe('useMcpSettings ownership', () => {
     state.mcpDraft.value.url = 'https://changed.test'
     vi.mocked(api.setMcpAgents).mockResolvedValueOnce({ ...server, agentIds: ['agent-2', 'agent-3'] })
     await state.saveMcp()
-    expect(api.setMcpAgents).toHaveBeenCalledWith('shared', ['agent-2', 'agent-3'])
+    expect(api.setMcpAgents).toHaveBeenCalledWith('shared', ['agent-2', 'agent-3'], server.revision)
     expect(api.saveMcpProfile).not.toHaveBeenCalled()
     expect(state.mcpServers.value[0].url).toBe(server.url)
     expect(state.showMcpEditor.value).toBe(false)
   })
 
   it('does not reinsert a server if access changes while its scope is being saved', async () => {
-    const server: McpServerConfig = { name: 'shared', url: 'https://example.test', type: 'Http', agentIds: ['agent-1'], canEditDefinition: false }
+    const server: McpServerConfig = { name: 'shared', revision: 'shared-version', url: 'https://example.test', type: 'Http', agentIds: ['agent-1'], canEditDefinition: false }
     const state = useMcpSettings(options)
     state.mcpServers.value = [server]
     state.editMcp(server)

@@ -130,7 +130,7 @@ export function useMcpSettings(options: SettingsOptions) {
     if (!server || server.canEditDefinition === false) return
     try {
       await ElMessageBox.confirm(`确认删除 MCP「${server.name}」吗？已选用它的 Agent 将无法继续使用。`, '删除 MCP', { type: 'warning' })
-      await api.deleteMcpProfile(server.name)
+      await api.deleteMcpProfile(server.name, server.revision)
       const index = mcpServers.value.findIndex(item => item.name === server.name)
       if (index >= 0) mcpServers.value.splice(index, 1)
       if (selectedMcpIndex.value >= mcpServers.value.length) selectedMcpIndex.value = mcpServers.value.length - 1
@@ -146,7 +146,7 @@ export function useMcpSettings(options: SettingsOptions) {
     const name = mcpDraft.value.name.trim()
     const list = mcpServers.value
     const previous = list[selectedMcpIndex.value]
-    if (selectedMcpIndex.value >= 0 && previous?.name !== name) {
+    if (selectedMcpIndex.value >= 0 && (previous?.name !== name || previous.revision !== mcpDraft.value.revision)) {
       return options.notifyError(new Error('MCP 列表已变化，请刷新后重新编辑'))
     }
     const owners = [...new Set(mcpDraft.value.agentIds ?? [])]
@@ -183,7 +183,7 @@ export function useMcpSettings(options: SettingsOptions) {
       }
       if (!isCurrent()) return
       const persisted = bindingsOnly
-        ? await api.setMcpAgents(name, owners)
+        ? await api.setMcpAgents(name, owners, saved.revision)
         : await api.saveMcpProfile(name, saved, !!previous)
       if (!isCurrent()) return
       upsert(persisted)

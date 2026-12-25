@@ -5,7 +5,7 @@ import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import type { useRagSettings } from './useRagSettings'
 
 const props = defineProps<{ active: boolean; context: ReturnType<typeof useRagSettings> }>()
-const { agents, allRagInstances, loadingRag, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances } = props.context
+const { agents, allRagInstances, loadingRag, ragLoaded, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances } = props.context
 const types: Record<string, string> = { ragflow: 'RAGFlow', qdrant: 'Qdrant' }
 </script>
 <template>
@@ -16,7 +16,7 @@ const types: Record<string, string> = { ragflow: 'RAGFlow', qdrant: 'Qdrant' }
       { label: '类型', options: types, value: row => row.instance.type.toLowerCase() },
       { label: '状态', options: { true: '已启用', false: '已停用' }, value: row => String(row.instance.enabled) },
     ]">
-    <template #create><el-button type="primary" :disabled="!agents.length" @click="newRag">＋ 添加 RAG</el-button></template>
+    <template #create><el-button type="primary" :disabled="!agents.length || !ragLoaded || loadingRag" @click="newRag">＋ 添加 RAG</el-button></template>
     <template #columns><span>名称与地址</span><span>实例 ID</span><span>类型与状态</span><span>数据集</span><span>可用范围</span><span>操作</span></template>
     <template #default="{ item: { agentId, instance, sourceVersion } }">
       <div class="catalog-name"><i><WorkspaceIcon name="data" /></i>

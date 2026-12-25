@@ -2,7 +2,7 @@ import { createCatalogLoader } from '../../shared/catalogLoader'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref, type Ref } from 'vue'
 import type { AgentSummary, SkillCatalogItem, SkillInstanceConfig } from '../../shared/contracts/types'
-import { describeResourceOwners } from '../../shared/agentOwnership'
+import { describeResourceOwners, sameOwners } from '../../shared/agentOwnership'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
 import { composeSkillMarkdown, hasExtraFrontMatter, parseSkillMarkdown } from './markdown'
@@ -206,6 +206,7 @@ export function useSkillSettings(options: SettingsOptions) {
   async function saveTextSkill(): Promise<void> {
     if (uploadingSkill.value) return
     const previous = editingSkill.value
+    const unchangedOwners = sameOwners(previous?.agentIds ?? [], skillAgentIds.value)
     const request = editorRequest
     const isCurrent = captureCatalog()
     uploadingSkill.value = true
@@ -218,8 +219,7 @@ export function useSkillSettings(options: SettingsOptions) {
         ElMessage.success('Skill 可用范围已保存')
       } else if (previous && skillEditorStatus.value !== (previous.status ?? 2)
         && editorContent() === initialContent
-        && (previous.agentIds?.length ?? 0) === skillAgentIds.value.length
-        && skillAgentIds.value.every(id => previous.agentIds?.includes(id))) {
+        && unchangedOwners) {
         const updated = await api.setSkillStatus(previous.skillId, skillEditorStatus.value, previous.currentVersion || '1')
         if (!isCurrent()) return
         upsert(updated)
@@ -230,7 +230,7 @@ export function useSkillSettings(options: SettingsOptions) {
         if (!frontmatter) throw new Error('Skill Markdown 必须以 YAML frontmatter 开始，并包含 name 与 description')
         if (previous) {
           // 编辑已有 Skill 时原地替换 SKILL.md，包内其余文件保持不变。
-          const updated = await api.updateSkillSource(previous.skillId, markdown, skillAgentIds.value, skillEditorStatus.value, previous.currentVersion || '1')
+          const updated = await api.updateSkillSource(previous.skillId, markdown, unchangedOwners ? undefined : skillAgentIds.value, skillEditorStatus.value, previous.currentVersion || '1')
           if (!isCurrent()) return
           upsert(updated)
           ElMessage.success('Skill 内容已更新，包内其余文件保持不变')

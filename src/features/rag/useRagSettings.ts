@@ -1,3 +1,4 @@
+import { sameOwners } from '../../shared/agentOwnership'
 import { createCatalogLoader } from '../../shared/catalogLoader'
 import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -34,7 +35,11 @@ export function useRagSettings(options: SettingsOptions) {
   // 存储位置与可用范围分开，编辑资源无需切换当前 Agent。
   let sourceAgentId = ''
   let editVersion: string | undefined
+  let initialOwners: string[] = []
+  let initialEndpoint: string | undefined
+
   function newRag(): void {
+    if (!catalog.loaded.value || catalog.loading.value) return
     editVersion = undefined
     sourceAgentId = options.agents.value.find(agent => agent.agentId === options.selectedAgentId.value)?.agentId
       || options.agents.value[0]?.agentId || ''
@@ -56,7 +61,9 @@ export function useRagSettings(options: SettingsOptions) {
     editVersion = version
     selectedRagIndex.value = index
     sourceAgentId = agentId
-    ragDraft.value = { ...instance, agentIds: [...(instance.agentIds ?? [agentId])], adapterConfig: { ...instance.adapterConfig } }
+    initialEndpoint = instance.apiEndpoint
+    initialOwners = [...(instance.agentIds ?? [agentId])]
+    ragDraft.value = { ...instance, agentIds: [...initialOwners], adapterConfig: { ...instance.adapterConfig } }
     ragResult.value = null
     showRagEditor.value = true
     return true
@@ -67,6 +74,7 @@ export function useRagSettings(options: SettingsOptions) {
   }
 
   async function saveRag(): Promise<void> {
+    if (!catalog.loaded.value || catalog.loading.value) return options.notifyError(new Error('请先刷新 RAG 列表'))
     const id = ragDraft.value.id.trim()
     if (!sourceAgentId) {
       options.notifyError(new Error('请先选择 Agent'))
@@ -87,7 +95,13 @@ export function useRagSettings(options: SettingsOptions) {
     try {
       if (selectedRagIndex.value < 0 && allRagInstances.value.some(row => row.instance.id.toLowerCase() === id.toLowerCase()))
         throw new Error('RAG 实例 ID 已存在，请使用其他 ID')
-      await api.saveRag(id, sourceAgentId, ragDraft.value, editVersion)
+      const draft = { ...ragDraft.value, id }
+      const creating = selectedRagIndex.value < 0
+      if (!creating) {
+        if (sameOwners(initialOwners, draft.agentIds)) delete draft.agentIds
+        if (!draft.apiKey?.trim() || draft.apiEndpoint !== initialEndpoint) delete draft.apiKeySecretRef
+      }
+      await api.saveRag(id, sourceAgentId, draft, editVersion, creating)
       showRagEditor.value = false
       ElMessage.success('RAG 配置已保存')
       await loadRagInstances()
@@ -100,7 +114,7 @@ export function useRagSettings(options: SettingsOptions) {
     const { instance, sourceVersion } = row
     try {
       await ElMessageBox.confirm(`确认删除 RAG「${instance.name || instance.id}」吗？已选用它的 Agent 将无法继续使用。`, '删除 RAG', { type: 'warning' })
-      await api.deleteRag(instance.id, agentId, sourceVersion)
+      await api.deleteRag(instance.id, agentId, sourceVersion, instance.revision)
       ElMessage.success('RAG 已删除')
       await loadRagInstances()
     } catch (error) {
@@ -110,11 +124,15 @@ export function useRagSettings(options: SettingsOptions) {
 
   async function testRag(): Promise<void> {
     testingRag.value = true
-    try { ragResult.value = await api.testRag(ragDraft.value) } catch (error) { options.notifyError(error) } finally { testingRag.value = false }
+    try {
+      const draft = { ...ragDraft.value }
+      if (selectedRagIndex.value >= 0 && draft.apiEndpoint !== initialEndpoint) delete draft.apiKeySecretRef
+      ragResult.value = await api.testRag(draft)
+    } catch (error) { options.notifyError(error) } finally { testingRag.value = false }
   }
 
   return {
-    agents: options.agents, loadingRag: catalog.loading, testingRag, showRagEditor, ragDraft, allRagInstances,
+    agents: options.agents, loadingRag: catalog.loading, ragLoaded: catalog.loaded, testingRag, showRagEditor, ragDraft, allRagInstances,
     selectedRagIndex, ragResult, newRag, editRagOf, testRagRowOf, deleteRagOf, loadRagInstances, resetRagCatalog: catalog.reset, saveRag, testRag,
   }
 }

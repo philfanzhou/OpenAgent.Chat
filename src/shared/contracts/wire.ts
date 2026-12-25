@@ -236,6 +236,7 @@ export interface AgentOwnershipFields {
 }
 
 export interface McpServerConfig extends AgentOwnershipFields {
+  revision?: string
   /** 仅在响应中使用。false 表示只能调整当前可见的范围。 */
   canEditDefinition?: boolean
   tokenHeader?: 'None' | 'Authorization' | 'X-API-Key' | null
@@ -326,6 +327,7 @@ export interface LlmTestResult {
 }
 
 export interface RagInstanceConfig extends AgentOwnershipFields {
+  revision?: string
   id: string
   name: string
   enabled: boolean

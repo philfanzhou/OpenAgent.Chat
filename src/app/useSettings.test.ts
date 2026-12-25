@@ -191,7 +191,7 @@ describe('settings composition', () => {
     state.switchSkillEditorMode()
     expect(state.skillEditorMode.value).toBe('markdown')
     await state.saveTextSkill()
-    expect(save).toHaveBeenCalledWith('reports', markdown, [], 2, '1')
+    expect(save).toHaveBeenCalledWith('reports', markdown, undefined, 2, '1')
   })
 
   it('creates an Agent with three explicit empty selections', async () => {
@@ -458,10 +458,56 @@ describe('settings composition', () => {
     expect(state.showAgentEditor.value).toBe(false)
   })
 
+  it('blocks RAG saves after a failed refresh and omits unchanged owners after recovery', async () => {
+    const { state } = settings()
+    const list = vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-2', selectionKey: 'key', instance: ragInstance }])
+    const save = vi.spyOn(ragApi, 'saveRag').mockResolvedValue(ragInstance)
+    state.newRag()
+    expect(state.showRagEditor.value).toBe(false)
+    await state.loadRagInstances()
+    state.editRagOf('agent-2', 'rag-1')
+    list.mockRejectedValueOnce(new Error('offline'))
+    await state.loadRagInstances()
+    await state.saveRag()
+    expect(save).not.toHaveBeenCalled()
+    await state.loadRagInstances()
+    await state.saveRag()
+    expect(save).toHaveBeenCalledWith('rag-1', 'agent-2', expect.not.objectContaining({ agentIds: expect.anything() }), undefined, false)
+  })
+
+  it('does not pass a stored secret reference to a changed RAG test destination', async () => {
+    const { state } = settings()
+    state.allRagInstances.value = [{ agentId: 'agent-1', selectionKey: 'key', instance: { ...ragInstance, apiKeySecretRef: 'stored' } }]
+    state.editRagOf('agent-1', 'rag-1')
+    state.ragDraft.value.apiEndpoint = 'https://changed.test'
+    const test = vi.spyOn(ragApi, 'testRag').mockRejectedValue(new Error('offline'))
+    await state.testRag()
+    expect(test.mock.calls[0][0]).not.toHaveProperty('apiKeySecretRef')
+    expect(state.ragDraft.value.apiKeySecretRef).toBe('stored')
+  })
+
+  it('keeps the original RAG revision without replaying the stored reference after refresh', async () => {
+    const { state } = settings()
+    const original = { ...ragInstance, revision: 'original', apiKeySecretRef: 'previous', apiKey: '' }
+    const list = vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-1', selectionKey: 'key', instance: original }])
+    await state.loadRagInstances()
+    state.editRagOf('agent-1', 'rag-1')
+    state.ragDraft.value.name = 'rename'
+    list.mockResolvedValue([{ agentId: 'agent-1', selectionKey: 'key', instance: { ...original, revision: 'replacement' } }])
+    await state.loadRagInstances()
+    const save = vi.spyOn(ragApi, 'saveRag').mockRejectedValueOnce(new Error('conflict'))
+    await state.saveRag()
+    expect(save.mock.calls[0][2]).toMatchObject({ revision: 'original', name: 'rename' })
+    expect(save.mock.calls[0][2]).not.toHaveProperty('apiKeySecretRef')
+    expect(state.showRagEditor.value).toBe(true)
+    expect(state.ragDraft.value.apiKeySecretRef).toBe('previous')
+  })
+
   it('edits RAG scope independently of its storage Agent and keeps cancellation local', async () => {
     const { state } = settings()
     state.config.value = agentConfig()
-    state.allRagInstances.value = [{ agentId: 'agent-2', selectionKey: 'other', sourceVersion: '4', instance: { ...ragInstance, agentIds: [] } }]
+    vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-2', selectionKey: 'other', sourceVersion: '4', instance: { ...ragInstance, agentIds: [] } }])
+    await state.loadRagInstances()
     expect(state.selection.rows.value).toHaveLength(1)
     state.editRagOf('agent-2', 'rag-1')
     state.ragDraft.value.agentIds?.push('agent-2')
@@ -470,7 +516,7 @@ describe('settings composition', () => {
     const save = vi.spyOn(ragApi, 'saveRag').mockResolvedValue(updated)
     vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-2', selectionKey: 'other', instance: updated }])
     await state.saveRag()
-    expect(save).toHaveBeenCalledWith('rag-1', 'agent-2', expect.objectContaining({ agentIds: ['agent-2'] }), '4')
+    expect(save).toHaveBeenCalledWith('rag-1', 'agent-2', expect.objectContaining({ agentIds: ['agent-2'] }), '4', false)
     expect(state.selection.rows.value).toEqual([])
     expect(state.config.value?.agentId).toBe('agent-1')
     expect(state.config.value?.config.rag?.instances).toEqual([])
@@ -482,7 +528,7 @@ describe('settings composition', () => {
     vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([])
     const spy = vi.spyOn(ragApi, 'deleteRag').mockResolvedValue(undefined)
     await state.deleteRagOf('agent-2', 'rag-1')
-    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-2', '5')
+    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-2', '5', undefined)
     expect(state.allRagInstances.value).toEqual([])
   })
 

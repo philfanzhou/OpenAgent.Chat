@@ -9,7 +9,7 @@ import { api as ragApi } from './features/rag/api'
 import { api as skillsApi } from './features/skills/api'
 import { api as mcpApi } from './features/mcp/api'
 import { api as filesApi, fileCatalog } from './features/files/api'
-import { ApiError, AUTH_FAILURE_EVENT, setSessionContext } from './shared/api/http'
+import { ApiError, AUTH_FAILURE_EVENT, send, setSessionContext } from './shared/api/http'
 
 beforeEach(() => {
   vi.unstubAllGlobals()
@@ -291,6 +291,40 @@ describe('workspace API', () => {
       '/api/v1/admin/mcp/tools?expectedExists=false',
       '/api/v1/admin/mcp/tools?expectedExists=true',
       '/api/v1/admin/mcp/test-connection',
+    ])
+  })
+
+  it('distinguishes resource creation from edits on the wire', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', {
+      headers: { 'Content-Type': 'application/json' },
+    })))
+    vi.stubGlobal('fetch', fetchMock)
+    const server = { name: 'my-tools', type: 'Http', url: 'https://tools.test' } as const
+    const rag = { id: 'kb', name: 'Kb', type: 'ragflow', enabled: true, collectionName: 'docs', apiEndpoint: '' } as const
+    for (const createOnly of [true, false]) {
+      await mcpApi.saveMcpProfile('my-tools', server, !createOnly)
+      await ragApi.saveRag('kb', 'agent-1', rag, undefined, createOnly)
+    }
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/admin/mcp/my-tools?expectedExists=false',
+      '/api/v1/admin/rag/kb?agentId=agent-1&createOnly=true',
+      '/api/v1/admin/mcp/my-tools?expectedExists=true',
+      '/api/v1/admin/rag/kb?agentId=agent-1&createOnly=false',
+    ])
+  })
+
+  it('sends the opened revision on destructive catalog operations', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', {
+      headers: { 'Content-Type': 'application/json' },
+    })))
+    vi.stubGlobal('fetch', fetchMock)
+    await mcpApi.deleteMcpProfile('tools', 'rev-1')
+    await mcpApi.setMcpAgents('tools', [], 'rev-2')
+    await ragApi.deleteRag('docs', 'a', undefined, 'rev-3')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/admin/mcp/tools?revision=rev-1',
+      '/api/v1/admin/mcp/tools/agents?revision=rev-2',
+      '/api/v1/admin/rag/docs?agentId=a&revision=rev-3',
     ])
   })
 
@@ -621,4 +655,18 @@ it('rejects stale responses even if the transport ignored session cancellation',
   expect(fetchMock.mock.calls[0]?.[1].signal?.aborted).toBe(true)
   release(Response.json([{ agentId: 'old' }]))
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+})
+
+describe('API 路径校验', () => {
+  it.each(['https://other.example/api', '//other.example/api', '/elsewhere', '/ready/live'])('拒绝 %s', async path => {
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    await expect(send(path)).rejects.toThrow('无效的 API 路径')
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it.each(['/ready?probe=1', '/health/report'])('允许 %s', async path => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('ok')))
+    expect((await send(path)).ok).toBe(true)
+  })
 })

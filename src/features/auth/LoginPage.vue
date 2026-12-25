@@ -124,7 +124,7 @@ function submit(): void {
 .login-notice { border: 1px solid var(--warn-border); color: var(--warn); background: var(--warn-soft); }
 .login-error { border: 1px solid var(--danger-border); color: var(--danger); background: var(--danger-soft); }
 .oidc-login, .login-unavailable { display: grid; gap: 14px; }
-.oidc-login p, .login-unavailable p { margin: 0; color: var(--text-muted); line-height: 1.6; }
+.oidc-login p { margin: 0; color: var(--text-muted); line-height: 1.6; }
 .login-panel footer { display: grid; gap: 3px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--text-faint); font-size: 11px; }
 .button-spinner { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.45); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

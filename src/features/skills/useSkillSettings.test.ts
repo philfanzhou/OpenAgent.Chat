@@ -64,10 +64,10 @@ describe('Skill publishing', () => {
     expect(state.showSkillTextEditor.value).toBe(false)
   })
 
-  it.each(['scope', 'content'])('saves status and changed %s from the same snapshot in one update', async change => {
+  it.each(['scope', 'content', 'unbind'])('saves status and changed %s from the same snapshot in one update', async change => {
     const { state, fetch } = settings()
     const source = { markdown, currentVersion: '4', status: 0, agentIds: ['support'] }
-    const agentIds = change === 'scope' ? ['support', 'office'] : source.agentIds
+    const agentIds = change === 'scope' ? ['support', 'office'] : change === 'unbind' ? [] : source.agentIds
     const saved = { ...skill, currentVersion: '5', status: 1, agentIds }
     fetch.mockResolvedValueOnce(Response.json(source)).mockResolvedValueOnce(Response.json(saved))
     await state.editSkill({ ...skill, currentVersion: '2', status: 2, agentIds: ['other'] })
@@ -80,7 +80,9 @@ describe('Skill publishing', () => {
     const [url, init] = fetch.mock.calls[1]
     expect([url, init?.method]).toEqual(['/api/v1/admin/skills/reports/source', 'PUT'])
     expect(JSON.parse(String(init?.body))).toEqual({
-      ...source, status: 1, agentIds, markdown: change === 'content' ? markdown.replace('Body', 'Changed') : markdown,
+      currentVersion: '4', status: 1,
+      ...(change === 'content' ? {} : { agentIds }),
+      markdown: change === 'content' ? markdown.replace('Body', 'Changed') : markdown,
     })
     expect(state.skillCatalog.value).toEqual([saved])
     expect(state.showSkillTextEditor.value).toBe(false)

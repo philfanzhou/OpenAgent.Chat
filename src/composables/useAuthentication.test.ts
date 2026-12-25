@@ -142,6 +142,15 @@ describe('server authentication', () => {
     expect(window.location.assign).toHaveBeenCalledWith('https://idp/logout')
   })
 
+  it('does not get stuck restoring when identity verification fails before initialization', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(new Response(null, { status: 401 })))
+    const { state } = authentication()
+    await state.detectAuthentication()
+    expect(state.authView.value).toBe('login')
+    expect(state.authReason.value).toContain('无法确认登录身份')
+  })
+
   it('returns to login on expired cookies without attempting a client-side token refresh', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(session))
       .mockResolvedValueOnce(new Response(null, { status: 401 }))

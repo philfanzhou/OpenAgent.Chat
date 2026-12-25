@@ -16,6 +16,7 @@ export interface Tool {
 }
 interface Catalog {
   serverId: string
+  revision?: string
   tools: Tool[]
   agents: { agentId: string; name: string }[]
   piSupported: boolean
@@ -81,7 +82,7 @@ export function useToolCatalog(id: string) {
     let args
     try { args = parseArguments(input, available.inputSchema) }
     catch (e) { error.value = e instanceof Error ? e.message : '请检查调用参数。'; return }
-    const body = { name: tool.name, agentId: agentId.value, arguments: args }
+    const body = { name: tool.name, agentId: agentId.value, arguments: args, revision: catalog.value.revision }
     const { approvalId } = await request<{ approvalId: string }>(path + '/test', jsonInit('POST', body))
     if (!approvalId) throw new Error()
     const approved = !disposed && await confirm() && !disposed

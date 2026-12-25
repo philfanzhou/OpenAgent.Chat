@@ -114,7 +114,9 @@ public static class ChatHost
         app.UseStaticFiles(new StaticFileOptions
         {
             OnPrepareResponse = c => c.Context.Response.Headers.CacheControl =
-                c.Context.Request.Path.StartsWithSegments("/assets") ? "public,max-age=31536000,immutable" : "no-store"
+                c.Context.Request.Path.StartsWithSegments("/assets")
+                && !c.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+                    ? "public,max-age=31536000,immutable" : "no-store"
         });
         app.MapFallbackToFile("index.html", new StaticFileOptions
         {

@@ -7,6 +7,10 @@ function agentQuery(agentId?: string) {
   return agentId ? `?agentId=${encodeURIComponent(agentId)}` : ''
 }
 
+function revisionQuery(revision?: string) {
+  return revision ? '?revision=' + encodeURIComponent(revision) : ''
+}
+
 export const api = {
   listMcpProfiles(agentId?: string): Promise<McpServerConfig[]> {
     return request<McpServerConfig[]>(root + agentQuery(agentId))
@@ -17,12 +21,12 @@ export const api = {
     return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}?${query}`, jsonInit('PUT', server))
   },
 
-  deleteMcpProfile(id: string): Promise<void> {
-    return request<void>(`${root}/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  deleteMcpProfile(id: string, revision?: string): Promise<void> {
+    return request<void>(`${root}/${encodeURIComponent(id)}` + revisionQuery(revision), { method: 'DELETE' })
   },
 
-  setMcpAgents(id: string, agentIds: string[] | null): Promise<McpServerConfig> {
-    return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}/agents`, jsonInit('PUT', { agentIds }))
+  setMcpAgents(id: string, agentIds: string[] | null, revision?: string): Promise<McpServerConfig> {
+    return request<McpServerConfig>(`${root}/${encodeURIComponent(id)}/agents` + revisionQuery(revision), jsonInit('PUT', { agentIds }))
   },
   testConnection(server: McpServerConfig): Promise<McpConnectionTestResult> {
     return request<McpConnectionTestResult>(`${root}/test-connection`, jsonInit('POST', server))
