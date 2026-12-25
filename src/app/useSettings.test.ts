@@ -7,6 +7,7 @@ import { api as agentsApi } from '../features/agents/api'
 import { api as mcpApi } from '../features/mcp/api'
 import { api as modelsApi } from '../features/models/api'
 import { api as ragApi } from '../features/rag/api'
+import { runtimeApi } from '../features/runtimes/api'
 import { api as skillsApi } from '../features/skills/api'
 import type { CurrentUserContext, AgentConfigEntity, AgentSummary, RagInstanceConfig } from '../shared/contracts/types'
 import { useSettings } from './useSettings'
@@ -520,6 +521,27 @@ describe('settings composition', () => {
     expect(state.selection.rows.value).toEqual([])
     expect(state.config.value?.agentId).toBe('agent-1')
     expect(state.config.value?.config.rag?.instances).toEqual([])
+  })
+
+  it('invalidates pending resource deletions when access is reset', async () => {
+    const { state } = settings()
+    const runtime = { id: 'custom', name: 'Custom', provider: 'OpenCode' as const, turnTimeoutSeconds: 600 }
+    const mcp = { name: 'tools', url: 'https://tools.test', type: 'Http' as const }
+    state.mcpServers.value = [mcp]
+    state.allRagInstances.value = [{ agentId: 'agent-1', selectionKey: 'local', instance: ragInstance }]
+    state.runtimeSettings.profiles.value = [runtime]
+    const removeRuntime = vi.spyOn(runtimeApi, 'remove').mockResolvedValue(undefined)
+    const removeMcp = vi.spyOn(mcpApi, 'deleteMcpProfile').mockResolvedValue(undefined)
+    const removeRag = vi.spyOn(ragApi, 'deleteRag').mockResolvedValue(undefined)
+    vi.spyOn(runtimeApi, 'list').mockResolvedValue([])
+    vi.spyOn(runtimeApi, 'available').mockResolvedValue([])
+    vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([])
+    const pending = [state.runtimeSettings.remove(runtime), state.removeMcp(mcp), state.deleteRagOf('agent-1', 'rag-1')]
+    state.resetSettings()
+    await Promise.all(pending)
+    expect(removeRuntime).not.toHaveBeenCalled()
+    expect(removeMcp).not.toHaveBeenCalled()
+    expect(removeRag).not.toHaveBeenCalled()
   })
 
   it('deletes the source record and refreshes the RAG catalog', async () => {

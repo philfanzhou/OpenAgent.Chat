@@ -112,13 +112,16 @@ export function useRagSettings(options: SettingsOptions) {
     const row = allRagInstances.value.find(row => row.agentId === agentId && row.instance.id === instanceId)
     if (!row || !agentId || row.sourceVersion === null) return
     const { instance, sourceVersion } = row
+    const current = allRagInstances.value
     try {
       await ElMessageBox.confirm(`确认删除 RAG「${instance.name || instance.id}」吗？已选用它的 Agent 将无法继续使用。`, '删除 RAG', { type: 'warning' })
+      if (current !== allRagInstances.value) return
       await api.deleteRag(instance.id, agentId, sourceVersion, instance.revision)
+      if (current !== allRagInstances.value) return
       ElMessage.success('RAG 已删除')
       await loadRagInstances()
     } catch (error) {
-      if (!isDialogDismiss(error)) options.notifyError(error)
+      if (current === allRagInstances.value && !isDialogDismiss(error)) options.notifyError(error)
     }
   }
 

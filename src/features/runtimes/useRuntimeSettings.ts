@@ -65,11 +65,14 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
   }
   async function remove(profile: RuntimeProfile): Promise<void> {
     if (isBuiltIn(profile.id)) return
+    const current = revision
     try {
       await ElMessageBox.confirm(`删除运行时“${profile.name}”？`, '删除运行时', { type: 'warning' })
+      if (current !== revision) return
       await runtimeApi.remove(profile.id)
+      if (current !== revision) return
       await load()
-    } catch (error) { if (!isDialogDismiss(error)) notifyError(error) }
+    } catch (error) { if (current === revision && !isDialogDismiss(error)) notifyError(error) }
   }
   function reset(): void { revision++; loading.value = false; profiles.value = []; selectableProfiles.value = []; draft.value = fresh(); editing.value = false; creating.value = true }
   return { isBuiltIn, profiles, selectableProfiles, loading, draft, editing, saving, creating, load, create, edit, save, remove, reset }
