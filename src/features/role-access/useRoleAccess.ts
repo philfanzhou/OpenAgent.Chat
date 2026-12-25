@@ -1,6 +1,6 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, ref } from 'vue'
-import { ApiError } from '../../shared/api/http'
+import { ApiError, sessionSignal } from '../../shared/api/http'
 import {
   roleAccessApi,
   type AgentRolePolicy,
@@ -62,7 +62,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
   const newRoleName = ref('')
   const creatingRole = ref(false)
 
-  const policyDrafts = ref<Record<string, AgentRolePolicy>>({})
+  const policyDrafts = ref(new Map<string, AgentRolePolicy>())
   const savingPolicyFor = ref<string | null>(null)
 
   let usersRequest = 0
@@ -103,12 +103,14 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     await Promise.all([loadConfiguration(), refreshUsers()])
   }
 
-  async function loadConfiguration(): Promise<void> {
+  async function loadConfiguration(conflictingAgentId?: string): Promise<void> {
     loadingConfiguration.value = true
     configurationError.value = ''
     try {
       configuration.value = await roleAccessApi.getConfiguration()
-      policyDrafts.value = {}
+      // 只在成功读到新策略后丢弃冲突行，其他草稿保留编辑时的版本。
+      if (conflictingAgentId !== undefined) discardPolicyDraft(conflictingAgentId)
+      else policyDrafts.value.clear()
     } catch (error) {
       configurationError.value = failure(error)
     } finally {
@@ -240,6 +242,8 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     if (!roleId && selectedUsers.value.every(user => user.pending)) return
     const targets = selectedUsers.value.filter(user => !user.pending || !!roleId)
     if (savingUserId.value || applyingBulk.value) return
+    // 每次请求会读取当前会话，登录状态改变后不能再提交旧会话余下的操作。
+    const owner = sessionSignal()
     applyingBulk.value = true
     const failed: UserRoleAssignment[] = []
     for (const user of targets) {
@@ -249,9 +253,12 @@ export function useRoleAccess(options: { onChanged: () => void }) {
       } catch {
         failed.push(user)
       }
+      if (owner.aborted) break
     }
     applyingBulk.value = false
+    if (owner.aborted) return
     await refreshUsers()
+    if (owner.aborted) return
     if (targets.length > failed.length) {
       options.onChanged()
       const action = roleId ? `设为「${roleName(roleId)}」` : '清除'
@@ -266,6 +273,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
   }
 
   async function removeUser(user: UserRoleAssignment): Promise<void> {
+    const owner = sessionSignal()
     try {
       await ElMessageBox.confirm(
         user.pending
@@ -277,6 +285,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     } catch {
       return
     }
+    if (owner.aborted) return
     await runRowSave(user, async () => {
       if (user.pending) {
         await roleAccessApi.deleteInvitation(user)
@@ -299,9 +308,11 @@ export function useRoleAccess(options: { onChanged: () => void }) {
       ElMessage.warning('登录名或邮箱不能包含空格。')
       return
     }
+    const owner = sessionSignal()
     addingInvitation.value = true
     try {
       const matches = await roleAccessApi.matchUsers(login)
+      if (owner.aborted) return
       if (matches.length > 1) {
         await setFilter({ search: login })
         ElMessage.warning('多个已登录用户符合条件，请核对身份来源和用户 ID 后在列表中分配。')
@@ -310,6 +321,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
       const user = matches[0]
       if (user) {
         await setFilter({ search: login })
+        if (owner.aborted) return
         if (user.roleId === roleId) {
           ElMessage.info(`${user.username} 已拥有角色「${roleName(roleId)}」。`)
           return
@@ -323,6 +335,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
         } catch {
           return
         }
+        if (owner.aborted) return
         await runRowSave(user, async () => {
           await roleAccessApi.setUserRole(user, roleId)
           invitationLogin.value = ''
@@ -333,12 +346,14 @@ export function useRoleAccess(options: { onChanged: () => void }) {
         return
       }
       await roleAccessApi.createInvitation(login, roleId)
+      if (owner.aborted) return
       invitationLogin.value = ''
       ElMessage.success(`已为 ${login} 预分配角色「${roleName(roleId)}」，对方首次登录后生效`)
       // 跳到这条预分配所在的位置，方便立刻核对或修改。
       await setFilter({ search: login })
       await loadSummary()
     } catch (error) {
+      if (owner.aborted) return
       if (isConflict(error)) {
         // 这个登录名已经在列表里：把它找出来，让管理员直接改角色。
         await setFilter({ search: login })
@@ -376,23 +391,21 @@ export function useRoleAccess(options: { onChanged: () => void }) {
 
   /** 当前显示的策略：未保存的草稿，否则是已保存的值；从未设置过的 Agent 对所有用户开放。 */
   function policyOf(agentId: string): AgentRolePolicy {
-    return policyDrafts.value[agentId]
+    return policyDrafts.value.get(agentId)
       ?? savedPolicy(agentId)
       ?? { restricted: false, roleIds: [], revision: 0 }
   }
 
   function editPolicy(agentId: string, change: Partial<AgentRolePolicy>): void {
-    policyDrafts.value = { ...policyDrafts.value, [agentId]: { ...policyOf(agentId), ...change } }
+    policyDrafts.value.set(agentId, { ...policyOf(agentId), ...change })
   }
 
   function discardPolicyDraft(agentId: string): void {
-    const drafts = { ...policyDrafts.value }
-    delete drafts[agentId]
-    policyDrafts.value = drafts
+    policyDrafts.value.delete(agentId)
   }
 
   function isPolicyDirty(agentId: string): boolean {
-    const draft = policyDrafts.value[agentId]
+    const draft = policyDrafts.value.get(agentId)
     if (!draft) return false
     const saved = savedPolicy(agentId)
     const savedRoleIds = saved?.roleIds ?? []
@@ -403,7 +416,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
   }
 
   async function savePolicy(agentId: string): Promise<void> {
-    const draft = policyDrafts.value[agentId]
+    const draft = policyDrafts.value.get(agentId)
     if (!draft || savingPolicyFor.value || !isPolicyDirty(agentId)) return
     savingPolicyFor.value = agentId
     const policy: AgentRolePolicy = {
@@ -424,10 +437,8 @@ export function useRoleAccess(options: { onChanged: () => void }) {
       ElMessage.success('Agent 访问范围已保存')
     } catch (error) {
       if (isConflict(error)) {
-        // 别人刚改过这条策略：丢掉草稿，改为显示服务端最新的值。
-        discardPolicyDraft(agentId)
-        await loadConfiguration()
-        ElMessage.warning('这个 Agent 的访问范围刚被其他人更新，已载入最新设置，请重新修改。')
+        await loadConfiguration(agentId)
+        if (!configurationError.value) ElMessage.warning('这个 Agent 的访问范围刚被其他人更新，已载入最新设置，请重新修改。')
       } else {
         ElMessage.error(failure(error))
       }

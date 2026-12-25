@@ -7,6 +7,7 @@ import { api as agentsApi } from '../features/agents/api'
 import { api as mcpApi } from '../features/mcp/api'
 import { api as modelsApi } from '../features/models/api'
 import { api as ragApi } from '../features/rag/api'
+import { runtimeApi } from '../features/runtimes/api'
 import { api as skillsApi } from '../features/skills/api'
 import type { CurrentUserContext, AgentConfigEntity, AgentSummary, RagInstanceConfig } from '../shared/contracts/types'
 import { useSettings } from './useSettings'
@@ -522,6 +523,60 @@ describe('settings composition', () => {
     expect(state.config.value?.config.rag?.instances).toEqual([])
   })
 
+  it('does not show a RAG test result after the endpoint changes', async () => {
+    const { state } = settings()
+    state.allRagInstances.value = [{ agentId: 'agent-1', selectionKey: 'local', instance: ragInstance }]
+    state.editRagOf('agent-1', 'rag-1')
+    vi.spyOn(ragApi, 'testRag').mockResolvedValue({ success: true, connected: true, latencyMs: 10 })
+    const pending = state.testRag()
+    state.ragDraft.value.apiEndpoint = 'https://other.test'
+    await pending
+    expect(state.ragResult.value).toBeNull()
+    expect(state.testingRag.value).toBe(false)
+    await state.testRag()
+    expect(state.ragResult.value?.success).toBe(true)
+    state.ragDraft.value.collectionName = 'different'
+    expect(state.ragResult.value).toBeNull()
+  })
+
+  it('submits a RAG draft once and does not close a newer editor on completion', async () => {
+    const { state } = settings()
+    const list = vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-1', selectionKey: 'local', instance: ragInstance }])
+    await state.loadRagInstances()
+    state.editRagOf('agent-1', 'rag-1')
+    const save = vi.spyOn(ragApi, 'saveRag').mockResolvedValue(ragInstance)
+    const pending = Promise.all([state.saveRag(), state.saveRag()])
+    state.resetSettings()
+    state.allRagInstances.value = [{ agentId: 'agent-2', selectionKey: 'other', instance: ragInstance }]
+    state.editRagOf('agent-2', 'rag-1')
+    await pending
+    expect(save).toHaveBeenCalledOnce()
+    expect(list).toHaveBeenCalledOnce()
+    expect(state.showRagEditor.value).toBe(true)
+    expect(state.savingRag.value).toBe(false)
+  })
+
+  it('invalidates pending resource deletions when access is reset', async () => {
+    const { state } = settings()
+    const runtime = { id: 'custom', name: 'Custom', provider: 'OpenCode' as const, turnTimeoutSeconds: 600 }
+    const mcp = { name: 'tools', url: 'https://tools.test', type: 'Http' as const }
+    state.mcpServers.value = [mcp]
+    state.allRagInstances.value = [{ agentId: 'agent-1', selectionKey: 'local', instance: ragInstance }]
+    state.runtimeSettings.profiles.value = [runtime]
+    const removeRuntime = vi.spyOn(runtimeApi, 'remove').mockResolvedValue(undefined)
+    const removeMcp = vi.spyOn(mcpApi, 'deleteMcpProfile').mockResolvedValue(undefined)
+    const removeRag = vi.spyOn(ragApi, 'deleteRag').mockResolvedValue(undefined)
+    vi.spyOn(runtimeApi, 'list').mockResolvedValue([])
+    vi.spyOn(runtimeApi, 'available').mockResolvedValue([])
+    vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([])
+    const pending = [state.runtimeSettings.remove(runtime), state.removeMcp(mcp), state.deleteRagOf('agent-1', 'rag-1')]
+    state.resetSettings()
+    await Promise.all(pending)
+    expect(removeRuntime).not.toHaveBeenCalled()
+    expect(removeMcp).not.toHaveBeenCalled()
+    expect(removeRag).not.toHaveBeenCalled()
+  })
+
   it('deletes the source record and refreshes the RAG catalog', async () => {
     const { state } = settings()
     state.allRagInstances.value = [{ agentId: 'agent-2', selectionKey: 'other', sourceVersion: '5', instance: ragInstance }]
@@ -637,6 +692,47 @@ describe('settings and chat selection are independent', () => {
     release()
     await pending
     expect(options.agents.value).toEqual([summary])
+  })
+
+  it('invalidates model tests on edits and permits a keyless service at another address', async () => {
+    const { state, options } = settings()
+    const profile = { ...state.llmDraft.value, id: 'm', name: 'model', endpoint: 'https://example.org', modelId: 'm' }
+    state.llmProfiles.value = [profile]
+    state.newLlm()
+    state.showLlmEditor.value = false
+    state.selectLlm(0)
+    expect(state.isNewLlm.value).toBe(false)
+    const test = vi.spyOn(modelsApi, 'testLlmProfile').mockResolvedValue({ success: true, connected: true, latencyMs: 8 })
+    const pending = state.testLlm()
+    state.llmDraft.value.endpoint = 'https://other.test'
+    await pending
+    expect(state.llmResult.value).toBeNull()
+    await state.testLlm()
+    expect(test).toHaveBeenLastCalledWith(expect.objectContaining({ endpoint: 'https://other.test', apiKey: '' }))
+    expect(state.llmResult.value?.success).toBe(true)
+    state.llmDraft.value.modelId = 'different'
+    expect(state.llmResult.value).toBeNull()
+    const save = vi.spyOn(modelsApi, 'saveLlmProfile').mockResolvedValue({ ...state.llmDraft.value })
+    await Promise.all([state.saveLlm(), state.saveLlm()])
+    expect(save).toHaveBeenCalledOnce()
+    expect(options.notifyError).not.toHaveBeenCalled()
+  })
+
+  it('does not replace a new model draft with a late save or test failure', async () => {
+    const { state, options } = settings()
+    const profile = { ...state.llmDraft.value, id: 'm', name: 'model', endpoint: 'https://example.org', modelId: 'm' }
+    state.llmProfiles.value = [profile]
+    state.editLlm(0)
+    vi.spyOn(modelsApi, 'saveLlmProfile').mockResolvedValue(profile)
+    vi.spyOn(modelsApi, 'testLlmProfile').mockRejectedValue(new Error('old test'))
+    const pending = Promise.all([state.testLlm(), state.saveLlm()])
+    state.newLlm()
+    await pending
+    expect(state.llmDraft.value.id).toBe('')
+    expect(state.showLlmEditor.value).toBe(true)
+    expect(state.testingLlm.value).toBe(false)
+    expect(state.savingLlm.value).toBe(false)
+    expect(options.notifyError).not.toHaveBeenCalled()
   })
 
   it('does not restore a late model list or a late save after resetting the workspace', async () => {
