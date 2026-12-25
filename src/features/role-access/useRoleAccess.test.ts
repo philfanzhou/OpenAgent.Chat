@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ApiError } from '../../shared/api/http'
+import { ApiError, setSessionContext } from '../../shared/api/http'
 import { roleAccessApi, type UserFilter, type UserRoleAssignment, type UserRolePage } from './api'
 import { useRoleAccess } from './useRoleAccess'
 
@@ -49,6 +49,7 @@ const lastFilter = (): UserFilter => {
 describe('useRoleAccess', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    setSessionContext()
     vi.mocked(roleAccessApi.matchUsers).mockResolvedValue([])
     vi.mocked(roleAccessApi.getConfiguration).mockResolvedValue({ roles: [finance, engineering], agents: [], policies: [] })
   })
@@ -259,6 +260,55 @@ describe('useRoleAccess', () => {
     expect(options.onChanged).not.toHaveBeenCalled()
   })
 
+  it('stops a bulk role change as soon as the session is replaced', async () => {
+    stubUsers([signedIn('alice'), signedIn('bob')])
+    const state = useRoleAccess(options)
+    await state.load()
+    state.setSelection(['alice', 'bob'])
+    state.bulkRoleId.value = finance.id
+    vi.mocked(roleAccessApi.setUserRole).mockImplementationOnce(async () => {
+      setSessionContext('replacement')
+      throw new DOMException('session changed', 'AbortError')
+    })
+
+    await state.applyBulkRole()
+
+    expect(roleAccessApi.setUserRole).toHaveBeenCalledOnce()
+    expect(roleAccessApi.listUsers).toHaveBeenCalledOnce()
+    expect(state.applyingBulk.value).toBe(false)
+    expect(options.onChanged).not.toHaveBeenCalled()
+    expect(ElMessage.warning).not.toHaveBeenCalled()
+  })
+
+  it('does not submit a pending user removal under a later session', async () => {
+    const user = signedIn('alice')
+    stubUsers([user])
+    const state = useRoleAccess(options)
+    await state.load()
+    const removal = state.removeUser(user)
+    setSessionContext('replacement')
+    await removal
+    expect(roleAccessApi.deleteUser).not.toHaveBeenCalled()
+  })
+
+  it('stops assigning an existing user if the session changes during confirmation', async () => {
+    const user = signedIn('alice')
+    stubUsers([user])
+    const state = useRoleAccess(options)
+    await state.load()
+    vi.mocked(roleAccessApi.matchUsers).mockResolvedValue([user])
+    vi.mocked(ElMessageBox.confirm).mockImplementationOnce(async () => {
+      setSessionContext('another')
+      return 'confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>
+    })
+    state.invitationLogin.value = user.username
+    state.invitationRoleId.value = finance.id
+    await state.addInvitation()
+    expect(ElMessageBox.confirm).toHaveBeenCalledOnce()
+    expect(roleAccessApi.setUserRole).not.toHaveBeenCalled()
+    expect(roleAccessApi.createInvitation).not.toHaveBeenCalled()
+  })
+
   it('applies a bulk role to signed-in users and pre-assignments alike', async () => {
     stubUsers([signedIn('alice'), signedIn('bob', engineering.id), pending('dave', engineering.id)])
     vi.mocked(roleAccessApi.setUserRole).mockResolvedValue(undefined)
@@ -452,6 +502,46 @@ describe('useRoleAccess', () => {
     await state.savePolicy('default')
 
     expect(roleAccessApi.savePolicy).toHaveBeenCalledWith('default', { restricted: false, roleIds: [], revision: 0 })
+  })
+
+  it('keeps other Agent drafts and their original revisions after a save conflict', async () => {
+    const policy = { agentId: 'other', restricted: false, roleIds: [], revision: 2 }
+    vi.mocked(roleAccessApi.getConfiguration)
+      .mockResolvedValueOnce({ roles: [finance], agents: [], policies: [policy] })
+      .mockResolvedValueOnce({ roles: [finance], agents: [], policies: [{ ...policy, revision: 3 }] })
+    vi.mocked(roleAccessApi.savePolicy).mockRejectedValueOnce(new ApiError('conflict', 409))
+    const state = useRoleAccess(options)
+    await state.loadConfiguration()
+    state.editPolicy('default', { restricted: true })
+    state.editPolicy('other', { restricted: true, roleIds: [finance.id] })
+    await state.savePolicy('default')
+
+    expect(state.isPolicyDirty('default')).toBe(false)
+    expect(state.isPolicyDirty('other')).toBe(true)
+    expect(state.policyOf('other')).toMatchObject({ restricted: true, roleIds: [finance.id], revision: 2 })
+  })
+
+  it('keeps a conflicting draft if the latest policy cannot be read', async () => {
+    const state = useRoleAccess(options)
+    await state.loadConfiguration()
+    state.editPolicy('default', { restricted: true })
+    vi.mocked(roleAccessApi.getConfiguration).mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(roleAccessApi.savePolicy).mockRejectedValueOnce(new ApiError('conflict', 409))
+
+    await state.savePolicy('default')
+
+    expect(state.isPolicyDirty('default')).toBe(true)
+    expect(state.configurationError.value).toBe('offline')
+    expect(ElMessage.warning).not.toHaveBeenCalledWith(expect.stringContaining('已载入最新设置'))
+  })
+
+  it('treats a valid Agent ID matching an object property as an ordinary policy key', async () => {
+    const state = useRoleAccess(options)
+    await state.loadConfiguration()
+    expect(state.isPolicyDirty('constructor')).toBe(false)
+    state.editPolicy('constructor', { restricted: true })
+    await state.savePolicy('constructor')
+    expect(roleAccessApi.savePolicy).toHaveBeenCalledWith('constructor', { restricted: true, roleIds: [], revision: 0 })
   })
 
   it('discards a conflicting Agent draft and shows the saved policy', async () => {
