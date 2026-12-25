@@ -2,14 +2,15 @@
 import { useEditorGuard } from '../../shared/useEditorGuard'
 import type { useRuntimeSettings } from './useRuntimeSettings'
 const props = defineProps<{ context: ReturnType<typeof useRuntimeSettings> }>()
-const { isBuiltIn, selectableProfiles, profiles, draft, editing, saving, creating, load, create, edit, save, remove } = props.context
+const { isBuiltIn, selectableProfiles, profiles, loading, draft, editing, saving, creating, load, create, edit, save, remove } = props.context
 const guard = useEditorGuard(editing, () => draft.value)
 </script>
 
 <template>
   <section class="settings-section">
-    <div class="section-heading"><div><span class="eyebrow">RUNTIMES</span><h3>运行时配置</h3><p>内置运行时由平台维护。可新建自定义配置，为不同任务设置单轮时限。</p></div><div class="section-actions"><el-button @click="load()">刷新</el-button><el-button type="primary" @click="create">新增运行时</el-button></div></div>
-    <el-table :data="profiles" class="capability-table">
+    <div class="section-heading"><div><span class="eyebrow">RUNTIMES</span><h3>运行时配置</h3><p>内置运行时由平台维护。可新建自定义配置，为不同任务设置单轮时限。</p></div><div class="section-actions"><el-button :loading="loading" @click="load()">刷新</el-button><el-button type="primary" @click="create">新增运行时</el-button></div></div>
+    <el-table v-loading="loading" element-loading-text="正在加载运行时配置…" :aria-busy="loading"
+      :data="profiles" class="capability-table" :empty-text="loading ? '' : '暂无运行时配置'">
       <el-table-column label="名称 / ID" min-width="175"><template #default="{ row }">
         <strong>{{ row.name }}</strong><small class="table-subtext">{{ row.id }}</small>
       </template></el-table-column>

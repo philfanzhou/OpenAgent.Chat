@@ -229,7 +229,7 @@ export interface LlmInteractionRecord {
   durationMs: number
 }
 
-/** 归属字段：agentIds 为空数组表示通用，非空表示专属，旧记录由后端换算有效绑定。 */
+/** 资源可用范围。空数组允许全部 Agent 选用，非空仅允许名单内的 Agent。 */
 export interface AgentOwnershipFields {
   agentIds?: string[] | null
   isClassified?: boolean | null
@@ -237,6 +237,8 @@ export interface AgentOwnershipFields {
 
 export interface McpServerConfig extends AgentOwnershipFields {
   revision?: string
+  /** 仅在响应中使用。false 表示只能调整当前可见的范围。 */
+  canEditDefinition?: boolean
   tokenHeader?: 'None' | 'Authorization' | 'X-API-Key' | null
   token?: string
   name: string
@@ -264,6 +266,7 @@ export interface McpConnectionTestResult {
 }
 
 export interface McpConfig {
+  selectedServerIds?: string[] | null
   enabledServerIds?: string[]
   servers: McpServerConfig[]
 }
@@ -272,6 +275,11 @@ export interface SkillInstanceConfig extends AgentOwnershipFields {
   skillId: string
   name: string
   enabled: boolean
+  /** 旧目录未记录发布进度和版本时按已发布、版本 1 展示。 */
+  status?: number
+  currentVersion?: string
+  /** 仅在响应中使用。false 表示只能调整当前可见的范围。 */
+  canEditDefinition?: boolean
   description?: string
   source?: string
   sourceId?: string | null
@@ -289,6 +297,7 @@ export interface SkillInstanceConfig extends AgentOwnershipFields {
 export type SkillCatalogItem = SkillInstanceConfig
 
 export interface SkillsConfig {
+  selectedSkillIds?: string[] | null
   enabledSkills: string[]
   instances: SkillInstanceConfig[]
 }
@@ -335,6 +344,7 @@ export interface RagInstanceConfig extends AgentOwnershipFields {
 }
 
 export interface RagConfig {
+  selectedInstanceKeys?: string[] | null
   enabled: boolean
   enabledRagInstanceIds: string[]
   instances: RagInstanceConfig[]
@@ -351,8 +361,11 @@ export interface RagTestResult {
 
 /** 内嵌在 Agent 配置里的 RAG 实例，按 Agent 汇总列出。 */
 export interface AgentRagInstance {
+  /** 服务端提供的选用标识。实例 ID 仅在其来源 Agent 内唯一。 */
+  selectionKey: string
   agentId: string
   instance: RagInstanceConfig
+  sourceVersion?: string | null
 }
 
 export interface AuthSession {

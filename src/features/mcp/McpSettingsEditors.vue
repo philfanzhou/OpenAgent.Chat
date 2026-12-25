@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { useEditorGuard } from '../../shared/useEditorGuard'
 import AgentBindingSelect from '../../shared/AgentBindingSelect.vue'
+import { useEditorGuard } from '../../shared/useEditorGuard'
 import { computed } from 'vue'
-import type { useMcpSettings } from './useMcpSettings'
+import { authMethods, transportTypes, type useMcpSettings } from './useMcpSettings'
 import { MCP_NAME_MAX_LENGTH, mcpLegacyNameIssue, mcpNameIssue } from './mcpServerName'
 
 const props = defineProps<{ context: ReturnType<typeof useMcpSettings> }>()
 const { mcpServers, agents, showMcpEditor, mcpDraft, selectedMcpIndex, saveMcp, testMcp, testingMcp, mcpTestResult, mcpTestTarget, clearMcpTest } = props.context
 
-const authMethods = { None: '无需认证', Authorization: 'Bearer Token', 'X-API-Key': 'X-API-Key' } as const
+const bindingsOnly = computed(() => mcpServers.value[selectedMcpIndex.value]?.canEditDefinition === false)
+const title = computed(() => bindingsOnly.value ? `调整 MCP 可用范围 · ${mcpDraft.value.name}` : selectedMcpIndex.value < 0 ? '添加 MCP' : '编辑 MCP')
 function changeAuth(value: keyof typeof authMethods) {
   if ((mcpDraft.value.tokenHeader || 'None') === value) return
   mcpDraft.value.tokenHeader = value
@@ -28,11 +29,11 @@ const guard = useEditorGuard(showMcpEditor, () => mcpDraft.value)
 </script>
 
 <template>
-  <el-dialog :before-close="guard.beforeClose" v-model="showMcpEditor" class="editor-dialog mcp-edit" @closed="mcpDraft.token = undefined" modal-class="editor-overlay" :title="selectedMcpIndex < 0 ? '添加 MCP' : '编辑 MCP'" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
-    <el-form label-position="top">
+  <el-dialog :before-close="guard.beforeClose" v-model="showMcpEditor" class="editor-dialog mcp-edit" @closed="mcpDraft.token = undefined" modal-class="editor-overlay" :title="title" width="min(650px, calc(100vw - 32px))" append-to-body destroy-on-close>
+    <el-form v-if="!bindingsOnly" label-position="top">
       <el-form-item required label="名称" :error="mcpNameError || undefined"><el-input v-model="mcpDraft.name" :disabled="selectedMcpIndex >= 0" placeholder="例如 local-tools" /><small class="form-help">用作工具名前缀，最多 {{ MCP_NAME_MAX_LENGTH }} 个字符，保存后不可修改。</small></el-form-item>
       <div class="mcp-pair">
-      <el-form-item required label="传输类型"><el-select v-model="mcpDraft.type"><el-option label="Streamable HTTP" value="Http" /><el-option label="Legacy SSE" value="SSE" /></el-select></el-form-item>
+      <el-form-item required label="传输类型"><el-select v-model="mcpDraft.type"><el-option v-for="(label, value) in transportTypes" :key="value" :label="label" :value="value" /></el-select></el-form-item>
       <el-form-item label="MCP 协议版本"><el-select v-model="mcpDraft.protocolVersion" clearable filterable allow-create placeholder="自动协商（推荐）"><el-option label="2026-07-28" value="2026-07-28" /><el-option label="2025-11-25" value="2025-11-25" /><el-option label="2025-06-18" value="2025-06-18" /><el-option label="2025-03-26" value="2025-03-26" /><el-option label="2024-11-05" value="2024-11-05" /></el-select><small class="form-help">仅用于连接测试，留空自动协商。</small></el-form-item>
       </div>
       <el-form-item required label="URL"><el-input v-model="mcpDraft.url" placeholder="https://mcp.example.com/mcp" /></el-form-item>
@@ -47,13 +48,17 @@ const guard = useEditorGuard(showMcpEditor, () => mcpDraft.value)
         <el-input v-model="mcpDraft.token" type="password" show-password autocomplete="new-password" :placeholder="reuseToken ? '已保存，留空保留原 Token' : '请输入服务提供的 Token'" />
         <small class="form-help">{{ mcpDraft.tokenHeader === 'Authorization' ? '自动添加 Bearer 前缀。' : '通过 X-API-Key 请求头发送。' }}保存后不回显。</small>
       </el-form-item>
-      <AgentBindingSelect v-model="mcpDraft.agentIds" :agents="agents" />
+    </el-form>
+    <el-form label-position="top">
+      <AgentBindingSelect v-model="mcpDraft.agentIds" :agents="agents" :bindings-only="bindingsOnly" />
     </el-form>
     <template #footer>
       <div class="mcp-editor-actions">
         <el-button @click="guard.close() && clearMcpTest()">取消</el-button>
-        <el-button type="success" :loading="testingMcp" :disabled="!mcpDraft.url.trim() || testingMcp" @click="testMcp(mcpDraft)">测试连接</el-button>
-        <el-button type="primary" :loading="props.context.savingMcp.value" :disabled="!mcpDraft.name.trim() || !mcpDraft.url.trim() || Boolean(mcpNameError)" @click="saveMcp">保存 MCP 配置</el-button>
+        <el-button v-if="!bindingsOnly" type="success" :loading="testingMcp" :disabled="!mcpDraft.url.trim() || testingMcp" @click="testMcp(mcpDraft)">测试连接</el-button>
+        <el-button type="primary" :loading="props.context.savingMcp.value"
+          :disabled="bindingsOnly ? !mcpDraft.agentIds?.length : !mcpDraft.name.trim() || !mcpDraft.url.trim() || Boolean(mcpNameError)"
+          @click="saveMcp">{{ bindingsOnly ? '保存范围' : '保存 MCP 配置' }}</el-button>
       </div>
     </template>
   </el-dialog>

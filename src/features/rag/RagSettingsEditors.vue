@@ -4,7 +4,7 @@ import AgentBindingSelect from '../../shared/AgentBindingSelect.vue'
 import type { useRagSettings } from './useRagSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useRagSettings> }>()
-const { agents, ragLoaded, ragLoading, selectedRagIndex, testingRag, showRagEditor, ragDraft, ragResult, saveRag, testRag } = props.context
+const { agents, ragLoaded, loadingRag, selectedRagIndex, testingRag, showRagEditor, ragDraft, ragResult, saveRag, testRag } = props.context
 const guard = useEditorGuard(showRagEditor, () => ragDraft.value)
 </script>
 
@@ -21,6 +21,6 @@ const guard = useEditorGuard(showRagEditor, () => ragDraft.value)
       <el-form-item label="状态"><el-switch v-model="ragDraft.enabled" active-text="启用" inactive-text="停用" /></el-form-item>
       <el-alert class="span-two" v-if="ragResult" :title="`测试结果：${ragResult.success ? '连接成功' : '连接失败'}`" :description="ragResult.error || `HTTP ${ragResult.statusCode || '-'} · 延迟 ${ragResult.latencyMs}ms`" :type="ragResult.success ? 'success' : 'warning'" :closable="false" />
     </el-form>
-    <template #footer><el-button @click="guard.close()">取消</el-button><el-button :loading="testingRag" @click="testRag">测试连接</el-button><el-button type="primary" :disabled="!ragDraft.id || !ragLoaded || ragLoading" @click="saveRag">保存 RAG 配置</el-button></template>
+    <template #footer><el-button @click="guard.close()">取消</el-button><el-button :loading="testingRag" @click="testRag">测试连接</el-button><el-button type="primary" :disabled="!ragDraft.id || !ragLoaded || loadingRag" @click="saveRag">保存 RAG 配置</el-button></template>
   </el-dialog>
 </template>

@@ -10,7 +10,14 @@ Vue 3 工作台与 ASP.NET Core 10 服务同源部署。生产镜像只运行 .N
 ## 工作台导航和状态
 
 - Vue Router 使用 Hash 路由。支持 `#/chat/:conversationId`、`#/files`、`#/tasks/:turnId?conversation=会话ID`、`#/settings/agents`、`#/settings/models`、`#/settings/mcp` 和 `#/diagnostics`。任务链接保留会话 ID，任务离开列表首页后仍可回读轮次。资源权限由服务端校验。
-- Pinia 的 [工作台状态](src/app/workspace.ts) 管理身份、Agent 列表、聊天选择和任务刷新。[授权目录](src/app/useWorkspaceCatalog.ts) 负责刷新模型和运行时。编辑器草稿留在各功能域，切换设置、取消或保存不主动切换聊天 Agent。MCP 与 Skill 的即时绑定操作独立生效，取消编辑不撤销已保存的绑定。
+- Pinia 的 [工作台状态](src/app/workspace.ts) 管理身份、Agent 列表、聊天选择和任务刷新。[授权目录](src/app/useWorkspaceCatalog.ts) 负责刷新模型和运行时。编辑器草稿留在各功能域，切换设置、取消或保存不主动切换聊天 Agent。
+- 在 Skill、MCP、RAG 各自的设置页管理「可用范围」。可指定多个 Agent，明确选择全部 Agent 时范围存为空数组。只有范围内的 Agent 能看到并选用该资源，运行时仍会检查范围和调用权限。
+- 在「MCP 配置」点击服务行的「工具」，按工具名或参数名查找，查看参数定义。试调用可选择可用范围内的 Agent，用表单或 JSON 输入参数，确认后才执行。结果只显示是否成功、耗时与内容块数。已有配置停用的工具保留在列表中，仅可查看参数。
+- 在 Agent 的「资源选用」中，点各组的「添加」打开弹窗，支持搜索、跨页勾选和查看已选项。添加、移除和撤销先在本地暂存，点「保存配置」后与基础信息一起提交。选用变更只更新当前 Agent 的配置版本，资源的可用范围和 Skill 版本保持原样。
+- 点击「移除」或「移除全部」时会弹窗确认。取消则保留原行，确认后对应行立即从表格消失。可通过「查看变更」逐项撤销，点「保存配置」才会提交。
+- 新 Agent 默认不选用资源。旧 Agent 未设置选用清单的类别沿用原来的自动加载规则。手动修改并保存某一类后，该类只加载清单内仍然有权使用的资源，空清单表示该类全部不选。RAG 使用服务端返回的 `selectionKey` 区分不同来源的同名实例。部署时请先更新所有 Engine 实例，再更新 Chat，旧版 Engine 会忽略选用清单。
+- Skill 列表只读展示状态和版本，支持按文件类型和发布状态筛选。在「编辑」中选择草稿、待审核或已发布，保存后生效。新建默认草稿，旧记录缺少字段时按已发布、版本 1 展示。每次成功保存内容、状态、可用范围或重传时，后端自动递增版本。发布状态标记进度，原有调用权限和启用标记独立生效。RAG 保留启用开关，编辑可用范围时校验来源 Agent 的配置版本。
+- Agent 基础信息可设置草稿、待审核、已发布。状态不影响访问权限。每次保存成功后，配置版本按服务端回包更新，从 1 开始自动递增。
 - [流式控制器](src/features/chat/useChatStreaming.ts) 管理请求、重试和订阅。[事件处理](src/features/chat/turnReducer.ts) 更新当前轮次，[历史合并](src/features/chat/conversationReconciler.ts) 负责回读。已开始的轮次断流后，可恢复订阅。服务端确认仍在运行时禁止重复发送。步骤耗时只展示接口返回的值。
 - 任务中心和执行步骤依赖支持对应接口的 OpenAgent 版本。旧版本缺少任务接口时保留页面加载错误及重试入口。
 
@@ -27,11 +34,11 @@ pnpm dev
 
 开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。将 http://localhost:5173/auth/callback 注册为 OIDC 回调地址。
 
-在 `.env.local` 设置登录模式。Basic 模式通过 Chat 的 `POST /auth/login/password` 验证账号，Chat 调用后端 `GET /api/v1/agent/me`，凭据仅保存在服务端会话。JwtBearer 模式需要填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `OPENAGENT_CHAT_TLS_CERT`、`OPENAGENT_CHAT_TLS_KEY` 文件路径及 `OPENAGENT_CHAT_PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
+本地启动时按进程环境变量、`.env.local`、项目根目录 `.env` 的优先级读取配置。根目录 `.env` 只读取 `OPENAGENT_CHAT_*` 和 `OPENAGENT_ALLOW_INSECURE_TLS`。Basic 模式通过 Chat 的 `POST /auth/login/password` 验证账号，Chat 调用后端 `GET /api/v1/agent/me`，凭据仅保存在服务端会话。JwtBearer 模式需要填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `OPENAGENT_CHAT_TLS_CERT`、`OPENAGENT_CHAT_TLS_KEY` 文件路径及 `OPENAGENT_CHAT_PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
 
 ## SSO 和运行时配置
 
-配套 Compose 从 `deploy/openagent/.env` 读取 `Authentication__Mode`、`Authentication__Authority`、`Authentication__ClientId` 和 `OPENAGENT_ALLOW_INSECURE_TLS`。在 `deploy/openagent/chat/.env` 填写 Chat 公开来源和可选的客户端专用参数。独立启动时使用下表的运行时变量。
+配套 Compose 从 `deploy/openagent/.env` 读取 `Authentication__Mode`、`Authentication__Authority`、`Authentication__ClientId` 和 `OPENAGENT_ALLOW_INSECURE_TLS`。在同一个共享文件中填写 Chat 公开地址和可选参数。可选的 `deploy/openagent/chat/.env` 可覆盖 `chat.keys` 列出的同名字段，适合单独存放客户端密钥。独立启动时使用下表的运行时变量。
 
 以 `https://chat.example.com` 为例，在 IdP 注册支持 Authorization Code + PKCE S256 的客户端，使用 query 回调模式。注册登录回调 `https://chat.example.com/auth/callback` 和退出返回地址 `https://chat.example.com/`。退出参数 `post_logout_redirect_uri` 取 `OPENAGENT_CHAT_PUBLIC_ORIGIN` 的根地址，保留非默认端口和末尾的 `/`。给客户端授予 Router 需要的 API scope 和 audience，保留现有租户、角色及用户声明映射。启用 Refresh Token，按提供方要求申请相应 scope。
 
@@ -41,7 +48,7 @@ pnpm dev
 | `OPENAGENT_CHAT_PUBLIC_ORIGIN` | 浏览器访问的完整源，含非默认端口，不含路径。生产使用 HTTPS。开发默认 `http://localhost:5173` |
 | `OPENAGENT_CHAT_ROUTER_URL` | Chat 服务端可达的固定 Router 基址，可含网关前缀。建议 HTTPS，HTTP 仅限可信内部网络。开发默认 `http://127.0.0.1:5001` |
 | `OPENAGENT_ALLOW_INSECURE_TLS` | 默认 false。仅在受控测试环境临时设为 true，跳过 Chat 服务端访问 OIDC、Router 和上下文服务时的 HTTPS 证书校验。浏览器仍校验证书。生产环境应安装受信任的 CA |
-| `OPENAGENT_CHAT_OIDC_AUTO_LOGIN` | 独立运行默认 false，配套 Compose 固定为 true。无会话时尝试一次静默登录，主动退出后暂停 |
+| `OPENAGENT_CHAT_OIDC_AUTO_LOGIN` | 独立运行默认 false，配套 Compose 默认 true。无会话时尝试一次静默登录，主动退出后暂停 |
 | `OPENAGENT_CHAT_OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
 | `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
 | `OPENAGENT_CHAT_OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
@@ -67,7 +74,7 @@ pnpm dev
 pnpm check       # .NET 集成测试、Vitest、vue-tsc 和 Vite 生产构建
 pnpm exec playwright install --only-shell chromium  # 首次运行浏览器验证前安装
 pnpm e2e         # 使用上一步 check 构建的 dist，模拟 API 和登录会话
-pnpm preview     # 从 .env.local 读取 SSO 配置，运行生产服务
+pnpm preview     # 从 .env.local 和 .env 读取 SSO 配置，运行生产服务
 # 已通过环境变量配置时也可直接 pnpm start
 docker build -t openagent-chat:local .
 ```

@@ -74,6 +74,10 @@ export const roleAccessApi = {
     return request(`${root}/users?${query}`)
   },
 
+  matchUsers(login: string): Promise<UserRoleAssignment[]> {
+    return request(`${root}/users/match?${new URLSearchParams({ login })}`)
+  },
+
   createRole(name: string): Promise<AccessRole> {
     return request(`${root}/roles`, jsonInit('POST', { name }))
   },
@@ -83,6 +87,10 @@ export const roleAccessApi = {
       roleId,
       revision: user.revision,
     }))
+  },
+
+  deleteUser(user: UserRoleAssignment): Promise<void> {
+    return request(`${root}/users/${encodeURIComponent(user.id)}?revision=${user.revision}`, { method: 'DELETE' })
   },
 
   /** 成功时后端返回不带正文的 201。 */

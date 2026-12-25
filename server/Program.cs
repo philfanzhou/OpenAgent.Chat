@@ -5,29 +5,36 @@ if (args is ["--health-check"])
     return;
 }
 
-if (args is ["--local"])
-{
-    // dotnet run uses the project directory. Real environment variables take precedence.
-    if (File.Exists("../.env.local"))
-    {
-        foreach (string line in File.ReadLines("../.env.local"))
-        {
-            string[] pair = line.Trim().Split('=', 2);
-            if (pair.Length != 2 || pair[0].StartsWith('#')) continue;
-            string key = pair[0].Trim();
-            if (Environment.GetEnvironmentVariable(key) == null)
-                Environment.SetEnvironmentVariable(key, pair[1].Trim().Trim('"', (char)39));
-        }
-    }
-    args = [];
-}
-
 await ChatHost.Build(args, TimeProvider.System).RunAsync();
 
 public static class ChatHost
 {
+    private static void ReadLocalEnvironment()
+    {
+        // dotnet run starts in server/. Keep process values and existing local overrides first.
+        foreach (string file in new[] { "../.env.local", "../.env" })
+        {
+            if (!File.Exists(file)) continue;
+            foreach (string line in File.ReadLines(file))
+            {
+                string[] pair = line.Trim().Split('=', 2);
+                if (pair.Length != 2 || pair[0].StartsWith('#')) continue;
+                string key = pair[0].Trim();
+                if (key.Length == 0 || Environment.GetEnvironmentVariable(key) != null) continue;
+                if (file == "../.env" && !key.StartsWith("OPENAGENT_CHAT_", StringComparison.Ordinal)
+                    && key != "OPENAGENT_ALLOW_INSECURE_TLS") continue;
+                Environment.SetEnvironmentVariable(key, pair[1].Trim().Trim('"', (char)39));
+            }
+        }
+    }
+
     public static WebApplication Build(string[] args, TimeProvider clock)
     {
+        if (args is ["--local"])
+        {
+            ReadLocalEnvironment();
+            args = [];
+        }
         var builder = WebApplication.CreateBuilder(args);
         if (Directory.Exists("../dist") && !Directory.Exists("wwwroot"))
             builder.Environment.WebRootFileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(

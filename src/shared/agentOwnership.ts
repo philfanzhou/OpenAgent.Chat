@@ -18,14 +18,7 @@ export function describeResourceOwners(
   resource: AgentOwnershipFields,
   agents: readonly Pick<AgentSummary, 'agentId' | 'name'>[],
 ): string {
-  if (!resource.agentIds?.length) return '通用'
+  if (!resource.agentIds?.length) return '全部 Agent'
   const names = new Map(agents.map(agent => [agent.agentId, agent.name || agent.agentId]))
   return resource.agentIds.map(id => names.get(id) ?? id).join('、')
-}
-
-export function matchesScope(item: AgentOwnershipFields, scope: string): boolean {
-  if (scope === 'all') return true
-  if (scope === 'generic') return isGenericResource(item)
-  if (scope === 'bound') return !isGenericResource(item)
-  return scope.startsWith('agent:') && ownsResource(item, scope.slice(6))
 }

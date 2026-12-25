@@ -185,27 +185,28 @@ export function useRoleAccess(options: { onChanged: () => void }) {
   }
 
   // 409：这条记录刚被其他人改过；404：待登录的同事已经登录，预分配随之消失。两种情况都刷新后提示。
-  async function recoverFromStaleWrite(error: unknown): Promise<boolean> {
+  async function recoverFromStaleWrite(error: unknown, user: UserRoleAssignment): Promise<boolean> {
     if (error instanceof ApiError && error.code === 'LastAdministrator') {
       ElMessage.warning('每个租户至少保留一名管理员，请先为其他用户分配 Admin。')
       return true
     }
     if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 404)) return false
     await refreshUsers()
-    ElMessage.warning(isConflict(error)
-      ? '这条记录刚被其他人更新，列表已刷新，请重新选择。'
-      : '这条记录已不存在（对方可能已登录，或预分配已被删除），列表已刷新。')
+    if (!isConflict(error)) ElMessage.warning('这条记录已不存在，列表已刷新。')
+    else if (roles.value.some(role => role.id === user.roleId && role.isAdministrator)) {
+      ElMessage.warning('请保留至少一名已登录的管理员，并核对列表中的最新角色。')
+    } else ElMessage.warning('这条记录刚被其他人更新，列表已刷新，请重新选择。')
     return true
   }
 
   /** 行内保存一行用户：同一时刻只允许一行保存，写冲突时统一刷新并提示。 */
   async function runRowSave(user: UserRoleAssignment, action: () => Promise<void>): Promise<void> {
-    if (savingUserId.value) return
+    if (savingUserId.value || applyingBulk.value) return
     savingUserId.value = user.id
     try {
       await action()
     } catch (error) {
-      if (!(await recoverFromStaleWrite(error))) ElMessage.error(failure(error))
+      if (!(await recoverFromStaleWrite(error, user))) ElMessage.error(failure(error))
     } finally {
       savingUserId.value = null
     }
@@ -264,19 +265,28 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     bulkRoleId.value = ''
   }
 
-  async function removePending(user: UserRoleAssignment): Promise<void> {
+  async function removeUser(user: UserRoleAssignment): Promise<void> {
     try {
       await ElMessageBox.confirm(
-        `删除对「${user.username}」的预分配？对方登录后将不带角色。`,
-        '删除预分配',
+        user.pending
+          ? `删除对「${user.username}」的预分配？`
+          : `删除「${user.username}」（${user.subject}，${user.issuer}）在当前租户的登记和角色？身份源账号和历史数据会保留，对方再次登录会重新登记。`,
+        user.pending ? '删除预分配' : '删除用户',
         { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
       )
     } catch {
       return
     }
     await runRowSave(user, async () => {
-      await roleAccessApi.deleteInvitation(user)
-      ElMessage.success(`已删除对 ${user.username} 的预分配`)
+      if (user.pending) {
+        await roleAccessApi.deleteInvitation(user)
+        ElMessage.success(`已删除对 ${user.username} 的预分配`)
+      } else {
+        await roleAccessApi.deleteUser(user)
+        ElMessage.success(`已删除用户 ${user.username}`)
+        options.onChanged()
+      }
+      if (pageIndex.value > 0 && users.value.length === 1) pageIndex.value--
       await refreshUsers()
     })
   }
@@ -284,9 +294,44 @@ export function useRoleAccess(options: { onChanged: () => void }) {
   async function addInvitation(): Promise<void> {
     const login = invitationLogin.value.trim()
     const roleId = invitationRoleId.value
-    if (!login || !roleId || addingInvitation.value) return
+    if (!login || !roleId || addingInvitation.value || savingUserId.value || applyingBulk.value) return
+    if (/\s/u.test(login)) {
+      ElMessage.warning('登录名或邮箱不能包含空格。')
+      return
+    }
     addingInvitation.value = true
     try {
+      const matches = await roleAccessApi.matchUsers(login)
+      if (matches.length > 1) {
+        await setFilter({ search: login })
+        ElMessage.warning('多个已登录用户符合条件，请核对身份来源和用户 ID 后在列表中分配。')
+        return
+      }
+      const user = matches[0]
+      if (user) {
+        await setFilter({ search: login })
+        if (user.roleId === roleId) {
+          ElMessage.info(`${user.username} 已拥有角色「${roleName(roleId)}」。`)
+          return
+        }
+        try {
+          await ElMessageBox.confirm(
+            `已登记用户「${user.username}」，${user.email ? `已验证邮箱 ${user.email}` : '无已验证邮箱'}，身份来源 ${user.issuer}，用户 ID ${user.subject}。请核对身份，确定将角色从「${roleName(user.roleId)}」改为「${roleName(roleId)}」？`,
+            '确认分配给已登录用户',
+            { type: 'warning', confirmButtonText: '确认分配', cancelButtonText: '取消' },
+          )
+        } catch {
+          return
+        }
+        await runRowSave(user, async () => {
+          await roleAccessApi.setUserRole(user, roleId)
+          invitationLogin.value = ''
+          options.onChanged()
+          ElMessage.success(`已把 ${user.username} 的角色设为「${roleName(roleId)}」`)
+          await refreshUsers()
+        })
+        return
+      }
       await roleAccessApi.createInvitation(login, roleId)
       invitationLogin.value = ''
       ElMessage.success(`已为 ${login} 预分配角色「${roleName(roleId)}」，对方首次登录后生效`)
@@ -397,6 +442,6 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     selectedUsers, knownTotal, savingUserId, bulkRoleId, applyingBulk, invitationLogin, invitationRoleId,
     addingInvitation, newRoleName, creatingRole, savingPolicyFor,
     load, loadConfiguration, loadUsers, selectChip, search, setPage, setSelection, changeRole, applyBulkRole,
-    removePending, addInvitation, createRole, policyOf, editPolicy, isPolicyDirty, discardPolicyDraft, savePolicy,
+    removeUser, addInvitation, createRole, policyOf, editPolicy, isPolicyDirty, discardPolicyDraft, savePolicy,
   }
 }

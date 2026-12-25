@@ -10,12 +10,12 @@ export function createCatalogLoader<T>(
   const loaded = ref(false)
   const loading = ref(false)
 
-  async function load(onLoaded?: () => void): Promise<boolean> {
+  async function load(onLoaded?: () => void, fetch = fetchItems): Promise<boolean> {
     const request = ++sequence
     loaded.value = false
     loading.value = true
     try {
-      const result = await fetchItems()
+      const result = await fetch()
       if (request !== sequence) return false
       items.value = result
       loaded.value = true

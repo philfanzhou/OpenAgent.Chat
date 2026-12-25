@@ -27,3 +27,10 @@ export function parseSkillMarkdown(markdown: string): { name: string; descriptio
 export function composeSkillMarkdown(name: string, description: string, instructions: string): string {
   return `${FRONT_MATTER_DELIMITER}\nname: ${name.trim()}\ndescription: ${description.trim()}\n${FRONT_MATTER_DELIMITER}\n\n${instructions}`
 }
+
+/** The simplified editor cannot represent metadata.version, comments or multiline YAML. */
+export function hasExtraFrontMatter(markdown: string): boolean {
+  const lines = markdown.split(/\r?\n/)
+  const end = lines.findIndex((line, i) => i > 0 && line.trim() === FRONT_MATTER_DELIMITER)
+  return lines.slice(1, end).some(line => line.trim() && !/^(name|description)\s*:/i.test(line))
+}

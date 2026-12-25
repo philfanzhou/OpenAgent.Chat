@@ -20,5 +20,5 @@ export function mcpNameIssue(name: string): string | null {
  */
 export function mcpLegacyNameIssue(name: string): string | null {
   const issue = mcpNameIssue(name)
-  return issue ? `${issue}；该配置无法继续编辑，请用合规名称新建配置并为 Agent 重新绑定` : null
+  return issue ? `${issue}。该配置无法继续编辑，请用合规名称新建配置并在 Agent 中重新选用` : null
 }
