@@ -165,8 +165,8 @@ function modelName(id?: string | null) {
       :saving-config="savingConfig" @save="saveConfig">
           <div class="binding-groups">
             <article class="binding-group">
-              <div class="binding-group-heading"><div><strong>MCP</strong><small>通用资源自动可用，绑定调整立即生效。</small></div>
-                <div v-if="!isNewAgent" class="section-actions"><el-button link type="primary" :loading="props.context.mcpCatalogLoading.value" @click="openMcpPicker">添加 MCP</el-button><el-button link type="primary" @click="newMcp([currentAgentId])">新建 MCP</el-button></div></div>
+              <div class="binding-group-heading"><div><strong>MCP</strong><small>绑定后仅当前 Agent 可见，解除后恢复通用。</small></div>
+                <div v-if="!isNewAgent" class="section-actions"><el-button link type="primary" :loading="props.context.mcpCatalogLoading.value" @click="openMcpPicker">添加 MCP</el-button><el-button link type="primary" @click="newMcp(currentAgentId)">新建 MCP</el-button></div></div>
               <div v-if="isNewAgent" class="binding-empty">保存 Agent 后可以配置 MCP。</div>
               <template v-else>
                 <div v-if="ownedMcpServers.length" class="binding-subheading">已绑定</div>
@@ -179,16 +179,16 @@ function modelName(id?: string | null) {
               </template>
             </article>
             <article class="binding-group">
-              <div class="binding-group-heading"><div><strong>Skill</strong><small>通用资源自动可用，绑定调整立即生效。</small></div>
+              <div class="binding-group-heading"><div><strong>Skill</strong><small>启用的通用技能自动可用，绑定调整立即生效。</small></div>
                 <div v-if="!isNewAgent" class="section-actions"><el-button link type="primary" :loading="props.context.skillCatalogLoading.value" @click="openSkillPicker">添加 Skill</el-button><el-button link type="primary" @click="openSkillTextEditor(currentAgentId)">新建 Skill</el-button></div></div>
               <div v-if="isNewAgent" class="binding-empty">保存 Agent 后可以配置 Skill。</div>
               <template v-else>
                 <div v-if="ownedSkills.length" class="binding-subheading">已绑定</div>
-                <div v-if="ownedSkills.length" class="binding-list"><div v-for="skill in ownedSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}</small></div><el-button link type="danger" @click="removeSkillFromAgent(skill)">解除绑定</el-button></div></div>
+                <div v-if="ownedSkills.length" class="binding-list"><div v-for="skill in ownedSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}{{ skill.enabled ? '' : ' · 已停用' }}</small></div><el-button link type="danger" @click="removeSkillFromAgent(skill)">解除绑定</el-button></div></div>
                 <div v-if="genericSkills.length" class="binding-subheading">通用</div>
-                <div v-if="genericSkills.length" class="binding-list"><div v-for="skill in genericSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}</small></div><el-button link type="primary" @click="addSkillToAgent(skill)">绑定到此 Agent</el-button></div></div>
+                <div v-if="genericSkills.length" class="binding-list"><div v-for="skill in genericSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}{{ skill.enabled ? '' : ' · 已停用' }}</small></div><el-button link type="primary" @click="addSkillToAgent(skill)">绑定到此 Agent</el-button></div></div>
                 <div v-if="legacyInlineSkills.length" class="binding-subheading">内嵌（存量）</div>
-                <div v-if="legacyInlineSkills.length" class="binding-list"><div v-for="skill in legacyInlineSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}</small></div><el-tag size="small" type="info" effect="plain">存量</el-tag><el-button link type="danger" :disabled="!props.context.skillCatalogLoaded.value || props.context.deletingSkill.value" @click="removeLegacySkill(skill.skillId)">删除内嵌 Skill</el-button></div></div>
+                <div v-if="legacyInlineSkills.length" class="binding-list"><div v-for="skill in legacyInlineSkills" :key="skill.skillId" class="binding-item"><span class="binding-icon skill-avatar">S</span><div><strong>{{ skill.name || '未命名 Skill' }}</strong><small>{{ skill.skillId }}{{ skill.enabled ? '' : ' · 已停用' }}</small></div><el-tag size="small" type="info" effect="plain">存量</el-tag><el-button link type="danger" :disabled="!props.context.skillCatalogLoaded.value || props.context.deletingSkill.value" @click="removeLegacySkill(skill.skillId)">删除内嵌 Skill</el-button></div></div>
                 <div v-if="!ownedSkills.length && !genericSkills.length && !legacyInlineSkills.length" class="binding-empty">还没有可用的 Skill。</div>
               </template>
             </article>

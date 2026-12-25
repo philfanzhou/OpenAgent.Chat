@@ -10,7 +10,7 @@ Vue 3 工作台与 ASP.NET Core 10 服务同源部署。生产镜像只运行 .N
 ## 工作台导航和状态
 
 - Vue Router 使用 Hash 路由。支持 `#/chat/:conversationId`、`#/files`、`#/tasks/:turnId?conversation=会话ID`、`#/settings/agents`、`#/settings/models`、`#/settings/mcp` 和 `#/diagnostics`。任务链接保留会话 ID，任务离开列表首页后仍可回读轮次。资源权限由服务端校验。
-- Pinia 的 [工作台状态](src/app/workspace.ts) 管理身份、Agent 列表、聊天选择和任务刷新。[授权目录](src/app/useWorkspaceCatalog.ts) 负责刷新模型和运行时。编辑器草稿留在各功能域，切换设置、取消或保存不主动切换聊天 Agent。MCP 与 Skill 的即时绑定操作独立生效，取消编辑不撤销已保存的绑定。
+- Pinia 的 [工作台状态](src/app/workspace.ts) 管理身份、Agent 列表、聊天选择和任务刷新。[授权目录](src/app/useWorkspaceCatalog.ts) 负责刷新模型和运行时。编辑器草稿留在各功能域，切换设置、取消或保存不主动切换聊天 Agent。MCP 与 Skill 的即时绑定操作独立生效，取消编辑不撤销已保存的绑定。MCP 未绑定时通用，绑定后仅对应 Agent 可见，历史多重绑定需在 MCP 配置中修正。Skill 可在目录直接启停，新轮次生效。
 - [流式控制器](src/features/chat/useChatStreaming.ts) 管理请求、重试和订阅。[事件处理](src/features/chat/turnReducer.ts) 更新当前轮次，[历史合并](src/features/chat/conversationReconciler.ts) 负责回读。已开始的轮次断流后，可恢复订阅。服务端确认仍在运行时禁止重复发送。步骤耗时只展示接口返回的值。
 - 任务中心和执行步骤依赖支持对应接口的 OpenAgent 版本。旧版本缺少任务接口时保留页面加载错误及重试入口。
 
@@ -27,11 +27,11 @@ pnpm dev
 
 开发命令先构建页面，再启动 .NET 服务。修改 Vue 代码后重新构建页面，或在另一终端运行 `pnpm exec vite build --watch`。打开 http://localhost:5173 。将 http://localhost:5173/auth/callback 注册为 OIDC 回调地址。
 
-在 `.env.local` 设置登录模式。Basic 模式通过 Chat 的 `POST /auth/login/password` 验证账号，Chat 调用后端 `GET /api/v1/agent/me`，凭据仅保存在服务端会话。JwtBearer 模式需要填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `OPENAGENT_CHAT_TLS_CERT`、`OPENAGENT_CHAT_TLS_KEY` 文件路径及 `OPENAGENT_CHAT_PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
+本地启动时按进程环境变量、`.env.local`、项目根目录 `.env` 的优先级读取配置。根目录 `.env` 只读取 `OPENAGENT_CHAT_*` 和 `OPENAGENT_ALLOW_INSECURE_TLS`。Basic 模式通过 Chat 的 `POST /auth/login/password` 验证账号，Chat 调用后端 `GET /api/v1/agent/me`，凭据仅保存在服务端会话。JwtBearer 模式需要填写下表的 OIDC 配置。Cookie 始终设置 Secure。如浏览器不接受 HTTP localhost 上的 Secure Cookie，或 IdP 要求 HTTPS，请使用受本机信任的 localhost 证书，配置 `OPENAGENT_CHAT_TLS_CERT`、`OPENAGENT_CHAT_TLS_KEY` 文件路径及 `OPENAGENT_CHAT_PUBLIC_ORIGIN=https://localhost:5173`，并同步调整 IdP 回调地址。修改环境变量后重启开发进程。
 
 ## SSO 和运行时配置
 
-配套 Compose 从 `deploy/openagent/.env` 读取 `Authentication__Mode`、`Authentication__Authority`、`Authentication__ClientId` 和 `OPENAGENT_ALLOW_INSECURE_TLS`。在 `deploy/openagent/chat/.env` 填写 Chat 公开来源和可选的客户端专用参数。独立启动时使用下表的运行时变量。
+配套 Compose 从 `deploy/openagent/.env` 读取 `Authentication__Mode`、`Authentication__Authority`、`Authentication__ClientId` 和 `OPENAGENT_ALLOW_INSECURE_TLS`。在同一个共享文件中填写 Chat 公开地址和可选参数。可选的 `deploy/openagent/chat/.env` 可覆盖 `chat.keys` 列出的同名字段，适合单独存放客户端密钥。独立启动时使用下表的运行时变量。
 
 以 `https://chat.example.com` 为例，在 IdP 注册支持 Authorization Code + PKCE S256 的客户端，使用 query 回调模式。注册登录回调 `https://chat.example.com/auth/callback` 和退出返回地址 `https://chat.example.com/`。退出参数 `post_logout_redirect_uri` 取 `OPENAGENT_CHAT_PUBLIC_ORIGIN` 的根地址，保留非默认端口和末尾的 `/`。给客户端授予 Router 需要的 API scope 和 audience，保留现有租户、角色及用户声明映射。启用 Refresh Token，按提供方要求申请相应 scope。
 
@@ -41,7 +41,7 @@ pnpm dev
 | `OPENAGENT_CHAT_PUBLIC_ORIGIN` | 浏览器访问的完整源，含非默认端口，不含路径。生产使用 HTTPS。开发默认 `http://localhost:5173` |
 | `OPENAGENT_CHAT_ROUTER_URL` | Chat 服务端可达的固定 Router 基址，可含网关前缀。建议 HTTPS，HTTP 仅限可信内部网络。开发默认 `http://127.0.0.1:5001` |
 | `OPENAGENT_ALLOW_INSECURE_TLS` | 默认 false。仅在受控测试环境临时设为 true，跳过 Chat 服务端访问 OIDC、Router 和上下文服务时的 HTTPS 证书校验。浏览器仍校验证书。生产环境应安装受信任的 CA |
-| `OPENAGENT_CHAT_OIDC_AUTO_LOGIN` | 独立运行默认 false，配套 Compose 固定为 true。无会话时尝试一次静默登录，主动退出后暂停 |
+| `OPENAGENT_CHAT_OIDC_AUTO_LOGIN` | 独立运行默认 false，配套 Compose 默认 true。无会话时尝试一次静默登录，主动退出后暂停 |
 | `OPENAGENT_CHAT_OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
 | `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
 | `OPENAGENT_CHAT_OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
@@ -67,7 +67,7 @@ pnpm dev
 pnpm check       # .NET 集成测试、Vitest、vue-tsc 和 Vite 生产构建
 pnpm exec playwright install --only-shell chromium  # 首次运行浏览器验证前安装
 pnpm e2e         # 使用上一步 check 构建的 dist，模拟 API 和登录会话
-pnpm preview     # 从 .env.local 读取 SSO 配置，运行生产服务
+pnpm preview     # 从 .env.local 和 .env 读取 SSO 配置，运行生产服务
 # 已通过环境变量配置时也可直接 pnpm start
 docker build -t openagent-chat:local .
 ```

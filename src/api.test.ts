@@ -274,6 +274,26 @@ describe('workspace API', () => {
     expect((second[1].body as FormData).get('agentId')).toBeNull()
   })
 
+  it('scopes MCP discovery to the requested Agent and saves Skill status without sending package data', async () => {
+    const calls = vi.fn().mockImplementation(async () => Response.json([]))
+    vi.stubGlobal('fetch', calls)
+    await mcpApi.listMcpProfiles()
+    await mcpApi.listMcpProfiles('a&b')
+    await skillsApi.setSkillEnabled('weather', false)
+    const server = { name: 'tools', url: 'https://example.test', type: 'Http' as const }
+    await mcpApi.setMcpAgents('tools', [], 'a&b')
+    await mcpApi.saveMcpProfile('tools', server, false, 'a&b')
+    await mcpApi.saveMcpProfile('tools', server, true)
+    await mcpApi.testConnection(server, 'a&b')
+    expect(calls.mock.calls.map(call => call[0])).toEqual([
+      '/api/v1/admin/mcp', '/api/v1/admin/mcp?agentId=a%26b', '/api/v1/admin/skills/weather/enabled',
+      '/api/v1/admin/mcp/tools/agents?agentId=a%26b', '/api/v1/admin/mcp/tools?expectedExists=false&agentId=a%26b',
+      '/api/v1/admin/mcp/tools?expectedExists=true',
+      '/api/v1/admin/mcp/test-connection?agentId=a%26b',
+    ])
+    expect(calls.mock.calls[2][1]).toMatchObject({ method: 'PUT', body: '{"enabled":false}' })
+  })
+
   it('sets MCP and Skill ownership through dedicated endpoints', async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ agentIds: null }), {
       status: 200,

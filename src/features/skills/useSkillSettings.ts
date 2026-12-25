@@ -6,7 +6,7 @@ import { describeResourceOwners, isGenericResource, ownsResource } from '../../s
 import { createAgentBindings } from '../../shared/agentBindings'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
 import { api } from './api'
-import { composeSkillMarkdown, parseSkillMarkdown } from './markdown'
+import { composeSkillMarkdown, hasExtraFrontMatter, parseSkillMarkdown } from './markdown'
 
 const MAX_SKILL_PACKAGE_BYTES = 4 * 1024 * 1024
 
@@ -58,8 +58,7 @@ export function useSkillSettings(options: SettingsOptions) {
   const skillCatalog = ref<SkillCatalogItem[]>([])
   const catalog = createCatalogLoader(skillCatalog, () => api.listSkills(), options.notifyError)
 
-  // 本次上传归属的 Agent；从通用分组发起时为空，上传为通用 Skill。
-  let uploadAgentId: string | undefined
+  const changingSkills = ref(new Set<string>())
 
   const showSkillPicker = ref(false)
 
@@ -106,18 +105,33 @@ export function useSkillSettings(options: SettingsOptions) {
     return catalog.load()
   }
 
-  // 分组键是 Agent 时上传归属该 Agent；未指定时新建通用 Skill。
-  function setUploadGroup(groupKey?: string): void {
-    uploadAgentId = groupKey || undefined
+  async function toggleSkill(skill: SkillCatalogItem): Promise<void> {
+    const id = skill.skillId
+    if (changingSkills.value.has(id)) return
+    changingSkills.value.add(id)
+    const enabled = !skill.enabled
+    const action = enabled ? '启用' : '停用'
+    const scope = isGenericResource(skill) ? '所有 Agent' : describeResourceOwners(skill, options.agents.value)
+    try {
+      await ElMessageBox.confirm(`确认${action}「${skill.name || id}」？将从下一轮对话起影响${scope}。`, action + ' Skill',
+        { confirmButtonText: action, cancelButtonText: '取消', type: 'warning' })
+      if (!skillCatalog.value.includes(skill)) return
+      const saved = await api.setSkillEnabled(id, enabled)
+      if (skillCatalog.value.includes(skill)) upsert(saved)
+      ElMessage.success('Skill 已' + action)
+    } catch (error) {
+      if (!isDialogDismiss(error)) options.notifyError(error)
+    } finally {
+      changingSkills.value.delete(id)
+    }
   }
 
   function currentSkillMarkdown(): string {
     return composeSkillMarkdown(skillEditorName.value, skillEditorDescription.value, skillEditorInstructions.value)
   }
 
-  function openSkillTextEditor(groupKey?: string): void {
-    setUploadGroup(groupKey)
-    skillAgentIds.value = groupKey ? [groupKey] : []
+  function openSkillTextEditor(agentId?: string): void {
+    skillAgentIds.value = agentId ? [agentId] : []
     editingSkillId.value = ''
     skillEditorMode.value = 'form'
     skillEditorName.value = DEFAULT_SKILL_NAME
@@ -146,6 +160,10 @@ export function useSkillSettings(options: SettingsOptions) {
       ElMessage.warning('当前 Markdown 无法解析，请修正 frontmatter 或继续使用源码模式')
       return
     }
+    if (hasExtraFrontMatter(skillMarkdownDraft.value)) {
+      ElMessage.warning('表单无法保留额外的元数据，请在 Markdown 源码中编辑')
+      return
+    }
     applyParsedSkill(parsed)
   }
 
@@ -156,7 +174,7 @@ export function useSkillSettings(options: SettingsOptions) {
       editingSkillId.value = skill.skillId
       skillMarkdownDraft.value = source.markdown
       const parsed = parseSkillMarkdown(source.markdown)
-      if (parsed) {
+      if (parsed && !hasExtraFrontMatter(source.markdown)) {
         applyParsedSkill(parsed)
       } else {
         skillEditorMode.value = 'markdown'
@@ -171,7 +189,7 @@ export function useSkillSettings(options: SettingsOptions) {
     const extension = file.name.toLowerCase().split('.').pop()
     if (extension !== 'zip' && extension !== 'md') throw new Error('Skill 只能上传 .zip 或单文件 .md')
     if (file.size === 0 || file.size > MAX_SKILL_PACKAGE_BYTES) throw new Error('Skill 文件必须在 1B 到 4MB 之间')
-    const installed = await api.uploadSkillCatalog(file, ids ?? uploadAgentId)
+    const installed = await api.uploadSkillCatalog(file, ids)
     upsert(installed.skill)
     ElMessage.success(`Skill 已上传 · ${describeResourceOwners(installed.skill, options.agents.value)}`)
   }
@@ -188,7 +206,6 @@ export function useSkillSettings(options: SettingsOptions) {
       options.notifyError(error)
     } finally {
       uploadingSkill.value = false
-      uploadAgentId = undefined
     }
   }
 
@@ -225,9 +242,8 @@ export function useSkillSettings(options: SettingsOptions) {
       options.notifyError(error)
     } finally {
       uploadingSkill.value = false
-      uploadAgentId = undefined
     }
   }
 
-  return { skillCatalogLoading: catalog.loading, skillCatalogLoaded: catalog.loaded, skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, resetSkillCatalog: catalog.reset, setUploadGroup, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
+  return { skillCatalogLoading: catalog.loading, skillCatalogLoaded: catalog.loaded, skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, resetSkillCatalog: catalog.reset, changingSkills, toggleSkill, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
 }

@@ -14,6 +14,10 @@ export const api = {
     return request<SkillInstanceConfig>(`${root}/${encodeURIComponent(skillId)}/agents`, jsonInit('PUT', { agentIds }))
   },
 
+  setSkillEnabled(skillId: string, enabled: boolean): Promise<SkillInstanceConfig> {
+    return request<SkillInstanceConfig>(`${root}/${encodeURIComponent(skillId)}/enabled`, jsonInit('PUT', { enabled }))
+  },
+
   deleteSkillCatalog(skillId: string): Promise<void> {
     return request<void>(`${root}/${encodeURIComponent(skillId)}`, { method: 'DELETE' })
   },

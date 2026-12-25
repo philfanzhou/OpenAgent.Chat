@@ -16,10 +16,3 @@ export function describeResourceOwners(
   const names = new Map(agents.map(agent => [agent.agentId, agent.name || agent.agentId]))
   return resource.agentIds.map(id => names.get(id) ?? id).join('、')
 }
-
-export function matchesScope(item: AgentOwnershipFields, scope: string): boolean {
-  if (scope === 'all') return true
-  if (scope === 'generic') return isGenericResource(item)
-  if (scope === 'bound') return !isGenericResource(item)
-  return scope.startsWith('agent:') && ownsResource(item, scope.slice(6))
-}

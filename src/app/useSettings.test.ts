@@ -163,10 +163,45 @@ describe('settings composition', () => {
 
     await state.loadConfig()
 
-    expect(state.mcpServers.value).toEqual([server])
+    expect(mcpApi.listMcpProfiles).toHaveBeenCalledWith('agent-1')
+    expect(state.mcpServers.value).toEqual([])
     expect(state.skillCatalog.value).toEqual([expect.objectContaining({ skillId: 'reports' })])
     expect(state.allRagInstances.value).toEqual([expect.objectContaining({ agentId: 'agent-2' })])
     expect(options.notifyError).not.toHaveBeenCalled()
+  })
+
+  it('keeps version metadata intact when editing a Skill package', async () => {
+    const { state } = settings()
+    const skill = { skillId: 'reports', name: 'reports', enabled: false }
+    const markdown = '---\nname: reports\ndescription: report\nmetadata:\n  version: 1.2.3\n---\nBody'
+    vi.spyOn(skillsApi, 'getSkillSource').mockResolvedValue({ markdown })
+    const save = vi.spyOn(skillsApi, 'updateSkillSource').mockResolvedValue(skill)
+    await state.editSkill(skill)
+    expect(state.skillEditorMode.value).toBe('markdown')
+    state.switchSkillEditorMode()
+    expect(state.skillEditorMode.value).toBe('markdown')
+    await state.saveTextSkill()
+    expect(save).toHaveBeenCalledWith('reports', markdown, [])
+  })
+
+  it('preserves Skill status on cancellation and failed writes and ignores late responses after reset', async () => {
+    const { state, options } = settings()
+    const skill = { skillId: 'reports', name: 'Reports', enabled: true, agentIds: [] }
+    state.skillCatalog.value = [skill]
+    const save = vi.spyOn(skillsApi, 'setSkillEnabled').mockRejectedValueOnce(new Error('forbidden'))
+    vi.mocked(ElMessageBox.confirm).mockReset().mockRejectedValueOnce('cancel')
+    await state.toggleSkill(skill)
+    expect(save).not.toHaveBeenCalled()
+    await state.toggleSkill(skill)
+    expect(options.notifyError).toHaveBeenCalledOnce()
+    expect(state.skillCatalog.value[0].enabled).toBe(true)
+    save.mockImplementationOnce(async () => {
+      state.resetSkillCatalog()
+      return { ...skill, enabled: false }
+    })
+    await state.toggleSkill(skill)
+    expect(state.skillCatalog.value).toEqual([])
+    expect(state.changingSkills.value.size).toBe(0)
   })
 
   it('confirms a generic Skill by ID and keeps the last binding on dismissal', async () => {

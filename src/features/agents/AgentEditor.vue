@@ -40,7 +40,7 @@ defineExpose({ close: guard.close })
           <el-form-item label="能力描述" class="span-two"><el-input v-model="config.description" type="textarea" :rows="2" placeholder="说明这个 Agent 擅长处理的请求，供意图识别 Agent 选择。" /></el-form-item>
           <el-form-item label="系统指令" class="span-two"><el-input v-model="config.config.instructions" type="textarea" :rows="4" placeholder="定义 Agent 的角色、边界和输出要求。意图识别 Agent 应要求只返回结构化选择结果。" /></el-form-item>
           <el-form-item label="默认模型"><el-select v-model="defaultModelId" :disabled="!modelsLoaded" clearable placeholder="未指定，使用内嵌模型或在聊天时选择" no-data-text="还没有模型配置，请先在 模型配置中新增"><el-option v-for="model in modelOptions" :key="model.id" :label="`${model.name || model.id} · ${model.modelId}`" :value="model.id" /></el-select><small class="form-help">聊天时仍可手动切换模型。</small><el-alert v-if="missingDefaultModel" title="默认模型不可用，请重新选择或清空。" type="warning" :closable="false" /></el-form-item>
-          <el-form-item label="发布状态"><div class="agent-readonly-value"><el-tag round effect="plain">{{ config.status === 2 ? '已发布' : config.status === 1 ? '待审核' : '草稿' }}</el-tag><span>版本 {{ config.currentVersion || '尚未发布' }}</span></div></el-form-item>
+          <el-form-item label="发布状态"><div class="agent-readonly-value"><el-tag round effect="plain">{{ config.status === 2 ? '已发布' : config.status === 1 ? '待审核' : '草稿' }}</el-tag><span>配置版本 {{ config.currentVersion || '首次保存后生成' }}</span></div></el-form-item>
         </el-form>
       </section>
       <section v-show="tab === 'resources'">

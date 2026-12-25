@@ -37,7 +37,7 @@ async function submit() {
   try {
     for (const item of batch) {
       if (!visible.value || props.agentId !== id) return
-      const saved = await props.save(item, [...new Set([...(item.agentIds ?? []), id])])
+      const saved = await props.save(item, props.kind === 'MCP' ? [id] : [...new Set([...(item.agentIds ?? []), id])])
       if (saved) selected.value = selected.value.filter(key => key !== props.itemKey(item))
       else failed.value++
     }
@@ -52,7 +52,7 @@ async function submit() {
     :title="'添加 ' + kind" append-to-body align-center destroy-on-close width="min(560px, 92vw)"
     :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving">
     <div class="pick-body">
-      <p>为 <strong>{{ target }}</strong> 添加 {{ kind }}，已有绑定会保留。</p>
+      <p>为 <strong>{{ target }}</strong> 添加 {{ kind }}。{{ kind === 'MCP' ? '仅列出未绑定的服务。' : '已有绑定会保留。' }}</p>
       <el-input v-model="query" :placeholder="'搜索 ' + kind" clearable />
       <div class="pick-list">
         <label v-for="item in filtered" :key="itemKey(item)">

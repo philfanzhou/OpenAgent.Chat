@@ -28,6 +28,20 @@ try {
     ['office', '办公助手', '整理会议记录与待办事项'],
   ].map(([agentId, name, description], i) => ({ agentId, name, description, status: i === 3 ? 0 : 2,
     tenantId: 'demo', defaultLlmProfileId: 'default', currentVersion: 'v' + (5 - i) }))
+  const mcp = [
+    { name: 'order-lookup', url: 'https://orders.example.com/mcp', type: 'Http', tokenHeader: 'Authorization', agentIds: ['support'] },
+    { name: 'sales-reports', url: 'https://reports.example.com/mcp', type: 'Http', tokenHeader: 'X-API-Key', protocolVersion: '2025-11-25', agentIds: ['analysis'] },
+    { name: 'calendar', url: 'https://calendar.example.com/sse', type: 'SSE', agentIds: [] },
+  ]
+  const skills = [
+    { name: 'weekly-report', description: '汇总各渠道销售情况，生成周报', resourceCount: 3, packageFileName: 'sales.zip', enabled: true, agentIds: ['analysis'] },
+    { name: 'order-status', description: '跟踪订单和配送进度', packageFileName: 'order-status.md', enabled: false, agentIds: ['support'] },
+  ].map(item => ({ ...item, skillId: item.name, packageFormat: 'Directory', source: 'ObjectStorage' }))
+  const rag = [
+    { id: 'handbook', name: '员工手册', collectionName: 'company-guide', type: 'ragflow', enabled: true, agentIds: [] },
+    { id: 'service', name: '服务规范', collectionName: 'tickets', type: 'qdrant', enabled: false, agentIds: ['support'] },
+  ].map(item => ({ agentId: 'support', instance: { ...item, apiEndpoint: 'https://kb.example.com/' + item.id } }))
+  const mcpReads = []
   const startedAt = '2026-12-19T01:30:00Z'
   const turn = { id: 't1', input: '汇总本周各区域的销售情况', state: 'completed', startedAt,
     endedAt: '2026-12-19T01:30:08Z', queueMilliseconds: 52, steps: [
@@ -79,6 +93,14 @@ try {
       return route.fulfill({ json: { ...record, conversationId: 'c2', title: '其他会话',
         messages: [{ ...record.messages[0], messageId: 'other' }] } })
     }
+    // Return the full list like an older server, exercising the client's Agent boundary too.
+    if (path === '/api/v1/admin/mcp') mcpReads.push(new URL(request.url()).searchParams.get('agentId'))
+    if (path === '/api/v1/admin/skills/order-status/enabled') {
+      assert.equal(request.method(), 'PUT')
+      assert.deepEqual(request.postDataJSON(), { enabled: true })
+      skills[1].enabled = true
+      return route.fulfill({ json: skills[1] })
+    }
     const responses = {
       '/auth/session': { mode: 'Basic', authenticated: true, csrf: 'fixture' },
       '/api/v1/agent/me': { tenantId: 'demo', userId: 'demo-user', username: '演示用户', isAuthenticated: true, canManageSettings: admin },
@@ -90,6 +112,9 @@ try {
       '/api/v1/agent/conversations/c1/approvals/ap1/approve': approval,
       '/api/v1/agent/tasks': { items: taskOnPage ? [{ ...turn, conversationId: 'c1', turnId: turn.id, title: record.title }] : [], pendingCount: pending ? 1 : 0 },
       '/api/v1/agent/files/catalog': { items: [] },
+      '/api/v1/admin/mcp': mcp,
+      '/api/v1/admin/skills': skills,
+      '/api/v1/admin/rag/instances': rag,
       '/api/v1/admin/llm': [{ id: 'default', name: '通用模型', modelId: 'general', contextTokens: 128000 }],
       '/api/v1/admin/agents/support': { ...agents[1], config: { instructions: '', skills: { instances: [] }, mcp: { servers: [] } } },
     }
@@ -99,6 +124,7 @@ try {
   async function capture(name) {
     if (!process.env.SCREEN_DIR) return
     await page.evaluate(() => document.fonts.ready)
+    await page.locator('.el-message').first().waitFor({ state: 'hidden' })
     await page.screenshot({ path: process.env.SCREEN_DIR + '/' + name + '.png', animations: 'disabled' })
   }
   const button = name => page.getByRole('button', { name, exact: true })
@@ -135,6 +161,38 @@ try {
   }
   await page.locator('textarea').first().fill('下周跟进')
   await page.locator('.identity-button').click()
+  for (const [kind, name] of [['MCP', 'order-lookup'], ['Skill', 'order-status'], ['RAG', '员工手册']]) {
+    await page.getByRole('tab', { name: kind + ' 配置' }).click()
+    await page.getByText(name, { exact: true }).first().waitFor()
+    await capture(kind.toLowerCase())
+    if (process.env.TEST_DIST) continue
+    const panel = page.locator('.el-tab-pane:visible')
+    if (kind === 'MCP') {
+      await panel.locator('.catalog-row').filter({ hasText: 'order-lookup' }).getByText('编辑').click()
+      const owner = page.locator('.mcp-edit .el-select').last()
+      await owner.getByText('客户服务').waitFor()
+      await owner.click()
+      assert.equal(await page.getByRole('option', { name: '数据分析助手' }).getAttribute('aria-disabled'), 'true')
+      await page.keyboard.press('Escape')
+      await page.locator('.mcp-edit').getByText('取消').click()
+      await page.locator('.mcp-edit').waitFor({ state: 'hidden' })
+    }
+    const search = panel.getByRole('textbox')
+    await search.fill('客户服务')
+    await panel.getByText('没有匹配的 ' + kind).waitFor()
+    await search.fill({ MCP: 'ORDERS lookup', Skill: '配送 .MD', RAG: 'company-guide' }[kind])
+    assert.equal(await panel.locator('.catalog-row:not(.catalog-head)').count(), 1)
+    await button('清除筛选').click()
+    await panel.locator('.el-select').last().click()
+    await page.getByRole('option', { name: kind === 'MCP' ? 'Bearer Token' : '已停用' }).click()
+    assert.equal(await panel.locator('.catalog-row:not(.catalog-head)').count(), 1)
+    if (kind === 'Skill') {
+      await panel.locator('.el-switch').click()
+      await button('启用').click()
+      await panel.getByText('没有匹配的 Skill').waitFor()
+    }
+    await button('清除筛选').click()
+  }
   await page.getByRole('tab', { name: 'Agent 配置' }).click()
   await page.locator('.agent-overview .catalog-actions').last().waitFor()
   await capture('agents')
@@ -143,6 +201,15 @@ try {
     await page.locator('.agent-overview .catalog-row').filter({ hasText: '客户服务' }).getByText('编辑配置').click()
     await page.locator('.agent-editor').waitFor()
     await capture('editor')
+    await button('工具与知识库').click()
+    await page.locator('.agent-editor').getByText('order-lookup').waitFor()
+    assert.equal(await page.locator('.agent-editor').getByText('sales-reports').count(), 0)
+    await button('添加 MCP').click()
+    await page.locator('.resource-picker').getByText('calendar', { exact: true }).waitFor()
+    assert.equal(await page.locator('.resource-picker .pick-list label').count(), 1)
+    assert.deepEqual(mcpReads.slice(-2), ['support', 'support'])
+    await page.locator('.resource-picker').getByText('取消').click()
+    await page.locator('.resource-picker').waitFor({ state: 'hidden' })
     await button('取消').click()
     await button('＋ 新建 Agent').click()
     await page.locator('.agent-editor input').nth(1).fill('未保存')
@@ -210,7 +277,7 @@ try {
     await page.reload()
     await page.waitForURL('**/#/settings/account')
     assert.equal(await page.getByRole('tab', { name: 'Agent 配置' }).count(), 0)
-    assert.deepEqual(writes, ['/api/v1/agent/conversations/c1/approvals/ap1/approve', '/api/v1/agent/chat/stream'])
+    assert.deepEqual(writes, ['/api/v1/admin/skills/order-status/enabled', '/api/v1/agent/conversations/c1/approvals/ap1/approve', '/api/v1/agent/chat/stream'])
     // Let the identity check finish but keep the engine probe in flight until logout.
     let probe
     await page.route('**/health/report', route => route.fulfill({ json: { items: [], status: 'Healthy' } }))

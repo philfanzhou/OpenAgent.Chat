@@ -102,7 +102,7 @@ export function useSettings(options: SettingsOptions) {
     try {
       const [loadedConfig] = await Promise.all([
         api.getAgentConfig(agentId),
-        mcp.loadMcpProfiles(),
+        mcp.loadMcpProfiles(agentId),
         skill.loadSkillCatalog(),
         rag.loadRagInstances(),
       ])
@@ -193,7 +193,7 @@ export function useSettings(options: SettingsOptions) {
   }
 
   async function createAgentWithCatalog(): Promise<void> {
-    await Promise.all([loadLlmProfiles(), createAgent(), mcp.loadMcpProfiles(), skill.loadSkillCatalog(), rag.loadRagInstances()])
+    await Promise.all([loadLlmProfiles(), createAgent(), skill.loadSkillCatalog(), rag.loadRagInstances()])
   }
 
   async function testHealth(path: '/health' | '/ready'): Promise<void> {

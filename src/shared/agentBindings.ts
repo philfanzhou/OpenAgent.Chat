@@ -28,7 +28,7 @@ export function createAgentBindings<T extends AgentOwnershipFields>(
       return
     }
     if (isGenericResource(resource)
-      && !await confirm(`将「${name(resource)}」绑定到当前 Agent？未绑定的 Agent 将不可见、不可调用。可在资源明细中继续添加其他 Agent。`)) {
+      && !await confirm(`将「${name(resource)}」绑定到当前 Agent？未绑定的 Agent 将不可见、不可调用。`)) {
       return
     }
     if (currentAgentId() === agentId) await save(resource, [...(resource.agentIds ?? []), agentId])
