@@ -57,8 +57,8 @@ async function invoke() {
 <template>
   <div class="trial">
     <div v-if="!canTest" class="notice">
-      <template v-if="!tool.supported">工具名称冲突或不符合命名要求，无法单独控制或试调用。</template>
-      <template v-else-if="!tool.enabled">此工具已停用，启用后可以测试调用。</template>
+      <template v-if="!tool.supported">工具名称冲突或不符合命名要求，仅可查看参数。</template>
+      <template v-else-if="!tool.enabled">此工具已由现有配置停用，仅可查看参数。</template>
       <template v-else>当前可用范围内没有可供你试调用的 Agent。</template>
     </div>
     <template v-else>

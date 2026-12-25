@@ -44,10 +44,10 @@ export function parseArguments(text: string, schema: InputSchema | null): Record
   return value
 }
 
-export function useToolCatalog(id: string, canEditDefinition = () => true) {
+export function useToolCatalog(id: string) {
   const path = '/api/v1/admin/mcp/' + encodeURIComponent(id) + '/tools'
   const catalog = ref<Catalog>()
-  const action = ref<'load' | 'toggle' | 'test'>()
+  const action = ref<'load' | 'test'>()
   const busy = computed(() => !!action.value)
   const error = ref('')
   const result = ref<Result>()
@@ -73,16 +73,10 @@ export function useToolCatalog(id: string, canEditDefinition = () => true) {
     if (!data.agents.some(agent => agent.agentId === agentId.value)) agentId.value = data.agents[0]?.agentId ?? ''
   }
 
-  const current = (tool: Tool) => catalog.value?.tools.find(item => item.name === tool.name && item.supported)
   const load = () => run('load', read, '工具发现失败或超时，请检查服务和管理权限后重试。')
-  const toggle = (tool: Tool, confirm: () => Promise<boolean>) => run('toggle', async () => {
-    if (!canEditDefinition() || current(tool)?.enabled !== tool.enabled || !await confirm() || disposed || !canEditDefinition()) return
-    await request(path, jsonInit('PUT', { name: tool.name, enabled: !tool.enabled }))
-    await read()
-  }, '未能确认保存结果，请刷新工具列表。')
 
   const test = (tool: Tool, input: string, confirm: () => Promise<boolean>) => run('test', async () => {
-    const available = current(tool)
+    const available = catalog.value?.tools.find(item => item.name === tool.name && item.supported)
     if (!available?.enabled || !agentId.value || !catalog.value?.agents.some(a => a.agentId === agentId.value)) return
     let args
     try { args = parseArguments(input, available.inputSchema) }
@@ -95,5 +89,5 @@ export function useToolCatalog(id: string, canEditDefinition = () => true) {
     if (approved) result.value = response
   }, '授权未通过、审批已过期或网络异常。结果未确认，请先核对外部系统。')
 
-  return { catalog, busy, action, error, result, agentId, load, toggle, test, dispose: () => { disposed = true } }
+  return { catalog, busy, action, error, result, agentId, load, test, dispose: () => { disposed = true } }
 }
