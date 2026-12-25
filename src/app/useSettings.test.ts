@@ -184,26 +184,6 @@ describe('settings composition', () => {
     expect(save).toHaveBeenCalledWith('reports', markdown, [])
   })
 
-  it('preserves Skill status on cancellation and failed writes and ignores late responses after reset', async () => {
-    const { state, options } = settings()
-    const skill = { skillId: 'reports', name: 'Reports', enabled: true, agentIds: [] }
-    state.skillCatalog.value = [skill]
-    const save = vi.spyOn(skillsApi, 'setSkillEnabled').mockRejectedValueOnce(new Error('forbidden'))
-    vi.mocked(ElMessageBox.confirm).mockReset().mockRejectedValueOnce('cancel')
-    await state.toggleSkill(skill)
-    expect(save).not.toHaveBeenCalled()
-    await state.toggleSkill(skill)
-    expect(options.notifyError).toHaveBeenCalledOnce()
-    expect(state.skillCatalog.value[0].enabled).toBe(true)
-    save.mockImplementationOnce(async () => {
-      state.resetSkillCatalog()
-      return { ...skill, enabled: false }
-    })
-    await state.toggleSkill(skill)
-    expect(state.skillCatalog.value).toEqual([])
-    expect(state.changingSkills.value.size).toBe(0)
-  })
-
   it('confirms a generic Skill by ID and keeps the last binding on dismissal', async () => {
     const { state, options } = settings()
     state.config.value = agentConfig()

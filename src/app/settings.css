@@ -117,7 +117,6 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
 .catalog-empty strong { color: var(--text); font-size: 15px; }
 .catalog-empty button { border: none; background: transparent; color: var(--accent-hover); cursor: pointer; }
 .catalog-warning { color: var(--warn); }
-.catalog-state { display: flex; gap: 6px; align-items: center; }
 .catalog-actions .el-button.is-disabled { opacity: .5; }
 @container catalog (max-width: 650px) {
   .catalog-filters > .el-input { flex-basis: 100%; max-width: 100%; }
@@ -128,7 +127,7 @@ html[data-theme='dark'] .health-banner, html[data-theme='dark'] .health-detail {
 .catalog-grid { overflow-x: auto; }
 .catalog-grid.agent-overview .catalog-row { min-width: 650px; grid-template-columns: minmax(140px, 1fr) minmax(135px, 1.85fr) 65px 42px minmax(75px, 1fr) 72px; }
 .catalog-grid.mcp-overview .catalog-row { min-width: 840px; grid-template-columns: minmax(145px, 1.1fr) 2fr 122px 86px 1fr 160px; }
-.catalog-grid.skill-overview .catalog-row { min-width: 785px; grid-template-columns: minmax(135px, 1.15fr) 1.8fr 1.25fr 94px 1fr 86px; }
+.catalog-grid.skill-overview .catalog-row { min-width: 785px; grid-template-columns: minmax(135px, 1.15fr) 1.8fr 1.25fr 64px 1fr 86px; }
 .catalog-grid.rag-overview .catalog-row { min-width: 900px; grid-template-columns: minmax(200px, 2fr) 1fr 150px 1fr 1fr 150px; }
 .catalog-grid .catalog-row > * { grid-column: auto; min-width: 0; }
 .catalog-grid .catalog-name span { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

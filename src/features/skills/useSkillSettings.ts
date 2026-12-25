@@ -58,8 +58,6 @@ export function useSkillSettings(options: SettingsOptions) {
   const skillCatalog = ref<SkillCatalogItem[]>([])
   const catalog = createCatalogLoader(skillCatalog, () => api.listSkills(), options.notifyError)
 
-  const changingSkills = ref(new Set<string>())
-
   const showSkillPicker = ref(false)
 
   const currentAgentId = computed(() => options.agentId() ?? '')
@@ -103,27 +101,6 @@ export function useSkillSettings(options: SettingsOptions) {
 
   function loadSkillCatalog(): Promise<boolean> {
     return catalog.load()
-  }
-
-  async function toggleSkill(skill: SkillCatalogItem): Promise<void> {
-    const id = skill.skillId
-    if (changingSkills.value.has(id)) return
-    changingSkills.value.add(id)
-    const enabled = !skill.enabled
-    const action = enabled ? '启用' : '停用'
-    const scope = isGenericResource(skill) ? '所有 Agent' : describeResourceOwners(skill, options.agents.value)
-    try {
-      await ElMessageBox.confirm(`确认${action}「${skill.name || id}」？将从下一轮对话起影响${scope}。`, action + ' Skill',
-        { confirmButtonText: action, cancelButtonText: '取消', type: 'warning' })
-      if (!skillCatalog.value.includes(skill)) return
-      const saved = await api.setSkillEnabled(id, enabled)
-      if (skillCatalog.value.includes(skill)) upsert(saved)
-      ElMessage.success('Skill 已' + action)
-    } catch (error) {
-      if (!isDialogDismiss(error)) options.notifyError(error)
-    } finally {
-      changingSkills.value.delete(id)
-    }
   }
 
   function currentSkillMarkdown(): string {
@@ -245,5 +222,5 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  return { skillCatalogLoading: catalog.loading, skillCatalogLoaded: catalog.loaded, skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, resetSkillCatalog: catalog.reset, changingSkills, toggleSkill, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
+  return { skillCatalogLoading: catalog.loading, skillCatalogLoaded: catalog.loaded, skillAgentIds, agents: options.agents, currentAgentId, uploadingSkill, showSkillTextEditor, skillMarkdownDraft, skillEditorMode, skillEditorName, skillEditorDescription, skillEditorInstructions, editingSkillId, skillCatalog, ownedSkills, genericSkills, skillPickerOptions, showSkillPicker, addSkillToAgent, removeSkillFromAgent, openSkillPicker, setSkillAgents, loadSkillCatalog, resetSkillCatalog: catalog.reset, openSkillTextEditor, switchSkillEditorMode, editSkill, uploadSkillPackage, deleteSkillCatalog, saveTextSkill }
 }

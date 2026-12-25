@@ -95,12 +95,6 @@ try {
     }
     // Return the full list like an older server, exercising the client's Agent boundary too.
     if (path === '/api/v1/admin/mcp') mcpReads.push(new URL(request.url()).searchParams.get('agentId'))
-    if (path === '/api/v1/admin/skills/order-status/enabled') {
-      assert.equal(request.method(), 'PUT')
-      assert.deepEqual(request.postDataJSON(), { enabled: true })
-      skills[1].enabled = true
-      return route.fulfill({ json: skills[1] })
-    }
     const responses = {
       '/auth/session': { mode: 'Basic', authenticated: true, csrf: 'fixture' },
       '/api/v1/agent/me': { tenantId: 'demo', userId: 'demo-user', username: '演示用户', isAuthenticated: true, canManageSettings: admin },
@@ -187,9 +181,9 @@ try {
     await page.getByRole('option', { name: kind === 'MCP' ? 'Bearer Token' : '已停用' }).click()
     assert.equal(await panel.locator('.catalog-row:not(.catalog-head)').count(), 1)
     if (kind === 'Skill') {
-      await panel.locator('.el-switch').click()
-      await button('启用').click()
-      await panel.getByText('没有匹配的 Skill').waitFor()
+      const row = panel.locator('.catalog-row:not(.catalog-head)')
+      await row.getByText('已停用', { exact: true }).waitFor()
+      assert.equal(await row.getByRole('switch').count(), 0)
     }
     await button('清除筛选').click()
   }
@@ -277,7 +271,7 @@ try {
     await page.reload()
     await page.waitForURL('**/#/settings/account')
     assert.equal(await page.getByRole('tab', { name: 'Agent 配置' }).count(), 0)
-    assert.deepEqual(writes, ['/api/v1/admin/skills/order-status/enabled', '/api/v1/agent/conversations/c1/approvals/ap1/approve', '/api/v1/agent/chat/stream'])
+    assert.deepEqual(writes, ['/api/v1/agent/conversations/c1/approvals/ap1/approve', '/api/v1/agent/chat/stream'])
     // Let the identity check finish but keep the engine probe in flight until logout.
     let probe
     await page.route('**/health/report', route => route.fulfill({ json: { items: [], status: 'Healthy' } }))

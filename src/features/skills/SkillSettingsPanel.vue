@@ -6,13 +6,13 @@ import WorkspaceIcon from '../../shared/WorkspaceIcon.vue'
 import type { useSkillSettings } from './useSkillSettings'
 
 const props = defineProps<{ context: ReturnType<typeof useSkillSettings> }>()
-const { skillCatalog, agents, uploadingSkill, loadSkillCatalog, openSkillTextEditor, editSkill, uploadSkillPackage, deleteSkillCatalog, toggleSkill, changingSkills } = props.context
+const { skillCatalog, agents, uploadingSkill, loadSkillCatalog, openSkillTextEditor, editSkill, uploadSkillPackage, deleteSkillCatalog } = props.context
 const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
 </script>
 <template>
   <input ref="packageInput" type="file" hidden accept=".zip,.md" @change="uploadSkillPackage" />
   <ResourceCatalog kind="Skill" :items="skillCatalog" :item-key="item => item.skillId" @refresh="loadSkillCatalog"
-    summary="停用后新对话轮次不再加载该技能，文件和绑定会保留。"
+    summary="可按文件类型和状态筛选，在编辑页管理技能内容与绑定的 Agent。"
     placeholder="搜索名称、ID、用途或文件名" :search="item => [item.name, item.skillId, item.description, item.packageFileName, item.source, item.packageFormat]"
     :filters="[
       { label: '文件类型', options: { zip: 'ZIP', md: 'Markdown' }, value: item => item.packageFileName?.split('.').pop()?.toLowerCase() || '' },
@@ -34,11 +34,7 @@ const packageInput = useTemplateRef<HTMLInputElement>('packageInput')
         <span class="catalog-model" :title="item.packageFileName || ''">{{ item.packageFileName || '未记录文件名' }}</span>
         <small :title="[item.source, item.packageFormat].filter(Boolean).join(' · ')">{{ item.resourceCount ?? 0 }} 个资源</small>
       </div>
-      <div class="catalog-state">
-        <el-switch :model-value="item.enabled" size="small" :aria-label="item.name + ' 启用状态'"
-          :loading="changingSkills.has(item.skillId)" @change="toggleSkill(item)" />
-        {{ item.enabled ? '已启用' : '已停用' }}
-      </div>
+      <span>{{ item.enabled ? '已启用' : '已停用' }}</span>
       <span class="catalog-model" :title="describeResourceOwners(item, agents)">{{ describeResourceOwners(item, agents) }}</span>
       <div class="catalog-actions">
         <el-button link @click="editSkill(item)">编辑</el-button>
