@@ -8,11 +8,11 @@ const emit = defineEmits<{ accessChanged: [] }>()
 const state = useRoleAccess({ onChanged: () => emit('accessChanged') })
 
 const {
-  selectedUsers, pageSize, roles, agents, chips, activeChip, configuration, loadingConfiguration, configurationError,
+  pageSize, roles, agents, chips, activeChip, configuration, loadingConfiguration, configurationError,
   summary, filter, pageIndex, users, hasMore, loadingUsers, usersError, selectedIds, savingUserId,
   bulkRoleId, applyingBulk, invitationLogin, invitationRoleId, addingInvitation, newRoleName, creatingRole,
   savingPolicyFor,
-  load, selectChip, search, setPage, setSelection, changeRole, applyBulkRole, removePending, addInvitation,
+  load, selectChip, search, setPage, setSelection, changeRole, applyBulkRole, removeUser, addInvitation,
   createRole, policyOf, editPolicy, isPolicyDirty, discardPolicyDraft, savePolicy,
 } = state
 
@@ -58,7 +58,7 @@ onMounted(() => void load())
     <div class="section-heading">
       <div>
         <h3>角色配置</h3>
-        <p>内置 Admin 可管理系统配置和角色。请先为已登录用户分配 Admin，再撤销原管理员权限。每个租户至少保留一名管理员。</p>
+        <p>内置 Admin 可管理系统配置和角色。每个租户至少保留一名已登录的管理员，待登录的预分配不计入。</p>
       </div>
       <div class="section-actions">
         <el-button :loading="loadingConfiguration || loadingUsers" @click="load()">刷新</el-button>
@@ -97,7 +97,7 @@ onMounted(() => void load())
             <span>已选 {{ selectedIds.length }} 人</span>
             <el-select v-model="bulkRoleId" :disabled="applyingBulk" aria-label="批量设置的角色" placeholder="设为角色">
               <el-option label="清除角色" value="" />
-              <el-option v-for="role in roles" :key="role.id" :disabled="role.isAdministrator && selectedUsers.some(user => user.pending)" :label="role.isAdministrator ? role.name + '（系统管理）' : role.name" :value="role.id" />
+              <el-option v-for="role in roles" :key="role.id" :label="role.isAdministrator ? role.name + '（系统管理）' : role.name" :value="role.id" />
             </el-select>
             <el-button type="primary" :loading="applyingBulk" @click="applyBulkRole">应用</el-button>
           </div>
@@ -123,17 +123,20 @@ onMounted(() => void load())
                 :disabled="!!savingUserId || applyingBulk" :aria-label="`${row.username} 的角色`"
                 @change="changeRole(row, $event)">
                 <el-option v-if="!row.pending" label="未分配" value="" />
-                <el-option v-for="role in roles" :key="role.id" :disabled="role.isAdministrator && row.pending" :label="role.isAdministrator ? role.name + '（系统管理）' : role.name" :value="role.id" />
+                <el-option v-for="role in roles" :key="role.id" :label="role.isAdministrator ? role.name + '（系统管理）' : role.name" :value="role.id" />
               </el-select>
             </template>
           </el-table-column>
-          <el-table-column label="SSO 用户 ID" min-width="150" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.subject || '—' }}</template>
+          <el-table-column label="用户 ID / 身份来源" min-width="150" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.subject || '—' }}
+              <div v-if="row.issuer" class="role-user-detail">{{ row.issuer }}</div>
+            </template>
           </el-table-column>
           <el-table-column label="操作" width="80">
             <template #default="{ row }">
-              <el-button v-if="row.pending" link type="danger" :disabled="!!savingUserId || applyingBulk"
-                :aria-label="`删除对 ${row.username} 的预分配`" @click="removePending(row)">删除</el-button>
+              <el-button link type="danger" :disabled="!!savingUserId || applyingBulk"
+                :aria-label="row.pending ? `删除对 ${row.username} 的预分配` : `删除用户 ${row.username}`" @click="removeUser(row)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -142,24 +145,24 @@ onMounted(() => void load())
           @current-change="setPage($event - 1)" />
 
         <div class="role-block">
-          <h4>为尚未登录的同事预分配</h4>
-          <p>填写对方的企业登录名或已验证的邮箱。对方首次登录工作台时自动获得所选角色，之后可以像其他用户一样在上方列表里修改。</p>
-          <form class="role-create" aria-label="添加预分配" @submit.prevent="addInvitation">
+          <h4>按登录名或邮箱分配角色</h4>
+          <p>先按用户名或已验证邮箱查找，核对身份后立即分配。未找到时创建预分配。含 @ 的预分配需验证邮箱后才能领取。</p>
+          <form class="role-create" aria-label="按登录名或邮箱分配角色" @submit.prevent="addInvitation">
             <el-input v-model="invitationLogin" :maxlength="256" :disabled="addingInvitation" aria-label="登录名或邮箱"
               aria-required="true" placeholder="登录名或邮箱（必填），例如 wangwu 或 wangwu@corp.com" />
             <el-select v-model="invitationRoleId" class="role-create-role" :disabled="addingInvitation || !roles.length"
-              aria-required="true" aria-label="预分配的角色" :placeholder="roles.length ? '选择角色（必填）' : '请先新建角色'">
-              <el-option v-for="role in roles" :key="role.id" :disabled="role.isAdministrator" :label="role.isAdministrator ? role.name + '（系统管理）' : role.name" :value="role.id" />
+              aria-required="true" aria-label="要分配的角色" :placeholder="roles.length ? '选择角色（必填）' : '请先新建角色'">
+              <el-option v-for="role in roles" :key="role.id" :label="role.isAdministrator ? role.name + '（系统管理）' : role.name" :value="role.id" />
             </el-select>
             <el-button type="primary" native-type="submit" :loading="addingInvitation"
-              :disabled="!invitationLogin.trim() || !invitationRoleId">添加预分配</el-button>
+              :disabled="!invitationLogin.trim() || !invitationRoleId || !!savingUserId || applyingBulk">分配角色</el-button>
           </form>
           <p v-if="summary?.pending" class="role-hint">当前有 {{ summary.pending }} 条预分配在等待对方首次登录。</p>
         </div>
 
       </div>
       <div v-show="section === 'Agent 访问范围'" class="role-block policies">
-        <p>用户只要有权访问一个绑定的 Agent，就能看到对应的 Skill、MCP 和 RAG。通用资源对所有用户可见。</p>
+        <p>MCP 绑定后仅对应 Agent 可用。Skill 和 RAG 可由多个 Agent 共享。用户只能通过有权限的 Agent 使用这些资源。</p>
         <el-empty v-if="!agents.length" description="当前租户暂无 Agent" :image-size="48" />
         <el-table v-else :data="agents" row-key="agentId" empty-text="当前租户暂无 Agent">
           <el-table-column label="Agent" min-width="200" show-overflow-tooltip>
