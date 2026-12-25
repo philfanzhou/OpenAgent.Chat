@@ -76,7 +76,7 @@ export function useMcpSettings(options: SettingsOptions) {
 
   async function setMcpAgents(server: McpServerConfig, agentIds: string[] | null): Promise<McpServerConfig | null> {
     try {
-      const saved = await api.setMcpAgents(server.name, agentIds)
+      const saved = await api.setMcpAgents(server.name, agentIds, server.revision)
       upsert(saved)
       return saved
     } catch (error) {
@@ -166,7 +166,7 @@ export function useMcpSettings(options: SettingsOptions) {
     if (!server) return
     try {
       await ElMessageBox.confirm(`确认删除 MCP「${server.name}」吗？归属它的 Agent 将立即失去这个 MCP。`, '删除 MCP', { type: 'warning' })
-      await api.deleteMcpProfile(server.name)
+      await api.deleteMcpProfile(server.name, server.revision)
       const index = mcpServers.value.findIndex(item => isSameServerName(item.name, server.name))
       if (index >= 0) mcpServers.value.splice(index, 1)
       if (selectedMcpIndex.value >= mcpServers.value.length) selectedMcpIndex.value = mcpServers.value.length - 1

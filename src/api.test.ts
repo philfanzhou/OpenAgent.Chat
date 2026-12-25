@@ -293,6 +293,21 @@ describe('workspace API', () => {
     ])
   })
 
+  it('sends the opened revision on destructive catalog operations', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', {
+      headers: { 'Content-Type': 'application/json' },
+    })))
+    vi.stubGlobal('fetch', fetchMock)
+    await mcpApi.deleteMcpProfile('tools', 'rev-1')
+    await mcpApi.setMcpAgents('tools', [], 'rev-2')
+    await ragApi.deleteRag('docs', 'a', 'rev-3')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/admin/mcp/tools?revision=rev-1',
+      '/api/v1/admin/mcp/tools/agents?revision=rev-2',
+      '/api/v1/admin/rag/docs?agentId=a&revision=rev-3',
+    ])
+  })
+
   it('sets MCP and Skill ownership through dedicated endpoints', async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ agentIds: null }), {
       status: 200,

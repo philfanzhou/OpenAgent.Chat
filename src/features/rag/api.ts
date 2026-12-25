@@ -15,8 +15,9 @@ export const api = {
     return request<RagInstanceConfig>(`${ragInstanceUrl(id, agentId)}&createOnly=${createOnly}`, jsonInit('PUT', instance))
   },
 
-  deleteRag(id: string, agentId: string): Promise<void> {
-    return request<void>(ragInstanceUrl(id, agentId), { method: 'DELETE' })
+  deleteRag(id: string, agentId: string, revision?: string): Promise<void> {
+    const suffix = revision ? `&revision=${encodeURIComponent(revision)}` : ''
+    return request<void>(ragInstanceUrl(id, agentId) + suffix, { method: 'DELETE' })
   },
 
   testRag(instance: RagInstanceConfig): Promise<RagTestResult> {

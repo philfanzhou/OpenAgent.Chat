@@ -139,7 +139,7 @@ describe('useMcpSettings ownership', () => {
   beforeEach(() => vi.clearAllMocks())
 
   it('asks before turning a generic server into an Agent-owned one', async () => {
-    const generic: McpServerConfig = { name: 'shared', url: 'https://example.test', type: 'Http', agentIds: [] }
+    const generic: McpServerConfig = { name: 'shared', url: 'https://example.test', type: 'Http', agentIds: [], revision: 'version-a' }
     const owned: McpServerConfig = { ...generic, agentIds: ['agent-1'] }
     vi.mocked(api.setMcpAgents).mockResolvedValueOnce(owned)
     const state = useMcpSettings(options)
@@ -148,7 +148,7 @@ describe('useMcpSettings ownership', () => {
     await state.addMcpToAgent(generic)
 
     expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
-    expect(api.setMcpAgents).toHaveBeenCalledWith('shared', ['agent-1'])
+    expect(api.setMcpAgents).toHaveBeenCalledWith('shared', ['agent-1'], 'version-a')
     expect(state.ownedMcpServers.value).toEqual([owned])
     expect(state.genericServers.value).toEqual([])
   })
@@ -165,7 +165,7 @@ describe('useMcpSettings ownership', () => {
     await state.addMcpToAgent(server)
 
     expect(ElMessageBox.confirm).not.toHaveBeenCalled()
-    expect(api.setMcpAgents).toHaveBeenCalledWith('other', merged)
+    expect(api.setMcpAgents).toHaveBeenCalledWith('other', merged, undefined)
   })
 
   it('asks before the last ownership is removed and then makes the server generic', async () => {
@@ -177,7 +177,7 @@ describe('useMcpSettings ownership', () => {
     await state.removeMcpFromAgent(owned)
 
     expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
-    expect(api.setMcpAgents).toHaveBeenCalledWith('solo', [])
+    expect(api.setMcpAgents).toHaveBeenCalledWith('solo', [], undefined)
     expect(state.mcpServers.value[0]?.agentIds).toEqual([])
   })
 
@@ -190,7 +190,7 @@ describe('useMcpSettings ownership', () => {
     await state.removeMcpFromAgent(owned)
 
     expect(ElMessageBox.confirm).not.toHaveBeenCalled()
-    expect(api.setMcpAgents).toHaveBeenCalledWith('both', ['agent-2'])
+    expect(api.setMcpAgents).toHaveBeenCalledWith('both', ['agent-2'], undefined)
   })
 
   it('leaves the ownership untouched when the confirmation is dismissed', async () => {
@@ -225,6 +225,21 @@ it('coalesces repeated binding changes for the same MCP', async () => {
   const save = vi.mocked(api.setMcpAgents).mockClear().mockResolvedValue(entry)
   await Promise.all([state.addMcpToAgent(entry), state.addMcpToAgent({ ...entry })])
   expect(save).toHaveBeenCalledOnce()
+})
+
+it('keeps the opened MCP revision and draft when a same-name replacement conflicts', async () => {
+  const state = useMcpSettings(options)
+  const original: McpServerConfig = { name: 'docs', type: 'Http', url: 'https://example.test', revision: 'original' }
+  state.mcpServers.value = [original]
+  state.editMcp(original)
+  state.mcpDraft.value.url = 'https://edited.test'
+  state.mcpServers.value = [{ ...original, revision: 'replacement' }]
+  const save = vi.mocked(api.saveMcpProfile).mockRejectedValueOnce(new Error('conflict'))
+  await state.saveMcp()
+  expect(save).toHaveBeenLastCalledWith('docs', expect.objectContaining({ revision: 'original' }), false)
+  expect(state.showMcpEditor.value).toBe(true)
+  expect(state.mcpDraft.value.url).toBe('https://edited.test')
+  expect(state.mcpServers.value[0].revision).toBe('replacement')
 })
 
 it('preserves concurrent ownership changes on ordinary MCP edits but sends explicit unbinding', async () => {

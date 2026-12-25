@@ -106,7 +106,11 @@ export function useRagSettings(options: SettingsOptions) {
         throw new Error('RAG 实例 ID 已存在，请使用其他 ID')
       const createOnly = selectedRagIndex.value < 0
       const draft = { ...ragDraft.value }
-      if (!createOnly && sameOwners(initialOwners, draft.agentIds)) delete draft.agentIds
+      if (!createOnly) {
+        if (sameOwners(initialOwners, draft.agentIds)) delete draft.agentIds
+        // The editor cannot change secret references. Do not replay an old one on an ordinary edit.
+        if (!draft.apiKey?.trim() || draft.apiEndpoint !== initialEndpoint) delete draft.apiKeySecretRef
+      }
       await api.saveRag(id, sourceAgentId, draft, createOnly)
       showRagEditor.value = false
       ElMessage.success('RAG 配置已保存')
@@ -119,7 +123,7 @@ export function useRagSettings(options: SettingsOptions) {
     if (!instance) return
     try {
       await ElMessageBox.confirm(`确认移除 RAG「${instance.name || instance.id}」吗？`, '移除 RAG', { type: 'warning' })
-      await api.deleteRag(instance.id, agentId)
+      await api.deleteRag(instance.id, agentId, instance.revision)
       ElMessage.success('RAG 已移除')
       await loadRagInstances()
     } catch (error) {

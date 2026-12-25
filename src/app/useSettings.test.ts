@@ -264,6 +264,23 @@ describe('settings composition', () => {
     expect(state.ragDraft.value.apiKeySecretRef).toBe('stored')
   })
 
+  it('keeps the original RAG revision without replaying the stored reference after refresh', async () => {
+    const { state } = settings()
+    const original = { ...ragInstance, revision: 'original', apiKeySecretRef: 'previous', apiKey: '' }
+    const list = vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([{ agentId: 'agent-1', instance: original }])
+    await state.loadRagInstances()
+    state.editRagOf('agent-1', 'rag-1')
+    state.ragDraft.value.name = 'rename'
+    list.mockResolvedValue([{ agentId: 'agent-1', instance: { ...original, revision: 'replacement' } }])
+    await state.loadRagInstances()
+    const save = vi.spyOn(ragApi, 'saveRag').mockRejectedValueOnce(new Error('conflict'))
+    await state.saveRag()
+    expect(save.mock.calls[0][2]).toMatchObject({ revision: 'original', name: 'rename' })
+    expect(save.mock.calls[0][2]).not.toHaveProperty('apiKeySecretRef')
+    expect(state.showRagEditor.value).toBe(true)
+    expect(state.ragDraft.value.apiKeySecretRef).toBe('previous')
+  })
+
   it('edits RAG scope independently of its storage Agent and keeps cancellation local', async () => {
     const { state } = settings()
     state.config.value = agentConfig()
@@ -285,11 +302,11 @@ describe('settings composition', () => {
 
   it('deletes the source record and refreshes the RAG catalog', async () => {
     const { state } = settings()
-    state.allRagInstances.value = [{ agentId: 'agent-2', instance: ragInstance }]
+    state.allRagInstances.value = [{ agentId: 'agent-2', instance: { ...ragInstance, revision: 'original' } }]
     vi.spyOn(ragApi, 'listRagInstances').mockResolvedValue([])
     const spy = vi.spyOn(ragApi, 'deleteRag').mockResolvedValue(undefined)
     await state.deleteRagOf('agent-2', 'rag-1')
-    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-2')
+    expect(spy).toHaveBeenCalledWith('rag-1', 'agent-2', 'original')
     expect(state.allRagInstances.value).toEqual([])
   })
 

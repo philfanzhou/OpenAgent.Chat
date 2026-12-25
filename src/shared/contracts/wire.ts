@@ -236,6 +236,7 @@ export interface AgentOwnershipFields {
 }
 
 export interface McpServerConfig extends AgentOwnershipFields {
+  revision?: string
   tokenHeader?: 'None' | 'Authorization' | 'X-API-Key' | null
   token?: string
   name: string
@@ -317,6 +318,7 @@ export interface LlmTestResult {
 }
 
 export interface RagInstanceConfig extends AgentOwnershipFields {
+  revision?: string
   id: string
   name: string
   enabled: boolean
