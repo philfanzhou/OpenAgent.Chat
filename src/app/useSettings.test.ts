@@ -194,6 +194,27 @@ describe('settings composition', () => {
     expect(save).toHaveBeenCalledWith('reports', markdown, undefined, 2, '1')
   })
 
+  it('blocks an image connection as a chat default and leaves image bindings to the API', async () => {
+    const { state, options } = settings()
+    const config = agentConfig()
+    const openCode = { defaultLlmProfileId: 'art', imageModels: [{ profileId: 'art' }] }
+    config.config.openCode = openCode
+    state.config.value = config
+    state.llmProfiles.value = [
+      { ...state.llmDraft.value, id: 'art', format: 'OpenAIImages' },
+      { ...state.llmDraft.value, id: 'vision', modality: 'Multimodal' },
+    ]
+    const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(config)
+    await state.saveConfig()
+    expect(save).not.toHaveBeenCalled()
+    expect(options.notifyError).toHaveBeenCalledOnce()
+
+    openCode.defaultLlmProfileId = 'vision'
+    await state.saveConfig()
+    expect(save.mock.calls[0]?.[1].config.openCode).toEqual({ defaultLlmProfileId: 'vision' })
+    expect(openCode.imageModels).toHaveLength(1)
+  })
+
   it('creates an Agent with three explicit empty selections', async () => {
     const { state } = settings()
     stubCatalogs()
