@@ -22,13 +22,13 @@ const record = {
   ],
 } as ConversationRecord
 
-function setup() {
+function setup(onOpen: (target: ConversationRecord) => ConversationRecord = target => target) {
   const selected = ref<ConversationRecord | null>(record)
   const sendInput = vi.fn(async () => {})
   const notify = vi.fn()
   const branches = useMessageBranches({
     selected, streaming: ref(false),
-    open: async target => { selected.value = target },
+    open: async target => { selected.value = onOpen(target) },
     sendInput, locate: vi.fn(), notify,
   })
   return { branches, sendInput, selected, notify }
@@ -53,6 +53,68 @@ describe('versioned message actions', () => {
     }
     expect(prepareBranch(record, record.messages![1]!, 'branch')).toBeUndefined()
   })
+
+  it.each(['Failed', 'Cancelled', 'Interrupted', 'Completed'] as const)(
+    'allows earlier completed answers after a settled stop (%s)', async status => {
+      const stopped = { ...answer, messageId: 'partial', sequence: 6, metadata: { executionStatus: 'Cancelled' } }
+      const parent: ConversationRecord = {
+        ...record, status, messages: [...record.messages!, { ...question, messageId: 'later', sequence: 5 }, stopped],
+        turns: [{ id: 't', state: status === 'Failed' ? 'failed' : status === 'Cancelled' ? 'cancelled' : 'interrupted',
+          steps: [{ kind: 'tool', id: 's', sequence: 1, state: 'completed' }] }],
+      }
+      const { branches, sendInput, selected } = setup()
+      selected.value = parent
+      expect(prepareBranch(parent, stopped, 'regenerate')).toBeUndefined()
+      expect(branches.available.value).toBe(true)
+      branches.begin(answer, 'regenerate')
+      const source = branches.pending.value!.source
+      vi.mocked(api.createBranch).mockResolvedValue({ conversationId: 'child', created: true, source, fileIds: ['f'] })
+      vi.mocked(api.getConversation).mockResolvedValueOnce(parent)
+        .mockResolvedValueOnce({ ...record, conversationId: 'child', version: 1, branchSource: source })
+      await branches.confirm()
+      expect(api.createBranch).toHaveBeenCalledWith({ conversationId: 'parent', messageId: 'a', operation: 'regenerate' }, expect.any(String))
+      expect(sendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: question.content }))
+    })
+
+  it('requires a matching interrupted receipt and no unsettled operations or steps', () => {
+    const parent = { ...record, status: 'Interrupted' as const }
+    const turn = { id: 't', state: 'interrupted' }
+    expect(mayBranch(parent)).toBe(false)
+    expect(mayBranch({ ...parent, turns: [turn, { id: 'later', state: 'completed' }] })).toBe(false)
+    for (const state of ['queued', 'running', 'waiting_approval']) {
+      expect(mayBranch({ ...parent, turns: [{ id: 'first', state }, turn] })).toBe(false)
+    }
+    expect(mayBranch({ ...parent, turns: [{ ...turn, operations: [{ id: 'op', name: 'test', state: 'unknown' }] }] })).toBe(false)
+    expect(mayBranch({ ...parent, turns: [{ ...turn, steps: [{ id: 's', kind: 'tool', sequence: 1, state: 'unknown' }] }] })).toBe(false)
+  })
+
+  it('blocks pending approvals and approved tools without a result, but permits expired requests', () => {
+    const approval = { approvalId: 'a', toolName: 'test', previewJson: '', createdAt: '', state: 0, execution: 0 }
+    const pending = { ...approval, expiresAt: new Date(Date.now() + 60_000).toISOString() }
+    const expired = { ...approval, expiresAt: new Date(0).toISOString() }
+    expect(mayBranch({ ...record, approvals: [pending] })).toBe(false)
+    expect(mayBranch({ ...record, approvals: [approval] })).toBe(false)
+    expect(mayBranch({ ...record, approvals: [expired] })).toBe(true)
+    expect(mayBranch({ ...record, approvals: [{ ...expired, state: 1 }] })).toBe(false)
+    expect(mayBranch({ ...record, approvals: [{ ...expired, state: 1, execution: 1 }] })).toBe(true)
+  })
+
+  it.each(['Failed', 'Cancelled', 'Interrupted', 'Running', 'changed-after-open', 'version', 'receipt'] as const)(
+    'never automatically sends to an unsuitable new branch (%s)', async condition => {
+      const { branches, sendInput } = setup(target => condition === 'changed-after-open' ? { ...target, status: 'Failed' } : target)
+      branches.begin(answer, 'regenerate')
+      const source = branches.pending.value!.source
+      const target: ConversationRecord = {
+        ...record, conversationId: 'child', branchSource: source, version: condition === 'version' ? 2 : 1,
+        status: condition === 'version' || condition === 'receipt' || condition === 'changed-after-open' ? 'Completed' : condition,
+        turns: condition === 'receipt' || condition === 'Interrupted' ? [{ id: 't', state: 'interrupted' }] : [],
+      }
+      vi.mocked(api.createBranch).mockResolvedValue({ conversationId: 'child', created: true, source, fileIds: ['f'] })
+      vi.mocked(api.getConversation).mockResolvedValueOnce(record).mockResolvedValueOnce(target)
+      await branches.confirm()
+      expect(api.createBranch).toHaveBeenCalledOnce()
+      expect(sendInput).not.toHaveBeenCalled()
+    })
 
   it('keeps edits separate and sends once on double confirmation', async () => {
     const { branches, sendInput } = setup()

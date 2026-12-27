@@ -78,7 +78,12 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     }
     if (!resume && options.selectedConversation.value?.status === 'Running') return
     const content = retryMessage?.content ?? message.value.trim()
-    const hasFiles = (retryMessage?.files?.length ?? options.pendingFiles.value.length) > 0
+    // A text-only retry has no files. The composer may already hold the next draft.
+    const attachments = resume || retryMessage ? [] : options.pendingFiles.value
+    const retryFiles = retryMessage?.files ?? retryMessage?.metadata?.files?.map(file => ({
+      ...file, objectKey: file.objectKey ?? undefined,
+    })) ?? []
+    const hasFiles = retryFiles.length > 0 || attachments.length > 0
     if (!resume && options.noAvailableModel?.value && (content || hasFiles)) {
       if (options.onMissingModel) options.onMissingModel()
       else options.notifyError(new Error('无可用模型，请先添加模型配置或联系管理员开放模型权限。'))
@@ -86,20 +91,16 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     }
     if (!resume && ((!content && !hasFiles) || !options.selectedAgentId.value || options.selectedConversationStreaming.value)) return
     if (options.streams.isStreaming((resume ?? options.selectedConversation.value)?.conversationId)) return
-    if (!resume && !retryMessage && options.pendingFiles.value.some(item => item.state !== 'ready' || !item.asset)) {
+    if (attachments.some(item => item.state !== 'ready' || !item.asset?.fileId)) {
       options.notifyError(new Error('请等待文件上传完成，或移除上传失败的文件后再发送'))
       return
     }
     const body = content || '请处理我上传的文件'
     const requestContent = !resume && !retryMessage && reply.value ? replyText(reply.value, body) : body
-    const isNewConversation = !options.selectedConversation.value
+    const isNewConversation = !resume && !options.selectedConversation.value
     // Snapshot the entire request before file.text(), selection changes or async routing.
     const model = options.selectedLlmProfileId.value
     const runtimeId = options.selectedRuntimeId?.value
-    const attachments = options.pendingFiles.value
-    const uploaded = attachments
-      .map(item => item.asset)
-      .filter((asset): asset is NonNullable<typeof asset> => asset != null)
     const requestedAgentId = resume?.agentId || (retryMessage ? options.selectedConversation.value?.agentId : undefined)
       || (options.selectedAgentId.value === AUTO_AGENT_ID
         ? options.selectedConversation.value?.agentId
@@ -167,8 +168,8 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       }
       // Tool rows can be folded into one display message, leaving sequence gaps.
       let sequence = conversation.messages.reduce((max, item) => Math.max(max, item.sequence || 0), 0)
+      const messageFiles = resume || retryMessage ? retryFiles : await Promise.all(attachments.map(toMessageFile))
       if (!resume && !rejectedByQueue) {
-        const messageFiles = retryMessage?.files ?? await Promise.all(attachments.map(toMessageFile))
         conversation.messages.push({
           messageId: randomUuid(), sequence: ++sequence,
           role: 'user', content: requestContent, timestamp: new Date().toISOString(),
@@ -195,7 +196,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
             requestedAgentId,
             model,
             sendConversationId,
-            retryMessage ? (retryMessage.files || retryMessage.metadata?.files || []).map(file => file.fileId).filter((id): id is string => Boolean(id)) : uploaded.map(asset => asset.fileId),
+            messageFiles.map(file => file.fileId).filter((id): id is string => Boolean(id)),
             sendConversationId,
             streamState.controller.signal,
             runtimeId,
@@ -343,13 +344,21 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     if (!conversation || !canRetry.value) return
     const input = lastUserMessage(conversation.messages)
     if (!input) return
+    const last = conversation.messages?.at(-1)
+    const stillCurrent = () => options.selectedConversation.value === conversation && canRetry.value
+      && conversation.messages?.at(-1) === last
     try {
       const persisted = await api.getConversation(conversation.conversationId)
-      if (options.selectedConversation.value !== conversation || options.streams.isStreaming(conversation.conversationId)) return
+      if (!stillCurrent()) return
       const persistedInput = lastUserMessage(persisted.messages)
+      // Another tab may have advanced the conversation while this tab still shows a failure.
+      const superseded = persistedInput && (persistedInput.sequence > input.sequence
+        || (persistedInput.sequence === input.sequence && persistedInput.content !== input.content))
       if (blocksRetry(persisted.turns?.at(-1)) || persisted.status === 'Interrupted' || persisted.status === 'Running'
+        || superseded
         || (persisted.status === 'Completed' && persistedInput?.sequence === input.sequence && persistedInput?.content === input.content)) {
         await attachPersistedApprovals(persisted, conversation.conversationId, conversation.approvals)
+        if (!stillCurrent()) return
         options.replaceConversation(persisted, conversation.conversationId)
         await reconnect(persisted)
         return
@@ -357,11 +366,11 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     } catch (error) {
       // A rejected first request has no persisted conversation to reload.
       if (!(error && typeof error === 'object' && 'status' in error && error.status === 404)) {
-        options.notifyError(error)
+        if (stillCurrent()) options.notifyError(error)
         return
       }
     }
-    if (options.selectedConversation.value === conversation) await runTurn(undefined, input)
+    if (stillCurrent()) await runTurn(undefined, input)
   }
 
   function sendBranchInput(input: ConversationMessage) {

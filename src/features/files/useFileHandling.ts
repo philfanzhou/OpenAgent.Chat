@@ -18,23 +18,21 @@ function isPlainTextPreview(mediaType: string, fileName?: string): boolean {
 
 export async function toMessageFile(item: PendingFile): Promise<MessageFile> {
   const asset = item.asset
-  if (!asset || item.state !== 'ready') throw new Error('文件尚未上传完成')
-  if (!item.file) {
-    const { fileId, fileName, mediaType, length } = asset
-    return { fileId, fileName, mediaType, length }
+  if (!asset?.fileId || item.state !== 'ready') throw new Error('文件尚未上传完成')
+  const { fileId, fileName, mediaType, length } = asset
+  const messageFile: MessageFile = { fileId, fileName, mediaType, length }
+  if (!item.file) return messageFile
+  try {
+    if (mediaType.startsWith('image/') || isHtmlFile(mediaType, fileName)) {
+      messageFile.previewUrl = URL.createObjectURL(item.file)
+    }
+    if (length <= 256 * 1024 && isPlainTextPreview(mediaType, fileName)) {
+      messageFile.previewText = await item.file.text()
+    }
+  } catch {
+    // The upload is complete. A missing local preview must not discard the user's message.
   }
-  return {
-    fileId: asset.fileId,
-    fileName: asset.fileName,
-    mediaType: asset.mediaType,
-    length: asset.length,
-    previewUrl: asset.mediaType.startsWith('image/') || isHtmlFile(asset.mediaType, asset.fileName)
-      ? URL.createObjectURL(item.file)
-      : undefined,
-    previewText: asset.length <= 256 * 1024 && isPlainTextPreview(asset.mediaType, asset.fileName)
-      ? await item.file.text()
-      : undefined,
-  }
+  return messageFile
 }
 
 /**

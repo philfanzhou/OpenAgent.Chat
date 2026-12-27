@@ -4,10 +4,23 @@ import type { ConversationMessage, ConversationRecord } from '../../shared/prese
 export const actionNames = { branch: '创建分支', edit: '编辑重发', regenerate: '重新生成' }
 
 export function mayBranch(record: ConversationRecord | null) {
-  return record?.status === 'Completed' && !record.turns?.some(turn =>
-    ['queued', 'running', 'waiting_approval', 'interrupted'].includes(turn.state)
+  if (!record || record.connectionUnverified) return false
+  // GET projects Interrupted over the stored status when the last turn was interrupted.
+  // The branch endpoint rechecks the stored status, approvals and tool history under lock.
+  const projectedStop = record.status === 'Interrupted' && record.turns?.at(-1)?.state === 'interrupted'
+  if (!projectedStop && record.status !== 'Completed' && record.status !== 'Failed' && record.status !== 'Cancelled') return false
+  if (record.approvals?.some(approval =>
+    (approval.state === 0 && !(Date.parse(approval.expiresAt ?? '') <= Date.now()))
+    || (approval.state === 1 && !approval.execution))) return false
+  return !record.turns?.some(turn =>
+    ['queued', 'running', 'waiting_approval'].includes(turn.state)
     || turn.steps?.some(step => ['unknown', 'running', 'waiting'].includes(step.state))
     || turn.operations?.some(op => !['completed', 'error'].includes(op.state)))
+}
+
+export function canSendToNewBranch(record: ConversationRecord) {
+  return record.status === 'Completed' && record.version === 1 && mayBranch(record)
+    && !record.turns?.some(turn => turn.state === 'interrupted')
 }
 
 export function prepareBranch(record: ConversationRecord, anchor: ConversationMessage, operation: BranchOperation) {

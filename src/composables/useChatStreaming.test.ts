@@ -7,6 +7,7 @@ import { useConversationStreams } from '../features/chat/useConversationStreams'
 import { api } from '../features/chat/api'
 import { api as conversations } from '../features/conversations/api'
 import type { ConversationMessage, ConversationRecord } from '../shared/contracts/types'
+import type { PendingFile } from '../shared/presentation/pendingFile'
 
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
 vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
@@ -65,6 +66,7 @@ async function setup(modelProfileId = 'profile-1', runtimeId = 'saved-runtime',
 
   const selectedAgentId = ref(agentId)
   const notifyError = vi.fn()
+  const pendingFiles = ref<PendingFile[]>([])
   const streaming = useChatStreaming({
     selectedAgentId,
     noAvailableModel: ref(noAvailableModel),
@@ -74,7 +76,7 @@ async function setup(modelProfileId = 'profile-1', runtimeId = 'saved-runtime',
     conversations,
     selectedConversation,
     selectedConversationStreaming: computed(() => streams.isStreaming(selectedConversation.value?.conversationId)),
-    pendingFiles: ref([]),
+    pendingFiles,
     streams,
     replaceConversation: (detail, previous) => {
       const list = conversations.value
@@ -87,7 +89,7 @@ async function setup(modelProfileId = 'profile-1', runtimeId = 'saved-runtime',
     refreshConversations: async () => {},
     notifyError,
   })
-  return { streams, selectedConversation, streaming, selectedAgentId, notifyError }
+  return { streams, selectedConversation, streaming, selectedAgentId, notifyError, pendingFiles, records: conversations }
 }
 
 describe('useChatStreaming', () => {
@@ -562,6 +564,88 @@ describe('useChatStreaming', () => {
 
     expect(api.streamChat).toHaveBeenCalledWith('分析附件', 'agent-1', 'profile-1', 'conv-1', ['file-1'], 'conv-1', expect.any(AbortSignal), 'saved-runtime')
     expect(streaming.message.value).toBe('尚未发送的草稿')
+  })
+
+  it.each(['uploading', 'ready'] as const)('keeps the draft attachment out of a text-only retry (%s)', async state => {
+    const failed = makeRecord([row({ sequence: 1, role: 'user', content: '重新分析' })], 'Failed')
+    const { streaming, selectedConversation, pendingFiles } = await setup('', '', failed)
+    const asset = { fileId: 'draft', fileName: 'draft.txt', mediaType: 'text/plain', length: 10 }
+    pendingFiles.value = [{ id: 'draft', state, asset: state === 'ready' ? asset : undefined }]
+    vi.mocked(conversations.getConversation).mockResolvedValueOnce(failed).mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () { yield { type: 'done' } })())
+
+    await streaming.retry()
+
+    expect(api.streamChat).toHaveBeenCalledOnce()
+    expect(vi.mocked(api.streamChat).mock.calls[0]![4]).toEqual([])
+    expect(selectedConversation.value?.messages?.at(-2)).toMatchObject({ role: 'user', content: '重新分析', files: [] })
+    expect(pendingFiles.value).toMatchObject([{ id: 'draft', state }])
+  })
+
+  it('sends the uploaded file even when reading its local text preview fails', async () => {
+    const { streaming, selectedConversation, pendingFiles } = await setup()
+    const file = new File(['ok'], 'report.txt', { type: 'text/plain' })
+    vi.spyOn(file, 'text').mockRejectedValueOnce(new Error('local file moved'))
+    const asset = { fileId: 'uploaded', fileName: file.name, mediaType: file.type, length: file.size }
+    pendingFiles.value = [{ id: 'upload', state: 'ready', asset, file }]
+    streaming.message.value = '分析报告'
+    vi.mocked(conversations.getConversation).mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () { yield { type: 'done' } })())
+
+    await streaming.send()
+
+    expect(api.streamChat).toHaveBeenCalledOnce()
+    expect(vi.mocked(api.streamChat).mock.calls[0]![4]).toEqual(['uploaded'])
+    expect(selectedConversation.value?.messages?.[1]?.error).toBeUndefined()
+    expect(selectedConversation.value?.messages?.[2]).toMatchObject({ content: '分析报告', files: [asset] })
+  })
+
+  it.each(['reset', 'stream'] as const)('ignores late retry approvals after a workspace change or new request (%s)', async change => {
+    const input = row({ sequence: 1, role: 'user', content: '查询' })
+    const { streaming, selectedConversation, streams, records } = await setup('', '', makeRecord([input], 'Failed'))
+    const running = makeRecord([input], 'Running')
+    vi.mocked(conversations.getConversation).mockResolvedValueOnce(running)
+    let resolve!: () => void
+    vi.mocked(conversations.listApprovals).mockImplementationOnce(() => new Promise(done => { resolve = () => done([]) }))
+    const retry = streaming.retry()
+    await vi.waitFor(() => expect(conversations.listApprovals).toHaveBeenCalledOnce())
+    const previous = selectedConversation.value
+    if (change === 'reset') {
+      selectedConversation.value = null
+      records.value = []
+    } else streams.start('conv-1')
+    resolve()
+    await retry
+
+    expect(api.resumeChat).not.toHaveBeenCalled()
+    expect(api.streamChat).not.toHaveBeenCalled()
+    expect(selectedConversation.value).toBe(change === 'reset' ? null : previous)
+    expect(records.value).toEqual(change === 'reset' ? [] : [previous])
+    expect(running.messages).toEqual([input])
+  })
+
+  it('keeps a stale 404 from resending the previous failed input after a new turn', async () => {
+    const input = row({ sequence: 1, role: 'user', content: '原始请求' })
+    const { streaming, selectedConversation } = await setup('', '', makeRecord([input], 'Failed'))
+    vi.mocked(conversations.getConversation).mockRejectedValueOnce(new ApiError('404', 404))
+    const retry = streaming.retry()
+    selectedConversation.value!.messages!.push(row({ sequence: 3, role: 'user', content: '新的请求' }))
+    await retry
+
+    expect(api.streamChat).not.toHaveBeenCalled()
+  })
+
+  it('uses the newer completed turn instead of resending a failed input from another tab', async () => {
+    const input = row({ sequence: 1, role: 'user', content: '原始请求' })
+    const { streaming, selectedConversation } = await setup('', '', makeRecord([input], 'Failed'))
+    const newer = makeRecord([input, row({ sequence: 3, role: 'user', content: '新的请求' }),
+      row({ sequence: 4, role: 'assistant', content: '已完成' })], 'Completed')
+    vi.mocked(conversations.getConversation).mockResolvedValueOnce(newer)
+
+    await streaming.retry()
+
+    expect(api.streamChat).not.toHaveBeenCalled()
+    expect(selectedConversation.value?.messages?.at(-1)?.content).toBe('已完成')
   })
 
   it.each(['unknown', 'pending'] as const)('blocks retry when the saved operation is %s', async state => {
