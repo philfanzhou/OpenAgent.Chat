@@ -115,12 +115,15 @@ export function useModelSettings(options: SettingsOptions) {
     const id = profile.id.trim()
     if (!id || !isSafeConfigId(id)) return options.notifyError(new Error('模型配置 ID 只能使用字母、数字、点、下划线或短横线'))
     if (!profile.name.trim() || !profile.endpoint.trim() || !profile.modelId.trim() || !Number.isInteger(profile.contextTokens) || profile.contextTokens <= 0) return options.notifyError(new Error('请填写名称、Endpoint、模型 ID 和有效的上下文大小'))
+    if (isNewLlm.value && llmProfiles.value.some(item => item.id === id)) {
+      return options.notifyError(new Error('模型配置 ID 已存在，请更换 ID 或编辑已有配置。'))
+    }
     profile.id = id
     if (!isHttpEndpoint(profile.endpoint)) return options.notifyError(new Error('Endpoint 请输入完整的 HTTP 或 HTTPS 地址'))
     const request = revision
     savingLlm.value = true
     try {
-      const saved = await api.saveLlmProfile(id, profile)
+      const saved = await api.saveLlmProfile(id, profile, isNewLlm.value)
       if (request !== revision) return
       const existingIndex = llmProfiles.value.findIndex(item => item.id === saved.id)
       if (existingIndex >= 0) llmProfiles.value[existingIndex] = saved

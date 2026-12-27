@@ -37,3 +37,24 @@ it('clears the runtime loading state on errors and reset, ignoring a late result
   await pending
   expect(state.profiles.value).toEqual([])
 })
+
+it('rejects duplicate runtime IDs on create and keeps the draft after a server conflict', async () => {
+  const notifyError = vi.fn()
+  const state = useRuntimeSettings(ref(''), notifyError)
+  const original = { ...state.draft.value, id: 'local', name: 'Original' }
+  state.profiles.value = [original]
+  const save = vi.spyOn(runtimeApi, 'save').mockRejectedValue(new Error('conflict'))
+  state.create()
+  state.draft.value = { ...original, id: ' local ', name: 'New' }
+  await state.save()
+  expect(save).not.toHaveBeenCalled()
+  expect(notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('已存在') }))
+  state.draft.value.id = 'new'
+  await state.save()
+  expect(save).toHaveBeenCalledWith(state.draft.value, true)
+  expect(state.editing.value).toBe(true)
+  expect(state.profiles.value).toEqual([original])
+  state.edit(original)
+  await state.save()
+  expect(save).toHaveBeenLastCalledWith(original, false)
+})

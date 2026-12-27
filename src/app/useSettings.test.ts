@@ -202,9 +202,51 @@ describe('settings composition', () => {
     draft.name = 'New'
     const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockResolvedValue(draft)
     await state.saveConfig()
+    expect(save.mock.calls[0][2]).toBe(true)
     expect(save.mock.calls[0][1].config).toMatchObject({
       skills: { selectedSkillIds: [] }, mcp: { selectedServerIds: [] }, rag: { selectedInstanceKeys: [] },
     })
+  })
+
+  it('keeps the new Agent draft for both known and concurrent ID collisions', async () => {
+    const { state, options } = settings()
+    options.agents.value = [{ ...agentConfig('existing'), tenantId: 'tenant-1' }]
+    await state.createAgent()
+    const draft = state.config.value!
+    draft.agentId = ' existing '
+    draft.name = 'New'
+    const conflict = new http.ApiError('conflict', 409)
+    const save = vi.spyOn(agentsApi, 'saveAgentConfig').mockRejectedValue(conflict)
+    await state.saveConfig()
+    expect(save).not.toHaveBeenCalled()
+    expect(options.notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('已存在') }))
+    draft.agentId = 'racing'
+    await state.saveConfig()
+    expect(save).toHaveBeenCalledWith('racing', draft, true)
+    expect(options.notifyError).toHaveBeenLastCalledWith(conflict)
+    expect(state.config.value).toBe(draft)
+    expect(state.showAgentEditor.value).toBe(true)
+    expect(options.agents.value.map(agent => agent.agentId)).toEqual(['existing'])
+  })
+
+  it('protects model creation without blocking edits of the same ID', async () => {
+    const { state, options } = settings()
+    const existing = { ...state.llmDraft.value, id: 'existing', name: 'Original', modelId: 'model', endpoint: 'https://example.test' }
+    state.llmProfiles.value = [existing]
+    const save = vi.spyOn(modelsApi, 'saveLlmProfile').mockRejectedValue(new http.ApiError('conflict', 409))
+    state.newLlm()
+    state.llmDraft.value = { ...existing, id: ' existing ', name: 'New' }
+    await state.saveLlm()
+    expect(save).not.toHaveBeenCalled()
+    expect(options.notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('已存在') }))
+    state.llmDraft.value.id = 'racing'
+    await state.saveLlm()
+    expect(save).toHaveBeenCalledWith('racing', state.llmDraft.value, true)
+    expect(state.showLlmEditor.value).toBe(true)
+    expect(state.llmProfiles.value).toEqual([existing])
+    state.editLlm(0)
+    await state.saveLlm()
+    expect(save).toHaveBeenLastCalledWith('existing', existing, false)
   })
 
   it('stages a large selection once, supports clearing and undoing, and keeps the original draft', async () => {
@@ -270,7 +312,7 @@ describe('settings composition', () => {
         mcp: { ...draft.config.mcp, selectedServerIds: ['lookup'] },
         rag: { ...draft.config.rag, selectedInstanceKeys: ['opaque/other', 'opaque/shared', 'opaque/local'] },
       }),
-    }))
+    }), false)
     expect(request).not.toHaveBeenCalled()
     expect(skill.agentIds).toEqual([])
     expect(mcp.agentIds).toEqual(['agent-1', 'agent-2'])
@@ -439,7 +481,7 @@ describe('settings composition', () => {
         mcp: { enabledServerIds: ['orders', 'ORDERS'], servers: [] },
         skills: { enabledSkills: ['reports'], instances: [] },
       }),
-    }))
+    }), false)
     expect(request).not.toHaveBeenCalled()
   })
 
