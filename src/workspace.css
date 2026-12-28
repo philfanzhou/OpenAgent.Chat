@@ -737,6 +737,17 @@ html[data-theme='dark'] .message-row ::selection { background: rgba(16, 163, 127
 .inline-html-frame { display: block; width: 100%; height: 560px; border: 0; background: #fff; transition: height var(--dur) var(--ease); }
 .inline-html-loading, .inline-html-failed { display: grid; height: 120px; place-items: center; color: var(--text-faint); font-size: 12px; }
 .inline-html-failed { color: var(--text-muted); }
+.api-keys .view-info { display: flex; flex-direction: column; gap: 10px; }
+.api-keys .info-row { display: flex; align-items: baseline; gap: 12px; }
+.api-keys .info-k { flex: 0 0 84px; color: var(--text-muted); font-size: 12px; }
+.api-keys .info-row code { padding: 3px 8px; border-radius: var(--r-xs); background: var(--bg-subtle);
+  font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.api-keys .info-sample { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
+.api-keys .usage-title { color: var(--text-muted); font-size: 12px; margin-bottom: 6px; }
+.api-keys pre { margin: 0 0 10px; padding: 10px 12px; border-radius: var(--r-xs); background: var(--bg);
+  font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.api-keys .usage-hint { color: var(--text-faint); font-size: 12px; line-height: 1.6; }
+
 /* 内联媒体：图片直接展示（点击看原图），音频就地播放；复用 .inline-html-bar 的标题栏样式。 */
 .inline-media-list { display: flex; width: 100%; flex-direction: column; gap: 10px; margin-top: 12px; }
 .inline-media { overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); }
