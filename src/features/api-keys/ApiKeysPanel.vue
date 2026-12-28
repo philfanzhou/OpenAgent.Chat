@@ -15,6 +15,12 @@ const creating = ref(false)
 
 const showCreate = ref(false)
 const createForm = ref({ name: '', username: '', expiresInDays: 30 })
+/** 权限范围：本期固定这两个，UI 上做成可勾选的选项而不是自由文本。 */
+const scopeOptions = [
+  { value: 'agent.execute', label: '执行 Agent', desc: '调用 /chat、/chat/stream、取消等 Agent 接口' },
+  { value: 'model.invoke', label: '直接调用模型', desc: '不经 Agent 直接推理（一般不需要）' },
+]
+const createScopes = ref<string[]>(['agent.execute', 'model.invoke'])
 const created = ref<CreateApiKeyResult | null>(null)
 const copied = ref(false)
 /** 供「查看调用信息」复用的已建 Key（不含明文，只有用法与入口）。 */
@@ -64,11 +70,13 @@ function openView(k: ApiKeyRecord): void {
 async function submitCreate(): Promise<void> {
   const name = createForm.value.name.trim()
   if (!name) { ElMessage.warning('请填写用途名称'); return }
+  if (!createScopes.value.length) { ElMessage.warning('至少勾选一项权限范围'); return }
   creating.value = true
   try {
     created.value = await apiKeyApi.create({
       name,
       username: createForm.value.username.trim() || undefined,
+      scopes: createScopes.value.join(' '),
       expiresInDays: createForm.value.expiresInDays > 0 ? createForm.value.expiresInDays : undefined,
     })
     showCreate.value = false
@@ -170,42 +178,50 @@ onMounted(load)
       </el-table-column>
     </el-table>
 
-    <!-- 查看已建 Key 的调用信息：明文已不可见，但入口、用法与轮换指引都在 -->
-    <el-dialog :model-value="!!viewing" :title="`调用信息 · ${viewing?.name ?? ''}`" width="560px" append-to-body @close="viewing = null">
-      <div v-if="viewing" class="view-info">
-        <div class="info-row"><span class="info-k">API 入口</span><code>{{ apiBase }}</code></div>
-        <div class="info-row"><span class="info-k">认证方式</span><code>Authorization: Bearer oa_&lt;明文&gt;</code></div>
-        <div class="info-row"><span class="info-k">身份</span><span>{{ viewing.userId }}</span></div>
-        <div class="info-row"><span class="info-k">权限范围</span><code>{{ viewing.scopes || 'agent.execute model.invoke' }}</code></div>
-        <div class="info-row"><span class="info-k">状态</span><span>{{ viewing.isEnabled ? '启用中' : '已吊销' }}</span></div>
-        <el-alert type="info" :closable="false" show-icon
-          title="出于安全考虑，明文 Key 仅在创建时显示一次、无法再次查看。若已遗失，请吊销后重建一个新 Key（调用方替换明文即可，其余配置不变）。" />
-        <div class="info-sample">
-          <div class="usage-title">调用示例</div>
-          <pre>curl -H "Authorization: Bearer oa_&lt;明文&gt;" {{ apiBase }}/api/v1/agent/agents
-
-curl -X POST -H "Authorization: Bearer oa_&lt;明文&gt;" -H "Content-Type: application/json" \
-  {{ apiBase }}/api/v1/agent/chat -d '{"message":"…","context":{"agentId":"ry-solve"}}'</pre>
-          <div class="usage-hint">把 oa_&lt;明文&gt; 换成该 Key 创建时保存的明文即可。平台入口：{{ apiBase }}</div>
+    <!-- 查看已建 Key 的调用信息 -->
+    <el-dialog :model-value="!!viewing" :title="`调用信息 · ${viewing?.name ?? ''}`" width="640px" append-to-body class="oa-apikey-dialog" @close="viewing = null">
+      <div v-if="viewing" class="oa-akdl">
+        <dl class="oa-akdl-grid">
+          <dt>API 入口</dt><dd><code>{{ apiBase }}</code></dd>
+          <dt>认证方式</dt><dd><code>Authorization: Bearer &lt;明文&gt;</code></dd>
+          <dt>身份</dt><dd>{{ viewing.userId }}</dd>
+          <dt>权限范围</dt><dd><code>{{ viewing.scopes || 'agent.execute model.invoke' }}</code></dd>
+          <dt>状态</dt><dd><el-tag :type="viewing.isEnabled ? 'success' : 'danger'" size="small">{{ viewing.isEnabled ? '启用中' : '已吊销' }}</el-tag></dd>
+        </dl>
+        <el-alert type="info" :closable="false" show-icon class="oa-akdl-alert"
+          title="明文 Key 仅在创建时显示一次，之后无法再次查看。如已遗失，请吊销后重建（调用方替换明文即可）。" />
+        <div class="oa-akdl-sec">
+          <div class="oa-akdl-sec-title">调用示例</div>
+          <pre class="oa-akdl-pre">curl -H "Authorization: Bearer &lt;明文&gt;" {{ apiBase }}/api/v1/agent/agents</pre>
+          <pre class="oa-akdl-pre">curl -X POST -H "Authorization: Bearer &lt;明文&gt;" -H "Content-Type: application/json" \
+  {{ apiBase }}/api/v1/agent/chat \
+  -d '{"message":"…","context":{"agentId":"ry-solve"}}'</pre>
+          <div class="oa-akdl-hint">19 个 Ruoyi Agent 均可调用，清单见 API 请求文档 §3.1a。</div>
         </div>
       </div>
-      <template #footer>
-        <el-button @click="viewing = null">关闭</el-button>
-      </template>
+      <template #footer><el-button @click="viewing = null">关闭</el-button></template>
     </el-dialog>
 
     <!-- 新建 -->
-    <el-dialog v-model="showCreate" title="新建 API Key" width="460px" append-to-body>
-      <el-form label-width="90px" label-position="left">
+    <el-dialog v-model="showCreate" title="新建 API Key" width="540px" append-to-body class="oa-apikey-dialog">
+      <el-form label-width="90px" label-position="left" class="oa-akdl">
         <el-form-item label="用途名称" required>
           <el-input v-model="createForm.name" placeholder="例如：ERP 系统集成" maxlength="256" />
         </el-form-item>
         <el-form-item label="显示用户名">
-          <el-input v-model="createForm.username" placeholder="可选，便于在会话/审计中识别" maxlength="256" />
+          <el-input v-model="createForm.username" placeholder="可选，便于在会话 / 审计中识别" maxlength="256" />
         </el-form-item>
-        <el-form-item label="有效期(天)">
+        <el-form-item label="权限范围" required>
+          <el-checkbox-group v-model="createScopes" class="oa-akdl-scopes">
+            <el-checkbox v-for="s in scopeOptions" :key="s.value" :value="s.value" border>
+              <span class="oa-akdl-scope-label">{{ s.label }}</span>
+              <span class="oa-akdl-scope-desc">{{ s.desc }}</span>
+            </el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+        <el-form-item label="有效期">
           <el-input-number v-model="createForm.expiresInDays" :min="0" :max="3650" />
-          <div class="field-hint">0 表示永不过期；建议 90 天并定期轮换</div>
+          <div class="oa-akdl-hint">单位：天。0 表示永不过期；建议 90 天并定期轮换。</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -215,35 +231,30 @@ curl -X POST -H "Authorization: Bearer oa_&lt;明文&gt;" -H "Content-Type: appl
     </el-dialog>
 
     <!-- 创建结果：明文只此一次 -->
-    <el-dialog :model-value="!!created" title="API Key 已创建" width="560px" append-to-body
-      :close-on-click-modal="false" @close="created = null">
-      <el-alert type="warning" :closable="false" show-icon
-        title="请立即复制保存：关闭后无法再次查看明文，只能吊销后重建。" />
-      <div class="plain-key">
-        <code>{{ created?.plainKey }}</code>
-        <el-button size="small" type="primary" plain @click="copyPlain">{{ copied ? '已复制' : '复制' }}</el-button>
-      </div>
-      <div class="usage">
-        <div class="usage-title">调用方式（API 入口与 Agent 列表见 API 请求文档 §3.8，19 个 Ruoyi Agent 可用）</div>
-        <pre>{{ created?.usage }}</pre>
-        <pre>curl -H "{{ created?.usage }}" {{ apiBase }}/api/v1/agent/agents</pre>
+    <el-dialog :model-value="!!created" title="API Key 已创建" width="640px" append-to-body class="oa-apikey-dialog"
+      :close-on-click-modal="false" :close-on-press-escape="false" :show-close="false" @close="created = null">
+      <div v-if="created" class="oa-akdl">
+        <el-result icon="success" title="创建成功" sub-title="请立即复制下方明文 Key 并妥善保存——关闭后无法再次查看。" class="oa-akdl-result" />
+
+        <div class="oa-akdl-sec">
+          <div class="oa-akdl-sec-title">API Key 明文</div>
+          <div class="oa-akdl-plain">
+            <code>{{ created.plainKey }}</code>
+            <el-button type="primary" size="small" @click="copyPlain">{{ copied ? '已复制 ✓' : '复制' }}</el-button>
+          </div>
+        </div>
+
+        <div class="oa-akdl-sec">
+          <div class="oa-akdl-sec-title">调用方式</div>
+          <pre class="oa-akdl-pre">Authorization: Bearer {{ created.plainKey }}</pre>
+          <pre class="oa-akdl-pre">curl -H "Authorization: Bearer {{ created.plainKey }}" \
+  {{ apiBase }}/api/v1/agent/agents</pre>
+          <div class="oa-akdl-hint">API 入口 <code>{{ apiBase }}</code> · 19 个 Ruoyi Agent 均可调用，清单见 API 请求文档 §3.1a。</div>
+        </div>
       </div>
       <template #footer>
-        <el-button type="primary" @click="created = null">我已保存</el-button>
+        <el-button type="primary" :disabled="!copied" @click="created = null">{{ copied ? '我已保存，关闭' : '请先复制明文 Key' }}</el-button>
       </template>
     </el-dialog>
   </section>
 </template>
-
-<style scoped>
-.api-keys .heading-actions { display: flex; align-items: center; gap: 10px; }
-.api-keys .el-alert { margin: 12px 0; }
-.api-keys .el-table { margin-top: 12px; }
-.api-keys .field-hint { margin-left: 10px; color: var(--text-faint); font-size: 12px; }
-.api-keys .plain-key { display: flex; align-items: center; gap: 10px; margin: 16px 0; padding: 12px;
-  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-subtle); }
-.api-keys .plain-key code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 13px; }
-.api-keys .usage-title { color: var(--text-muted); font-size: 12px; margin-bottom: 6px; }
-.api-keys pre { margin: 0 0 8px; padding: 10px 12px; border-radius: var(--r-xs); background: var(--bg);
-  font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-</style>
