@@ -18,6 +18,7 @@ import RagSettingsPanel from '../features/rag/RagSettingsPanel.vue'
 import RagSettingsEditors from '../features/rag/RagSettingsEditors.vue'
 import HealthCheckPanel from '../features/diagnostics/HealthCheckPanel.vue'
 import RoleAccessPanel from '../features/role-access/RoleAccessPanel.vue'
+import ApiKeysPanel from '../features/api-keys/ApiKeysPanel.vue'
 import type { SettingsWorkspaceContext } from './settings.types'
 import AgentResources from './AgentResources.vue'
 import './settings.css'
@@ -144,6 +145,10 @@ function modelName(id?: string | null) {
           <el-tab-pane label="RAG 配置" name="rag">
             <template #label><WorkspaceIcon name="data" />RAG 配置</template>
             <RagSettingsPanel :active="activeSettings === 'rag'" :context="props.context" />
+          </el-tab-pane>
+          <el-tab-pane label="API Key" name="api-keys">
+            <template #label><WorkspaceIcon name="connection" />API Key</template>
+            <ApiKeysPanel v-if="showSettings && activeSettings === 'api-keys'" />
           </el-tab-pane>
         </template>
         <el-tab-pane v-if="currentUser?.canManageAgentRoles" label="角色配置" name="role-access">

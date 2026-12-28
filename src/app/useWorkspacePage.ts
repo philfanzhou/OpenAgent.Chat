@@ -5,7 +5,7 @@ import type { CurrentUserContext } from '../shared/contracts/types'
 
 const panels: Record<SettingsPanel, string> = {
   gateway: 'account', agent: 'agents', llm: 'models', mcp: 'mcp', skill: 'skills',
-  rag: 'rag', runtime: 'runtimes', 'role-access': 'roles', health: 'health',
+  rag: 'rag', runtime: 'runtimes', 'role-access': 'roles', health: 'health', 'api-keys': 'api-keys',
 }
 
 // The shell stays mounted while navigating. Hash routes also survive the OIDC
