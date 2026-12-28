@@ -17,8 +17,13 @@ const showCreate = ref(false)
 const createForm = ref({ name: '', username: '', expiresInDays: 30 })
 const created = ref<CreateApiKeyResult | null>(null)
 const copied = ref(false)
+/** 供「查看调用信息」复用的已建 Key（不含明文，只有用法与入口）。 */
+const viewing = ref<ApiKeyRecord | null>(null)
 
 const enabledCount = computed(() => keys.value.filter(k => k.isEnabled).length)
+
+/** 当前页面的 API 入口，随访问入口自动适配（公网域名 / 本机 127.0.0.1 都正确）。 */
+const apiBase = computed(() => `${location.protocol}//${location.host}`)
 
 function fmtDate(iso?: string | null): string {
   if (!iso) return '永不'
@@ -50,6 +55,10 @@ async function load(): Promise<void> {
 function openCreate(): void {
   createForm.value = { name: '', username: '', expiresInDays: 30 }
   showCreate.value = true
+}
+
+function openView(k: ApiKeyRecord): void {
+  viewing.value = k
 }
 
 async function submitCreate(): Promise<void> {
@@ -150,8 +159,9 @@ onMounted(load)
       <el-table-column label="过期" width="150">
         <template #default="{ row }">{{ fmtDate(row.expiresAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
+          <el-button link size="small" type="primary" @click="openView(row)">查看</el-button>
           <el-button link size="small" :type="row.isEnabled ? 'danger' : 'success'" @click="toggle(row)">
             {{ row.isEnabled ? '吊销' : '重新启用' }}
           </el-button>
@@ -159,6 +169,30 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
+
+    <!-- 查看已建 Key 的调用信息：明文已不可见，但入口、用法与轮换指引都在 -->
+    <el-dialog :model-value="!!viewing" :title="`调用信息 · ${viewing?.name ?? ''}`" width="560px" append-to-body @close="viewing = null">
+      <div v-if="viewing" class="view-info">
+        <div class="info-row"><span class="info-k">API 入口</span><code>{{ apiBase }}</code></div>
+        <div class="info-row"><span class="info-k">认证方式</span><code>Authorization: Bearer oa_&lt;明文&gt;</code></div>
+        <div class="info-row"><span class="info-k">身份</span><span>{{ viewing.userId }}</span></div>
+        <div class="info-row"><span class="info-k">权限范围</span><code>{{ viewing.scopes || 'agent.execute model.invoke' }}</code></div>
+        <div class="info-row"><span class="info-k">状态</span><span>{{ viewing.isEnabled ? '启用中' : '已吊销' }}</span></div>
+        <el-alert type="info" :closable="false" show-icon
+          title="出于安全考虑，明文 Key 仅在创建时显示一次、无法再次查看。若已遗失，请吊销后重建一个新 Key（调用方替换明文即可，其余配置不变）。" />
+        <div class="info-sample">
+          <div class="usage-title">调用示例</div>
+          <pre>curl -H "Authorization: Bearer oa_&lt;明文&gt;" {{ apiBase }}/api/v1/agent/agents
+
+curl -X POST -H "Authorization: Bearer oa_&lt;明文&gt;" -H "Content-Type: application/json" \
+  {{ apiBase }}/api/v1/agent/chat -d '{"message":"…","context":{"agentId":"ry-solve"}}'</pre>
+          <div class="usage-hint">把 oa_&lt;明文&gt; 换成该 Key 创建时保存的明文即可。平台入口：{{ apiBase }}</div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="viewing = null">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 新建 -->
     <el-dialog v-model="showCreate" title="新建 API Key" width="460px" append-to-body>
@@ -190,9 +224,9 @@ onMounted(load)
         <el-button size="small" type="primary" plain @click="copyPlain">{{ copied ? '已复制' : '复制' }}</el-button>
       </div>
       <div class="usage">
-        <div class="usage-title">调用方式</div>
+        <div class="usage-title">调用方式（API 入口与 Agent 列表见 API 请求文档 §3.8，19 个 Ruoyi Agent 可用）</div>
         <pre>{{ created?.usage }}</pre>
-        <pre>curl -H "{{ created?.usage }}" https://&lt;platform&gt;/api/v1/agent/agents</pre>
+        <pre>curl -H "{{ created?.usage }}" {{ apiBase }}/api/v1/agent/agents</pre>
       </div>
       <template #footer>
         <el-button type="primary" @click="created = null">我已保存</el-button>
