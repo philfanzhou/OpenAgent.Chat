@@ -6,7 +6,7 @@ import { apiKeyApi, type ApiKeyRecord, type CreateApiKeyResult } from './api'
 /**
  * API Key 管理面板。
  * 明文 Key 只在创建时显示一次（后端只存 SHA256 哈希），因此创建后弹出一个
- * 必须手动关闭的对话框，提示复制保存；关掉之后无法再次查看。
+ * 明文按租户加密存储，之后可在列表中随时「查看」。
  */
 const keys = ref<ApiKeyRecord[]>([])
 const loading = ref(false)
@@ -23,8 +23,11 @@ const scopeOptions = [
 const createScopes = ref<string[]>(['agent.execute', 'model.invoke'])
 const created = ref<CreateApiKeyResult | null>(null)
 const copied = ref(false)
-/** 供「查看调用信息」复用的已建 Key（不含明文，只有用法与入口）。 */
+/** 「查看」对话框：正在查看的 Key 及其明文（打开时向后端单独拉取）。 */
 const viewing = ref<ApiKeyRecord | null>(null)
+const viewPlain = ref<string | null>(null)
+const viewLoading = ref(false)
+const viewCopied = ref(false)
 
 const enabledCount = computed(() => keys.value.filter(k => k.isEnabled).length)
 
@@ -63,8 +66,29 @@ function openCreate(): void {
   showCreate.value = true
 }
 
-function openView(k: ApiKeyRecord): void {
+async function openView(k: ApiKeyRecord): Promise<void> {
   viewing.value = k
+  viewPlain.value = null
+  viewCopied.value = false
+  viewLoading.value = true
+  try {
+    viewPlain.value = (await apiKeyApi.get(k.apiKeyId)).plainKey
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    viewLoading.value = false
+  }
+}
+
+async function copyViewPlain(): Promise<void> {
+  if (!viewPlain.value) return
+  try {
+    await navigator.clipboard.writeText(viewPlain.value)
+    viewCopied.value = true
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.warning('无法访问剪贴板，请手动选择复制')
+  }
 }
 
 async function submitCreate(): Promise<void> {
@@ -138,7 +162,7 @@ onMounted(load)
     <div class="section-heading">
       <div>
         <h3>API Key <small>{{ keys.length }}</small></h3>
-        <p>为外部子系统签发 Bearer Key 调用 Agent。明文只在创建时显示一次，服务端只保存哈希。</p>
+        <p>为外部子系统签发 Bearer Key 调用 Agent。随时可「查看」明文并复制给调用方。</p>
       </div>
       <div class="heading-actions">
         <el-tag v-if="enabledCount" type="success" effect="plain">{{ enabledCount }} 个启用中</el-tag>
@@ -178,25 +202,29 @@ onMounted(load)
       </el-table-column>
     </el-table>
 
-    <!-- 查看已建 Key 的调用信息 -->
-    <el-dialog :model-value="!!viewing" :title="`调用信息 · ${viewing?.name ?? ''}`" width="640px" append-to-body class="oa-apikey-dialog" @close="viewing = null">
-      <div v-if="viewing" class="oa-akdl">
+    <!-- 查看 Key：明文 + 调用信息 -->
+    <el-dialog :model-value="!!viewing" :title="viewing?.name ?? ''" width="640px" append-to-body class="oa-apikey-dialog" @close="viewing = null">
+      <div v-if="viewing" v-loading="viewLoading" class="oa-akdl">
+        <div v-if="viewPlain" class="oa-akdl-plain">
+          <code>{{ viewPlain }}</code>
+          <el-button size="small" :type="viewCopied ? 'success' : 'primary'" plain @click="copyViewPlain">{{ viewCopied ? '已复制' : '复制' }}</el-button>
+        </div>
+        <el-alert v-else-if="!viewLoading" type="warning" :closable="false" show-icon
+          title="此 Key 创建于「明文可查看」功能上线前，无法找回明文。如需查看，请删除后重建。" />
         <dl class="oa-akdl-grid">
           <dt>API 入口</dt><dd><code>{{ apiBase }}</code></dd>
-          <dt>认证方式</dt><dd><code>Authorization: Bearer &lt;明文&gt;</code></dd>
           <dt>身份</dt><dd>{{ viewing.userId }}</dd>
           <dt>权限范围</dt><dd><code>{{ viewing.scopes || 'agent.execute model.invoke' }}</code></dd>
           <dt>状态</dt><dd><el-tag :type="viewing.isEnabled ? 'success' : 'danger'" size="small">{{ viewing.isEnabled ? '启用中' : '已吊销' }}</el-tag></dd>
         </dl>
-        <el-alert type="info" :closable="false" show-icon class="oa-akdl-alert"
-          title="明文 Key 仅在创建时显示一次，之后无法再次查看。如已遗失，请吊销后重建（调用方替换明文即可）。" />
-        <div class="oa-akdl-sec">
+        <div v-if="viewPlain" class="oa-akdl-sec">
           <div class="oa-akdl-sec-title">调用示例</div>
-          <pre class="oa-akdl-pre">curl -H "Authorization: Bearer &lt;明文&gt;" {{ apiBase }}/api/v1/agent/agents</pre>
-          <pre class="oa-akdl-pre">curl -X POST -H "Authorization: Bearer &lt;明文&gt;" -H "Content-Type: application/json" \
-  {{ apiBase }}/api/v1/agent/chat \
+          <pre class="oa-akdl-pre">KEY={{ viewPlain }}
+BASE={{ apiBase }}
+curl -X POST "$BASE/api/v1/agent/chat" \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
   -d '{"message":"…","context":{"agentId":"ry-solve"}}'</pre>
-          <div class="oa-akdl-hint">19 个 Ruoyi Agent 均可调用，清单见 API 请求文档 §3.1a。</div>
         </div>
       </div>
       <template #footer><el-button @click="viewing = null">关闭</el-button></template>
@@ -234,7 +262,7 @@ onMounted(load)
     <el-dialog :model-value="!!created" title="API Key 已创建" width="640px" append-to-body class="oa-apikey-dialog"
       :close-on-click-modal="false" :close-on-press-escape="false" :show-close="false" @close="created = null">
       <div v-if="created" class="oa-akdl">
-        <el-result icon="success" title="创建成功" sub-title="请立即复制下方明文 Key 并妥善保存——关闭后无法再次查看。" class="oa-akdl-result" />
+        <el-result icon="success" title="创建成功" sub-title="复制明文 Key 交给调用方。之后可随时在列表中「查看」。" class="oa-akdl-result" />
 
         <div class="oa-akdl-sec">
           <div class="oa-akdl-sec-title">API Key 明文</div>
@@ -249,11 +277,11 @@ onMounted(load)
           <pre class="oa-akdl-pre">Authorization: Bearer {{ created.plainKey }}</pre>
           <pre class="oa-akdl-pre">curl -H "Authorization: Bearer {{ created.plainKey }}" \
   {{ apiBase }}/api/v1/agent/agents</pre>
-          <div class="oa-akdl-hint">API 入口 <code>{{ apiBase }}</code> · 19 个 Ruoyi Agent 均可调用，清单见 API 请求文档 §3.1a。</div>
+        <div class="oa-akdl-hint">API 入口 <code>{{ apiBase }}</code></div>
         </div>
       </div>
       <template #footer>
-        <el-button type="primary" :disabled="!copied" @click="created = null">{{ copied ? '我已保存，关闭' : '请先复制明文 Key' }}</el-button>
+        <el-button type="primary" @click="created = null">关闭</el-button>
       </template>
     </el-dialog>
   </section>
