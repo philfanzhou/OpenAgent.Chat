@@ -3,7 +3,8 @@ import { computed, h, getCurrentInstance, defineAsyncComponent, onBeforeUnmount,
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { useWorkspace } from './app/workspace'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElConfigProvider } from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { SELECTED_CONVERSATION_KEY, browserStorage, tabStorage } from './shared/sessionStorageKeys'
 import { useContexts } from './features/contexts/useContexts'
 import ContextBar from './features/contexts/ContextBar.vue'
@@ -522,6 +523,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <el-config-provider :locale="zhCn">
   <ContextBar v-if="showContexts" :items="contexts.items.value" :selected="selection" :preferred="contexts.preferred.value"
     :busy="contextLoading" :offline="contexts.unavailable.value" @select="selectWorkspace" @refresh="contexts.refresh" @logout="logout" />
   <LoginPage v-if="authView === 'login'" :auth-session="authSession" :loading="authLoading" :error="authError" :reason="authReason" @basic-login="loginWithPassword" @oidc-login="loginWithOidc" @retry="detectAuthentication" />
@@ -596,6 +598,7 @@ onBeforeUnmount(() => {
 
   <SettingsWorkspace @back="showChat" v-if="showSettings && authView === 'workspace'" :context="settingsContext" />
   <InteractionDebugDialog v-if="showInteractionDebug && authView === 'workspace'" v-model:open="showInteractionDebug" :conversation-id="selectedConversation?.conversationId ?? null" :conversation-title="selectedConversation?.title" />
+  </el-config-provider>
 </template>
 
 <style scoped>

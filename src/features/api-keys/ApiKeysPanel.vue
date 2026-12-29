@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { apiKeyApi, type ApiKeyRecord, type CreateApiKeyResult } from './api'
+import { apiKeyApi, API_KEY_MAX_PAGES, API_KEY_PAGE_SIZE, type ApiKeyFilter, type ApiKeyRecord, type CreateApiKeyResult } from './api'
 
 /**
  * API Key 管理面板。
- * 明文 Key 只在创建时显示一次（后端只存 SHA256 哈希），因此创建后弹出一个
  * 明文按租户加密存储，之后可在列表中随时「查看」。
+ * 列表服务端分页（10/页 × 最多 10 页 = 每租户 100 上限），可按名称 / 状态 / 创建时间 / 过期筛选。
  */
 const keys = ref<ApiKeyRecord[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const creating = ref(false)
+/** 过滤后的总数；用于分页器与「已用 X / 100」。 */
+const total = ref(0)
+/** 每租户上限，由列表响应带回；达到后禁用「新建」。 */
+const limit = ref(100)
+const page = ref(1)
+/** 筛选表单（输入即存，点「查询」才生效，避免每敲一个字都打一次请求）。 */
+const filter = ref<ApiKeyFilter>({ name: '', status: '', expired: '', createdFrom: '', createdTo: '' })
+/** 当前生效的筛选条件（与输入框解耦，便于「重置」）。 */
+const activeFilter = ref<ApiKeyFilter>({})
+const datePicker = ref<[string, string] | null>(null)
 
 const showCreate = ref(false)
 const createForm = ref({ name: '', username: '', expiresInDays: 30 })
@@ -31,7 +41,12 @@ const viewCopied = ref(false)
 /** 调用方法默认折叠，点「显示调用方法」展开，保持弹窗简洁。 */
 const showCall = ref(false)
 
+/** 当前页内启用中的数量（列表是分页的，不是全量）。 */
 const enabledCount = computed(() => keys.value.filter(k => k.isEnabled).length)
+/** 实际页数：按过滤后总数算，每页 10 条，封顶 10 页。 */
+const totalPages = computed(() => Math.min(API_KEY_MAX_PAGES, Math.max(1, Math.ceil(total.value / API_KEY_PAGE_SIZE))))
+const atLimit = computed(() => total.value >= limit.value)
+const hasActiveFilter = computed(() => Object.values(activeFilter.value).some(v => v !== undefined && v !== ''))
 
 /** 当前页面的 API 入口，随访问入口自动适配（公网域名 / 本机 127.0.0.1 都正确）。 */
 const apiBase = computed(() => `${location.protocol}//${location.host}`)
@@ -55,13 +70,48 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    keys.value = await apiKeyApi.list()
+    const result = await apiKeyApi.list(activeFilter.value, page.value)
+    keys.value = result.items
+    total.value = result.total
+    limit.value = result.limit
+    // 筛选后当前页可能超出实际页数（如从第 3 页筛到只剩 5 条）→ 回到最后一个有效页
+    const last = Math.min(API_KEY_MAX_PAGES, Math.max(1, Math.ceil(result.total / API_KEY_PAGE_SIZE)))
+    if (page.value > last) {
+      page.value = last
+      await load()
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
     loading.value = false
   }
 }
+
+/** 点「查询」：把输入框内容固化为生效条件，并回到第 1 页。 */
+function applyFilter(): void {
+  const [from, to] = datePicker.value ?? ['', '']
+  activeFilter.value = { ...filter.value, createdFrom: from || undefined, createdTo: to || undefined }
+  page.value = 1
+  void load()
+}
+
+/** 点「重置」：清空条件与输入框，回到第 1 页。 */
+function resetFilter(): void {
+  filter.value = { name: '', status: '', expired: '', createdFrom: '', createdTo: '' }
+  datePicker.value = null
+  activeFilter.value = {}
+  page.value = 1
+  void load()
+}
+
+/** 翻页：状态 / 过期 / 时间变化时立即生效（下拉选择无需再点查询）。 */
+function onPageChange(p: number): void {
+  page.value = p
+  void load()
+}
+
+// 下拉类筛选项选择后直接查询，省一次点击；文本类仍需点「查询」。
+watch(() => [filter.value.status, filter.value.expired], () => applyFilter())
 
 function openCreate(): void {
   createForm.value = { name: '', username: '', expiresInDays: 30 }
@@ -108,6 +158,8 @@ async function submitCreate(): Promise<void> {
     })
     showCreate.value = false
     copied.value = false
+    // 新建的在第 1 页第一条；带着旧筛选可能看不到它，先回首页。
+    page.value = 1
     await load()
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : String(e))
@@ -168,20 +220,66 @@ onMounted(load)
         <p>为外部子系统签发 Bearer Key 调用 Agent。随时可「查看」明文并复制给调用方。</p>
       </div>
       <div class="heading-actions">
-        <el-tag v-if="enabledCount" type="success" effect="plain">{{ enabledCount }} 个启用中</el-tag>
-        <el-button type="primary" size="small" @click="openCreate">新建 Key</el-button>
+        <el-tag v-if="enabledCount" type="success" effect="plain">本页 {{ enabledCount }} 个启用中</el-tag>
+        <span class="oa-akpk-count">已用 <strong>{{ total }}</strong> / {{ limit }}</span>
+        <el-tooltip :disabled="!atLimit" content="已达上限（100 个），请先删除不再使用的 Key" placement="bottom">
+          <el-button type="primary" size="small" :disabled="atLimit" @click="openCreate">新建 Key</el-button>
+        </el-tooltip>
       </div>
     </div>
 
-    <el-alert v-if="error" type="error" :closable="false" :title="`加载失败：${error}`" show-icon />
-    <el-alert v-else-if="!loading && !keys.length" type="info" :closable="false"
-      title="还没有 API Key。新建后把明文 Key 以 Authorization: Bearer <key> 的形式交给调用方。" />
+    <!-- 筛选栏：名称 / 状态 / 过期 / 创建时间；文本项点「查询」生效，下拉项选择即生效 -->
+    <el-form :inline="true" class="oa-akpk-filter" @submit.prevent="applyFilter">
+      <el-form-item label="名称">
+        <el-input v-model="filter.name" placeholder="包含…" clearable style="width: 200px" @keyup.enter="applyFilter" />
+      </el-form-item>
+      <el-form-item label="状态">
+        <el-select v-model="filter.status" placeholder="全部" style="width: 120px">
+          <el-option label="全部" value="" />
+          <el-option label="启用中" value="enabled" />
+          <el-option label="已吊销" value="disabled" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="过期">
+        <el-select v-model="filter.expired" placeholder="全部" style="width: 120px">
+          <el-option label="全部" value="" />
+          <el-option label="永不过期" value="never" />
+          <el-option label="未过期" value="active" />
+          <el-option label="已过期" value="expired" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="创建时间">
+        <el-date-picker v-model="datePicker" type="daterange" value-format="YYYY-MM-DDTHH:mm:ssZ"
+          start-placeholder="从" end-placeholder="到" style="width: 260px" unlink-panels :clearable="false" />
+      </el-form-item>
+      <el-form-item class="oa-akpk-filter-actions">
+        <el-button type="primary" plain @click="applyFilter">查询</el-button>
+        <el-button :disabled="!hasActiveFilter" @click="resetFilter">重置</el-button>
+      </el-form-item>
+    </el-form>
 
-    <el-table v-else v-loading="loading" :data="keys" size="small" empty-text="暂无 API Key">
+    <el-alert v-if="error" type="error" :closable="false" :title="`加载失败：${error}`" show-icon />
+    <el-alert v-else-if="!loading && !keys.length && !hasActiveFilter" type="info" :closable="false"
+      title="还没有 API Key。新建后把明文 Key 以 Authorization: Bearer <key> 的形式交给调用方。" />
+    <el-alert v-else-if="!loading && !keys.length && hasActiveFilter" type="info" :closable="false"
+      title="没有符合筛选条件的 Key。">
+      <el-button link type="primary" @click="resetFilter">清除筛选</el-button>
+    </el-alert>
+
+    <el-table v-else v-loading="loading" :data="keys" size="small" :empty-text="hasActiveFilter ? '没有符合条件的 Key' : '暂无 API Key'">
       <el-table-column label="名称" min-width="160">
         <template #default="{ row }"><strong>{{ row.name }}</strong></template>
       </el-table-column>
-      <el-table-column label="身份 (UserId)" min-width="200" prop="userId" show-overflow-tooltip />
+      <el-table-column label="身份" min-width="220">
+        <template #default="{ row }">
+          <el-tooltip v-if="row.username" :content="row.userId" placement="top">
+            <span class="oa-akpk-identity"><strong>{{ row.username }}</strong><code>{{ row.userId }}</code></span>
+          </el-tooltip>
+          <el-tooltip v-else :content="row.userId" placement="top">
+            <code class="oa-akpk-uid">{{ row.userId }}</code>
+          </el-tooltip>
+        </template>
+      </el-table-column>
       <el-table-column label="权限范围" min-width="180" prop="scopes" show-overflow-tooltip />
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
@@ -205,6 +303,13 @@ onMounted(load)
       </el-table-column>
     </el-table>
 
+    <!-- 分页栏：常驻、居中。页数按实际条数动态算（1 条 → 只有 1 页；15 条 → 1 2；100 条 → 1…10） -->
+    <div class="oa-akpk-pager">
+      <el-pagination layout="prev, pager, next, jumper" :total="total" :page-size="API_KEY_PAGE_SIZE"
+        :current-page="page" background small @current-change="onPageChange" />
+      <span class="oa-akpk-pager-hint">第 {{ page }} / {{ totalPages }} 页 · 共 {{ total }} 条</span>
+    </div>
+
     <!-- 查看 Key：明文 + 调用信息 -->
     <el-dialog :model-value="!!viewing" :title="viewing?.name ?? ''" width="640px" append-to-body class="oa-apikey-dialog" @close="viewing = null">
       <div v-if="viewing" v-loading="viewLoading" class="oa-akdl">
@@ -216,7 +321,7 @@ onMounted(load)
           title="此 Key 创建于「明文可查看」功能上线前，无法找回明文。如需查看，请删除后重建。" />
         <dl class="oa-akdl-grid">
           <dt>API 入口</dt><dd><code>{{ apiBase }}</code></dd>
-          <dt>身份</dt><dd>{{ viewing.userId }}</dd>
+          <dt>身份</dt><dd><span v-if="viewing.username">{{ viewing.username }} · </span><code>{{ viewing.userId }}</code></dd>
           <dt>权限范围</dt><dd><code>{{ viewing.scopes || 'agent.execute model.invoke' }}</code></dd>
           <dt>状态</dt><dd><el-tag :type="viewing.isEnabled ? 'success' : 'danger'" size="small">{{ viewing.isEnabled ? '启用中' : '已吊销' }}</el-tag></dd>
         </dl>

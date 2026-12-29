@@ -1,7 +1,7 @@
 import { createPinia } from 'pinia'
 import { workspaceRouter } from './app/useWorkspacePage'
 import { createApp } from 'vue'
-import { ElCheckbox, ElCheckboxGroup, ElDropdown, ElDropdownItem, ElDropdownMenu, ElAside, ElButton, ElContainer, ElDialog, ElInput, ElLoading, ElMain, ElOption, ElResult, ElScrollbar, ElSelect, ElTag } from 'element-plus'
+import { ElCheckbox, ElCheckboxGroup, ElDatePicker, ElDropdown, ElDropdownItem, ElDropdownMenu, ElAside, ElButton, ElContainer, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElLoading, ElMain, ElOption, ElPagination, ElResult, ElScrollbar, ElSelect, ElTag, ElTooltip } from 'element-plus'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 // Geist fonts — Latin/numbers (SIL OFL, commercial-free)
@@ -27,13 +27,19 @@ const app = createApp(App)
   .use(ElCheckbox)
   .use(ElCheckboxGroup)
   .use(ElContainer)
+  .use(ElDatePicker)
   .use(ElDialog)
+  .use(ElForm)
+  .use(ElFormItem)
   .use(ElInput)
+  .use(ElInputNumber)
   .use(ElLoading)
   .use(ElMain)
   .use(ElOption)
+  .use(ElPagination)
   .use(ElResult)
   .use(ElScrollbar)
   .use(ElSelect)
   .use(ElTag)
+  .use(ElTooltip)
 void router.isReady().then(() => app.mount('#app'))
