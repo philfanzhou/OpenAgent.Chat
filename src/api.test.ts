@@ -1,5 +1,7 @@
 import { MemoryStorage } from './test-utils/memoryStorage'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { api as modelsApi } from './features/models/api'
+import { runtimeApi } from './features/runtimes/api'
 import { api as agentsApi } from './features/agents/api'
 import { api as authApi } from './features/auth/api'
 import { api as conversationsApi } from './features/conversations/api'
@@ -252,6 +254,30 @@ describe('workspace API', () => {
     expect(error.retryAfterSeconds).toBe(7)
   })
 
+  it('sends create-only conditions only for new settings', async () => {
+    const calls = vi.fn().mockImplementation(async () => Response.json({}))
+    vi.stubGlobal('fetch', calls)
+    const model = { id: 'm', name: 'model', modelId: 'm', format: 'OpenAIChatCompletions' as const,
+      endpoint: 'https://example.test', apiKey: '', temperature: 0, contextTokens: 8192, modality: 'Text' as const }
+    const runtime = { id: 'r', name: 'runtime', provider: 'OpenCode' as const, turnTimeoutSeconds: 5 }
+    for (const createOnly of [true, false]) {
+      await modelsApi.saveLlmProfile(createOnly ? null : model.id, model)
+      await runtimeApi.save(runtime, createOnly)
+    }
+    expect(calls.mock.calls.map(([path]) => path)).toEqual([
+      '/api/v1/admin/llm/m?createOnly=true', '/api/v1/admin/runtimes/r?createOnly=true',
+      '/api/v1/admin/llm/m', '/api/v1/admin/runtimes/r',
+    ])
+  })
+
+  it('deletes the revision and package shown in the Skill list', async () => {
+    const calls = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', calls)
+    await skillsApi.deleteSkillCatalog('report', '3', 'abc123')
+    expect(calls.mock.calls[0][0]).toBe('/api/v1/admin/skills/report?currentVersion=3&sha256=abc123')
+    expect(calls.mock.calls[0][1].method).toBe('DELETE')
+  })
+
   it('uploads a Skill with an optional scope of multiple Agents', async () => {
     const responseBody = { skill: { skillId: 'weather', name: 'weather', enabled: true, agentIds: ['support'] }, storage: 'object-storage' }
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(responseBody), {
@@ -263,6 +289,9 @@ describe('workspace API', () => {
 
     const result = await skillsApi.uploadSkillCatalog(file, ['support', 'analysis'])
     await skillsApi.uploadSkillCatalog(file)
+    await skillsApi.uploadSkillCatalog(file, [], 0, undefined, true)
+    expect((fetchMock.mock.calls[2][1].body as FormData).get('createOnly')).toBe('true')
+    expect((fetchMock.mock.calls[1][1].body as FormData).has('createOnly')).toBe(false)
 
     const first = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(first[0]).toBe('/api/v1/admin/skills/packages')
@@ -385,7 +414,7 @@ describe('workspace API', () => {
     expect(result.description).toBe('Refreshed')
   })
 
-  it('sends MCP and Skill bindings inside the Agent configuration', async () => {
+  it.each([true, false])('sends resource bindings with createOnly=%s for an Agent', async createOnly => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       agentId: 'support',
       name: 'Support',
@@ -413,9 +442,9 @@ describe('workspace API', () => {
         rag: { enabled: false, enabledRagInstanceIds: [], instances: [] },
         skills: { enabledSkills: ['weather'], instances: [{ skillId: 'weather', name: 'weather', enabled: true, objectKey: 'skills/weather.zip', packageFormat: 'zip' }] },
       },
-    })
+    }, createOnly)
 
-    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/admin/agents/support/config')
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/admin/agents/support/config' + (createOnly ? '?createOnly=true' : ''))
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit
     const body = JSON.parse(String(init.body)) as { config: { mcp: { servers: Array<{ protocolVersion: string }>; }; skills: { enabledSkills: string[] } } }
     expect(body.config.mcp.servers[0].protocolVersion).toBe('2025-06-18')

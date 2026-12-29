@@ -67,6 +67,10 @@ export function useAgentSettings(options: AgentEditorOptions) {
       options.notifyError(new Error('Agent ID 只能使用字母、数字、点、下划线或短横线'))
       return
     }
+    if (isNewAgent.value && options.agents.value.some(agent => agent.agentId === agentId)) {
+      options.notifyError(new Error('Agent ID 已存在，请更换 ID 或编辑已有 Agent。'))
+      return
+    }
     if (!config.value.name.trim()) {
       options.notifyError(new Error('请输入 Agent 名称'))
       return
@@ -75,7 +79,7 @@ export function useAgentSettings(options: AgentEditorOptions) {
     const draft = config.value
     savingConfig.value = true
     try {
-      const saved = await api.saveAgentConfig(agentId, options.prepareConfig(draft))
+      const saved = await api.saveAgentConfig(agentId, options.prepareConfig(draft), isNewAgent.value)
       if (config.value !== draft) return
       config.value = saved
       options.agents.value = [

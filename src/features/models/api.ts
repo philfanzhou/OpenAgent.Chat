@@ -12,8 +12,8 @@ export const api = {
     return request<LlmProviderProfile[]>(root)
   },
 
-  saveLlmProfile(id: string, profile: LlmProviderProfile): Promise<LlmProviderProfile> {
-    return request<LlmProviderProfile>(`${root}/${encodeURIComponent(id)}`, jsonInit('PUT', profile))
+  saveLlmProfile(existingId: string | null, profile: LlmProviderProfile): Promise<LlmProviderProfile> {
+    return request<LlmProviderProfile>(`${root}/${encodeURIComponent(existingId ?? profile.id)}${existingId === null ? '?createOnly=true' : ''}`, jsonInit('PUT', profile))
   },
 
   deleteLlmProfile(id: string): Promise<void> {

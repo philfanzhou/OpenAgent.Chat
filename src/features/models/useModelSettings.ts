@@ -110,12 +110,20 @@ export function useModelSettings(options: SettingsOptions) {
     }
   }
 
+  function rejectDuplicateId(id: string): boolean {
+    if (!isNewLlm.value || !llmProfiles.value.some(item => item.id === id)) return false
+    options.notifyError(new Error('模型配置 ID 已存在，请更换 ID 或编辑已有配置。'))
+    return true
+  }
+
   async function saveLlm(): Promise<void> {
     const profile = llmDraft.value
-    const id = profile.id.trim()
-    if (!id || !isSafeConfigId(id)) return options.notifyError(new Error('模型配置 ID 只能使用字母、数字、点、下划线或短横线'))
+    const draftId = profile.id.trim()
+    if (!draftId || !isSafeConfigId(draftId)) return options.notifyError(new Error('模型配置 ID 只能使用字母、数字、点、下划线或短横线'))
     if (!profile.name.trim() || !profile.endpoint.trim() || !profile.modelId.trim() || !Number.isInteger(profile.contextTokens) || profile.contextTokens <= 0) return options.notifyError(new Error('请填写名称、Endpoint、模型 ID 和有效的上下文大小'))
-    profile.id = id
+    if (rejectDuplicateId(draftId)) return
+    profile.id = draftId
+    const id = isNewLlm.value ? null : draftId
     if (!isHttpEndpoint(profile.endpoint)) return options.notifyError(new Error('Endpoint 请输入完整的 HTTP 或 HTTPS 地址'))
     const request = revision
     savingLlm.value = true
@@ -136,6 +144,7 @@ export function useModelSettings(options: SettingsOptions) {
   }
 
   async function testLlm(): Promise<void> {
+    if (rejectDuplicateId(llmDraft.value.id.trim())) return
     if (!isHttpEndpoint(llmDraft.value.endpoint) || !llmDraft.value.modelId.trim()) {
       options.notifyError(new Error('请填写模型 ID 和有效的 HTTP 或 HTTPS Endpoint 后再测试'))
       return

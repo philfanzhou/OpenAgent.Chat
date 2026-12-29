@@ -35,9 +35,32 @@ describe('Skill publishing', () => {
     await state.uploadSkillPackage({ target: input } as unknown as Event)
 
     const forms = fetch.mock.calls.map(([, init]) => init!.body as FormData)
+    expect(forms.map(form => form.get('createOnly'))).toEqual(['true', 'true', null])
     expect(forms.map(form => form.get('status'))).toEqual(['0', '1', null])
     expect(forms.map(form => form.getAll('agentIds'))).toEqual([['support'], [''], []])
     expect(state.skillCatalog.value[0].currentVersion).toBe('1')
+  })
+
+  it('keeps the draft when a skill name is taken locally or during creation', async () => {
+    const { state, fetch, notifyError } = settings()
+    state.skillCatalog.value = [skill]
+    state.openSkillTextEditor()
+    state.skillEditorMode.value = 'markdown'
+    state.skillMarkdownDraft.value = markdown
+    await state.saveTextSkill()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('reports') }))
+    expect(state.showSkillTextEditor.value).toBe(true)
+
+    const draft = markdown.replace('name: reports', 'name: fresh')
+    state.skillMarkdownDraft.value = draft
+    fetch.mockResolvedValueOnce(Response.json({ detail: 'already exists' }, { status: 409 }))
+    await state.saveTextSkill()
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(notifyError).toHaveBeenLastCalledWith(expect.objectContaining({ status: 409 }))
+    expect(state.showSkillTextEditor.value).toBe(true)
+    expect(state.skillMarkdownDraft.value).toBe(draft)
+    expect(state.skillCatalog.value).toEqual([skill])
   })
 
   it.each([
@@ -101,6 +124,49 @@ describe('Skill publishing', () => {
     expect(state.skillEditorStatus.value).toBe(0)
     expect(notifyError).toHaveBeenCalledOnce()
     expect(notifyError).toHaveBeenCalledWith(expect.objectContaining({ status: 409 }))
+  })
+
+  it('deletes the displayed version and package only and keeps the row on conflicts', async () => {
+    const { state, notifyError, fetch } = settings()
+    const item = { ...skill, currentVersion: '3', objectKey: 'private/path', sha256: 'a'.repeat(64) }
+    state.skillCatalog.value = [item]
+    fetch.mockResolvedValueOnce(Response.json({ detail: 'refresh' }, { status: 409 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await state.deleteSkillCatalog(item)
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `/api/v1/admin/skills/reports?currentVersion=3&sha256=${item.sha256}`, expect.objectContaining({ method: 'DELETE' }))
+    expect(notifyError).toHaveBeenCalledWith(expect.objectContaining({ status: 409 }))
+    expect(state.skillCatalog.value).toEqual([item])
+    await state.deleteSkillCatalog(item)
+    expect(state.skillCatalog.value).toEqual([])
+  })
+
+  it('does not submit a stale confirmation after a same-name package replacement', async () => {
+    const { state, notifyError, fetch } = settings()
+    const item = { ...skill, currentVersion: '1', sha256: 'a'.repeat(64) }
+    state.skillCatalog.value = [item]
+    const pending = state.deleteSkillCatalog(item)
+    const replacement = { ...item, sha256: 'b'.repeat(64) }
+    state.skillCatalog.value[0] = replacement
+    await pending
+    expect(fetch).not.toHaveBeenCalled()
+    expect(state.skillCatalog.value).toEqual([replacement])
+    expect(notifyError).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a newer package when the old deletion finishes late', async () => {
+    const { state, notifyError, fetch } = settings()
+    const item = { ...skill, currentVersion: '1', sha256: 'a'.repeat(64) }
+    state.skillCatalog.value = [item]
+    const replacement = { ...item, sha256: 'b'.repeat(64) }
+    fetch.mockImplementationOnce(async () => {
+      state.skillCatalog.value[0] = replacement
+      return new Response(null, { status: 204 })
+    })
+    await state.deleteSkillCatalog(item)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(state.skillCatalog.value).toEqual([replacement])
+    expect(notifyError).not.toHaveBeenCalled()
   })
 
   it('permits only visible binding updates with partial access', async () => {

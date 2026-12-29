@@ -7,11 +7,12 @@ type SkillSource = Pick<SkillInstanceConfig, 'agentIds' | 'status' | 'currentVer
 
 export const api = {
   /** 直接上传文件不指定状态和绑定，重传时保留原有设置。 */
-  uploadSkillCatalog(file: File, agentIds?: string[], status?: number, currentVersion?: string): Promise<{ skill: SkillInstanceConfig; storage: string }> {
+  uploadSkillCatalog(file: File, agentIds?: string[], status?: number, currentVersion?: string, createOnly = false): Promise<{ skill: SkillInstanceConfig; storage: string }> {
     const fields: Record<string, string | string[]> = {}
     if (agentIds) fields.agentIds = agentIds.length ? agentIds : ['']
     if (status !== undefined) fields.status = String(status)
     if (currentVersion) fields.currentVersion = currentVersion
+    if (createOnly) fields.createOnly = 'true'
     return uploadForm(`${root}/packages`, file, fields)
   },
 
@@ -24,8 +25,9 @@ export const api = {
     return request(`${root}/${encodeURIComponent(skillId)}/status`, jsonInit('PUT', { status, currentVersion }))
   },
 
-  deleteSkillCatalog(skillId: string): Promise<void> {
-    return request<void>(`${root}/${encodeURIComponent(skillId)}`, { method: 'DELETE' })
+  deleteSkillCatalog(skillId: string, currentVersion: string, sha256?: string | null): Promise<void> {
+    const query = new URLSearchParams({ currentVersion, sha256: sha256 ?? '' })
+    return request<void>(`${root}/${encodeURIComponent(skillId)}?${query}`, { method: 'DELETE' })
   },
 
   listSkills(agentId?: string): Promise<SkillCatalogItem[]> {
