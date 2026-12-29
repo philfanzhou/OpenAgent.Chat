@@ -566,6 +566,36 @@ describe('useChatStreaming', () => {
     expect(streaming.message.value).toBe('尚未发送的草稿')
   })
 
+  it.each(['attachment', 'turn'])('reloads a different failed %s at the same sequence before retrying', async difference => {
+    const input = row({ sequence: 5, role: 'user', content: '请处理我上传的文件',
+      files: [{ fileId: 'a', fileName: 'a.txt', mediaType: 'text/plain', length: 10 }],
+      metadata: difference === 'turn' ? { extensions: { turnId: 'old' } } : undefined })
+    const local = makeRecord([input, row({ sequence: 6, role: 'assistant', content: '',
+      error: { code: difference === 'turn' ? 'LlmTimeout' : 'RuntimeQueueFull' } })], 'Failed')
+    const remote = row({ sequence: 5, role: 'user', content: input.content,
+      fileIds: [difference === 'turn' ? 'a' : 'b'], metadata: { extensions: { turnId: 'new' } } })
+    const { streaming, selectedConversation } = await setup('', '', local)
+    vi.mocked(conversations.getConversation).mockResolvedValueOnce(makeRecord([remote], 'Failed'))
+
+    await streaming.retry()
+
+    expect(api.streamChat).not.toHaveBeenCalled()
+    expect(selectedConversation.value?.messages).toEqual([remote])
+  })
+
+  it.each(['', '请处理我上传的文件'])('retries using fileIds without preview metadata (text "%s")', async content => {
+    const input = row({ sequence: 1, role: 'user', content, fileIds: ['a', 'b'] })
+    const { streaming, selectedConversation } = await setup('', '', makeRecord([input], 'Failed'))
+    vi.mocked(conversations.getConversation).mockResolvedValueOnce(makeRecord([{ ...input, fileIds: ['b', 'a'] }], 'Failed'))
+      .mockRejectedValue(new Error('offline'))
+    vi.mocked(api.streamChat).mockImplementation(() => (async function* () { yield { type: 'done' } })())
+
+    await streaming.retry()
+
+    expect(vi.mocked(api.streamChat).mock.calls[0]?.[4]).toEqual(['a', 'b'])
+    expect(selectedConversation.value?.messages?.at(-2)?.fileIds).toEqual(['a', 'b'])
+  })
+
   it.each(['uploading', 'ready'] as const)('keeps the draft attachment out of a text-only retry (%s)', async state => {
     const failed = makeRecord([row({ sequence: 1, role: 'user', content: '重新分析' })], 'Failed')
     const { streaming, selectedConversation, pendingFiles } = await setup('', '', failed)

@@ -1,3 +1,4 @@
+import { sameUserInput } from '../../shared/presentation/conversation'
 import type { ConversationRecord, ConversationMessage } from '../../shared/contracts/types'
 
 // The directory can advance independently of the messages already on screen.
@@ -33,7 +34,8 @@ export function mergeOptimisticUserMessages(
     const sameSequence = bySequence.get(message.sequence)
     const existing = byId.get(message.messageId) ?? (sameSequence?.content === message.content ? sameSequence : undefined)
     if (existing) {
-      if (!existing.files?.length && message.files?.length) existing.files = message.files
+      if (!existing.files?.length && message.files?.length
+        && (existing.messageId === message.messageId || sameUserInput(existing, message))) existing.files = message.files
       continue
     }
 

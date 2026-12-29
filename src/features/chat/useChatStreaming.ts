@@ -1,3 +1,4 @@
+import { inputFileIds, sameUserInput } from '../../shared/presentation/conversation'
 import { replyText, type ReplySource } from '../../shared/presentation/reply'
 import { blocksRetry, finishTurn, turnForMessage } from './turns'
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
@@ -80,10 +81,11 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
     const content = retryMessage?.content ?? message.value.trim()
     // A text-only retry has no files. The composer may already hold the next draft.
     const attachments = resume || retryMessage ? [] : options.pendingFiles.value
-    const retryFiles = retryMessage?.files ?? retryMessage?.metadata?.files?.map(file => ({
+    const retryIds = retryMessage && inputFileIds(retryMessage)
+    const retryFiles = retryMessage?.files?.length ? retryMessage.files : retryMessage?.metadata?.files?.map(file => ({
       ...file, objectKey: file.objectKey ?? undefined,
     })) ?? []
-    const hasFiles = retryFiles.length > 0 || attachments.length > 0
+    const hasFiles = Boolean(retryIds?.length || attachments.length)
     if (!resume && options.noAvailableModel?.value && (content || hasFiles)) {
       if (options.onMissingModel) options.onMissingModel()
       else options.notifyError(new Error('无可用模型，请先添加模型配置或联系管理员开放模型权限。'))
@@ -169,11 +171,12 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       // Tool rows can be folded into one display message, leaving sequence gaps.
       let sequence = conversation.messages.reduce((max, item) => Math.max(max, item.sequence || 0), 0)
       const messageFiles = resume || retryMessage ? retryFiles : await Promise.all(attachments.map(toMessageFile))
+      const fileIds = retryIds ?? messageFiles.map(file => file.fileId).filter((id): id is string => Boolean(id))
       if (!resume && !rejectedByQueue) {
         conversation.messages.push({
           messageId: randomUuid(), sequence: ++sequence,
           role: 'user', content: requestContent, timestamp: new Date().toISOString(),
-          files: messageFiles,
+          files: messageFiles, fileIds,
         })
       }
       if (!resume) {
@@ -196,7 +199,7 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
             requestedAgentId,
             model,
             sendConversationId,
-            messageFiles.map(file => file.fileId).filter((id): id is string => Boolean(id)),
+            fileIds,
             sendConversationId,
             streamState.controller.signal,
             runtimeId,
@@ -353,10 +356,10 @@ export function useChatStreaming(options: ChatStreamingOptions, services: ChatSe
       const persistedInput = lastUserMessage(persisted.messages)
       // Another tab may have advanced the conversation while this tab still shows a failure.
       const superseded = persistedInput && (persistedInput.sequence > input.sequence
-        || (persistedInput.sequence === input.sequence && persistedInput.content !== input.content))
+        || (persistedInput.sequence === input.sequence && !sameUserInput(persistedInput, input)))
       if (blocksRetry(persisted.turns?.at(-1)) || persisted.status === 'Interrupted' || persisted.status === 'Running'
         || superseded
-        || (persisted.status === 'Completed' && persistedInput?.sequence === input.sequence && persistedInput?.content === input.content)) {
+        || (persisted.status === 'Completed' && persistedInput?.sequence === input.sequence)) {
         await attachPersistedApprovals(persisted, conversation.conversationId, conversation.approvals)
         if (!stillCurrent()) return
         options.replaceConversation(persisted, conversation.conversationId)
