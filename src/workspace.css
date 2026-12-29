@@ -1163,6 +1163,20 @@ section.workspace-center .center-row { padding: 19px 8px; border: 0; border-bott
 .api-keys .heading-actions { display: flex; align-items: center; gap: 10px; }
 .api-keys > .el-alert { margin: 12px 0; }
 .api-keys .el-table { margin-top: 12px; }
+.api-keys .heading-actions { gap: 12px; }
+
+/* 分页 + 筛选（API Key 面板） */
+.oa-akpk-count { color: var(--text-muted); font-size: 13px; }
+.oa-akpk-count strong { color: var(--text); font-weight: 600; }
+.oa-akpk-filter { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 10px; margin-top: 12px; padding: 10px 12px 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-subtle); }
+.oa-akpk-filter .el-form-item { margin: 0 0 10px; }
+.oa-akpk-filter .el-form-item__label { color: var(--text-muted); font-size: 12px; padding-right: 6px; }
+.oa-akpk-filter .oa-akpk-filter-actions { margin-left: auto; }
+.oa-akpk-identity { display: inline-flex; flex-direction: column; line-height: 1.25; vertical-align: middle; }
+.oa-akpk-identity strong { color: var(--text); font-weight: 500; }
+.oa-akpk-identity code, .oa-akpk-uid { display: inline-block; max-width: 100%; color: var(--text-faint); font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.oa-akpk-pager { position: relative; display: flex; justify-content: center; margin-top: 14px; }
+.oa-akpk-pager-hint { position: absolute; right: 0; top: 50%; transform: translateY(-50%); color: var(--text-faint); font-size: 12px; }
 
 .oa-apikey-dialog .el-dialog__body { padding: 12px 24px 20px; }
 .oa-akdl { display: flex; flex-direction: column; gap: 16px; }
