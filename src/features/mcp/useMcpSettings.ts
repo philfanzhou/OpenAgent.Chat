@@ -128,16 +128,19 @@ export function useMcpSettings(options: SettingsOptions) {
 
   async function removeMcp(server: McpServerConfig): Promise<void> {
     if (!server || server.canEditDefinition === false) return
+    const current = mcpServers.value
     try {
       await ElMessageBox.confirm(`确认删除 MCP「${server.name}」吗？已选用它的 Agent 将无法继续使用。`, '删除 MCP', { type: 'warning' })
+      if (current !== mcpServers.value) return
       await api.deleteMcpProfile(server.name, server.revision)
+      if (current !== mcpServers.value) return
       const index = mcpServers.value.findIndex(item => item.name === server.name)
       if (index >= 0) mcpServers.value.splice(index, 1)
       if (selectedMcpIndex.value >= mcpServers.value.length) selectedMcpIndex.value = mcpServers.value.length - 1
       if (selectedMcpIndex.value >= 0) selectMcp(selectedMcpIndex.value)
       ElMessage.success('MCP 配置已删除')
     } catch (error) {
-      if (!isDialogDismiss(error)) options.notifyError(error)
+      if (current === mcpServers.value && !isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
