@@ -193,17 +193,22 @@ export function useSkillSettings(options: SettingsOptions) {
     if (skill.canEditDefinition === false) return
     const isCurrent = captureCatalog()
     const { skillId, currentVersion = '1', sha256 } = skill
+    const matches = (item: SkillCatalogItem) => isSameSkillId(item.skillId, skillId)
+      && (item.currentVersion ?? '1') === currentVersion && item.sha256 === sha256
     try {
       await ElMessageBox.confirm(`确认删除 Skill「${skill.name || skill.skillId}」吗？已选用它的 Agent 将无法继续使用。`, '删除 Skill', { type: 'warning' })
       if (!isCurrent()) return
+      if (!skillCatalog.value.some(item => matches(item) && item.canEditDefinition !== false)) {
+        return options.notifyError(new Error('Skill 已变化，请核对最新内容后重新确认删除。'))
+      }
       await api.deleteSkillCatalog(skillId, currentVersion, sha256)
       if (!isCurrent()) return
-      const index = skillCatalog.value.findIndex(item => isSameSkillId(item.skillId, skillId)
-        && (item.currentVersion ?? '1') === currentVersion && item.sha256 === sha256)
-      if (index >= 0) skillCatalog.value.splice(index, 1)
+      const index = skillCatalog.value.findIndex(matches)
+      if (index < 0) return
+      skillCatalog.value.splice(index, 1)
       ElMessage.success('Skill 已从目录删除')
     } catch (error) {
-      if (!isDialogDismiss(error)) options.notifyError(error)
+      if (isCurrent() && !isDialogDismiss(error)) options.notifyError(error)
     }
   }
 

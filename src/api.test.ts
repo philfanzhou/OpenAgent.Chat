@@ -261,7 +261,7 @@ describe('workspace API', () => {
       endpoint: 'https://example.test', apiKey: '', temperature: 0, contextTokens: 8192, modality: 'Text' as const }
     const runtime = { id: 'r', name: 'runtime', provider: 'OpenCode' as const, turnTimeoutSeconds: 5 }
     for (const createOnly of [true, false]) {
-      await modelsApi.saveLlmProfile('m', model, createOnly)
+      await modelsApi.saveLlmProfile(createOnly ? null : model.id, model)
       await runtimeApi.save(runtime, createOnly)
     }
     expect(calls.mock.calls.map(([path]) => path)).toEqual([

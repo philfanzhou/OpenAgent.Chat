@@ -235,18 +235,23 @@ describe('settings composition', () => {
     state.llmProfiles.value = [existing]
     const save = vi.spyOn(modelsApi, 'saveLlmProfile').mockRejectedValue(new http.ApiError('conflict', 409))
     state.newLlm()
+    const test = vi.spyOn(modelsApi, 'testLlmProfile').mockResolvedValue({ success: true, connected: true, latencyMs: 1 })
     state.llmDraft.value = { ...existing, id: ' existing ', name: 'New' }
+    await state.testLlm()
+    expect(test).not.toHaveBeenCalled()
     await state.saveLlm()
     expect(save).not.toHaveBeenCalled()
     expect(options.notifyError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('已存在') }))
     state.llmDraft.value.id = 'racing'
     await state.saveLlm()
-    expect(save).toHaveBeenCalledWith('racing', state.llmDraft.value, true)
+    expect(save).toHaveBeenCalledWith(null, state.llmDraft.value)
     expect(state.showLlmEditor.value).toBe(true)
     expect(state.llmProfiles.value).toEqual([existing])
     state.editLlm(0)
     await state.saveLlm()
-    expect(save).toHaveBeenLastCalledWith('existing', existing, false)
+    expect(save).toHaveBeenLastCalledWith('existing', existing)
+    await state.testLlm()
+    expect(test).toHaveBeenCalledWith(existing)
   })
 
   it('stages a large selection once, supports clearing and undoing, and keeps the original draft', async () => {

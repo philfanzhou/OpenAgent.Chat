@@ -141,6 +141,34 @@ describe('Skill publishing', () => {
     expect(state.skillCatalog.value).toEqual([])
   })
 
+  it('does not submit a stale confirmation after a same-name package replacement', async () => {
+    const { state, notifyError, fetch } = settings()
+    const item = { ...skill, currentVersion: '1', sha256: 'a'.repeat(64) }
+    state.skillCatalog.value = [item]
+    const pending = state.deleteSkillCatalog(item)
+    const replacement = { ...item, sha256: 'b'.repeat(64) }
+    state.skillCatalog.value[0] = replacement
+    await pending
+    expect(fetch).not.toHaveBeenCalled()
+    expect(state.skillCatalog.value).toEqual([replacement])
+    expect(notifyError).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a newer package when the old deletion finishes late', async () => {
+    const { state, notifyError, fetch } = settings()
+    const item = { ...skill, currentVersion: '1', sha256: 'a'.repeat(64) }
+    state.skillCatalog.value = [item]
+    const replacement = { ...item, sha256: 'b'.repeat(64) }
+    fetch.mockImplementationOnce(async () => {
+      state.skillCatalog.value[0] = replacement
+      return new Response(null, { status: 204 })
+    })
+    await state.deleteSkillCatalog(item)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(state.skillCatalog.value).toEqual([replacement])
+    expect(notifyError).not.toHaveBeenCalled()
+  })
+
   it('permits only visible binding updates with partial access', async () => {
     const { state, notifyError, fetch } = settings()
     const limited = { ...skill, canEditDefinition: false, agentIds: ['support'], currentVersion: '3' }
