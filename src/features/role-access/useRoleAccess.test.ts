@@ -521,6 +521,26 @@ describe('useRoleAccess', () => {
     expect(state.policyOf('other')).toMatchObject({ restricted: true, roleIds: [finance.id], revision: 2 })
   })
 
+  it.each(['reverted', 'converged'])('uses the latest policy when another draft is %s on conflict', async mode => {
+    const policy = { agentId: 'other', restricted: false, roleIds: [], revision: 2 }
+    const updated = { ...policy, restricted: true, roleIds: [finance.id], revision: 3 }
+    vi.mocked(roleAccessApi.getConfiguration)
+      .mockResolvedValueOnce({ roles: [finance], agents: [], policies: [policy] })
+      .mockResolvedValueOnce({ roles: [finance], agents: [], policies: [updated] })
+    vi.mocked(roleAccessApi.savePolicy).mockRejectedValueOnce(new ApiError('conflict', 409))
+    const state = useRoleAccess(options)
+    await state.loadConfiguration()
+    state.editPolicy('other', { restricted: true, roleIds: [finance.id] })
+    if (mode === 'reverted') state.editPolicy('other', { restricted: false })
+    state.editPolicy('default', { restricted: true })
+    await state.savePolicy('default')
+
+    expect(state.policyOf('other')).toMatchObject(updated)
+    expect(state.isPolicyDirty('other')).toBe(false)
+    state.editPolicy('other', { restricted: false })
+    expect(state.policyOf('other').revision).toBe(3)
+  })
+
   it('keeps a conflicting draft if the latest policy cannot be read', async () => {
     const state = useRoleAccess(options)
     await state.loadConfiguration()

@@ -108,9 +108,14 @@ export function useRoleAccess(options: { onChanged: () => void }) {
     configurationError.value = ''
     try {
       configuration.value = await roleAccessApi.getConfiguration()
-      // 只在成功读到新策略后丢弃冲突行，其他草稿保留编辑时的版本。
-      if (conflictingAgentId !== undefined) discardPolicyDraft(conflictingAgentId)
-      else policyDrafts.value.clear()
+      if (conflictingAgentId === undefined) {
+        policyDrafts.value.clear()
+      } else {
+        // 仅保留仍有本地修改的其他草稿，已与服务端一致的行使用最新版本。
+        for (const id of policyDrafts.value.keys()) {
+          if (id === conflictingAgentId || !isPolicyDirty(id)) discardPolicyDraft(id)
+        }
+      }
     } catch (error) {
       configurationError.value = failure(error)
     } finally {
@@ -398,6 +403,7 @@ export function useRoleAccess(options: { onChanged: () => void }) {
 
   function editPolicy(agentId: string, change: Partial<AgentRolePolicy>): void {
     policyDrafts.value.set(agentId, { ...policyOf(agentId), ...change })
+    if (!isPolicyDirty(agentId)) discardPolicyDraft(agentId)
   }
 
   function discardPolicyDraft(agentId: string): void {
