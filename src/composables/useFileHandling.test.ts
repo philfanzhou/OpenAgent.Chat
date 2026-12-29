@@ -99,6 +99,12 @@ describe('file handling', () => {
     expect(createObjectURL).toHaveBeenCalledOnce()
   })
 
+  it('keeps the uploaded image metadata when the browser cannot create a preview URL', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockImplementationOnce(() => { throw new Error('preview unavailable') })
+    const result = await toMessageFile(readyFile('image/png'))
+    expect(result).toEqual({ fileId: 'file-1', fileName: 'sample.txt', mediaType: 'image/png', length: 5 })
+  })
+
   it('rejects files that have not completed uploading', async () => {
     const pending = readyFile('text/plain')
     pending.asset = undefined

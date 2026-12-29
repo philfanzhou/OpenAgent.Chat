@@ -50,6 +50,12 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
   async function save(): Promise<void> {
     if (isBuiltIn(draft.value.id)) return notifyError(new Error('此 ID 已由内置运行时使用，请更换 ID。'))
     if (!draft.value.id.trim() || !draft.value.name.trim()) { ElMessage.error('请填写 运行时 ID 和名称'); return }
+    if (creating.value) {
+      draft.value.id = draft.value.id.trim()
+      if (profiles.value.some(item => item.id === draft.value.id)) {
+        return notifyError(new Error('运行时 ID 已存在，请更换 ID 或编辑已有运行时。'))
+      }
+    }
     const timeout = draft.value.turnTimeoutSeconds
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 86400) {
       ElMessage.error('单轮时限请填写 1 到 86400 之间的整数')
@@ -57,7 +63,7 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
     }
     saving.value = true
     try {
-      await runtimeApi.save(draft.value)
+      await runtimeApi.save(draft.value, creating.value)
       await load()
       editing.value = false
       ElMessage.success('运行时已保存')
@@ -65,11 +71,14 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
   }
   async function remove(profile: RuntimeProfile): Promise<void> {
     if (isBuiltIn(profile.id)) return
+    const current = revision
     try {
       await ElMessageBox.confirm(`删除运行时“${profile.name}”？`, '删除运行时', { type: 'warning' })
+      if (current !== revision) return
       await runtimeApi.remove(profile.id)
+      if (current !== revision) return
       await load()
-    } catch (error) { if (!isDialogDismiss(error)) notifyError(error) }
+    } catch (error) { if (current === revision && !isDialogDismiss(error)) notifyError(error) }
   }
   function reset(): void { revision++; loading.value = false; profiles.value = []; selectableProfiles.value = []; draft.value = fresh(); editing.value = false; creating.value = true }
   return { isBuiltIn, profiles, selectableProfiles, loading, draft, editing, saving, creating, load, create, edit, save, remove, reset }

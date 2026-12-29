@@ -161,12 +161,14 @@ export function useSkillSettings(options: SettingsOptions) {
     }
   }
 
-  async function uploadSkillFile(file: File, ids?: string[], status?: number): Promise<void> {
+  async function uploadSkillFile(file: File, draft?: { agentIds: string[]; status: number }): Promise<void> {
     const extension = file.name.toLowerCase().split('.').pop()
     if (extension !== 'zip' && extension !== 'md') throw new Error('Skill 只能上传 .zip 或单文件 .md')
     if (file.size === 0 || file.size > MAX_SKILL_PACKAGE_BYTES) throw new Error('Skill 文件必须在 1B 到 4MB 之间')
     const isCurrent = captureCatalog()
-    const installed = await api.uploadSkillCatalog(file, ids, status)
+    const installed = draft
+      ? await api.uploadSkillCatalog(file, draft.agentIds, draft.status, undefined, true)
+      : await api.uploadSkillCatalog(file)
     if (!isCurrent()) return
     upsert(installed.skill)
     ElMessage.success(`Skill 已上传 · ${describeResourceOwners(installed.skill, options.agents.value)}`)
@@ -190,16 +192,23 @@ export function useSkillSettings(options: SettingsOptions) {
   async function deleteSkillCatalog(skill: SkillCatalogItem): Promise<void> {
     if (skill.canEditDefinition === false) return
     const isCurrent = captureCatalog()
+    const { skillId, currentVersion = '1', sha256 } = skill
+    const matches = (item: SkillCatalogItem) => isSameSkillId(item.skillId, skillId)
+      && (item.currentVersion ?? '1') === currentVersion && item.sha256 === sha256
     try {
       await ElMessageBox.confirm(`确认删除 Skill「${skill.name || skill.skillId}」吗？已选用它的 Agent 将无法继续使用。`, '删除 Skill', { type: 'warning' })
       if (!isCurrent()) return
-      await api.deleteSkillCatalog(skill.skillId)
+      if (!skillCatalog.value.some(item => matches(item) && item.canEditDefinition !== false)) {
+        return options.notifyError(new Error('Skill 已变化，请核对最新内容后重新确认删除。'))
+      }
+      await api.deleteSkillCatalog(skillId, currentVersion, sha256)
       if (!isCurrent()) return
-      const index = skillCatalog.value.findIndex(item => isSameSkillId(item.skillId, skill.skillId))
-      if (index >= 0) skillCatalog.value.splice(index, 1)
+      const index = skillCatalog.value.findIndex(matches)
+      if (index < 0) return
+      skillCatalog.value.splice(index, 1)
       ElMessage.success('Skill 已从目录删除')
     } catch (error) {
-      if (!isDialogDismiss(error)) options.notifyError(error)
+      if (isCurrent() && !isDialogDismiss(error)) options.notifyError(error)
     }
   }
 
@@ -235,7 +244,11 @@ export function useSkillSettings(options: SettingsOptions) {
           upsert(updated)
           ElMessage.success('Skill 内容已更新，包内其余文件保持不变')
         } else {
-          await uploadSkillFile(new File([markdown], `${frontmatter.name}.md`, { type: 'text/markdown' }), skillAgentIds.value, skillEditorStatus.value)
+          if (skillCatalog.value.some(item => isSameSkillId(item.skillId, frontmatter.name))) {
+            throw new Error(`Skill「${frontmatter.name}」已存在，请更换名称或编辑已有 Skill`)
+          }
+          const file = new File([markdown], `${frontmatter.name}.md`, { type: 'text/markdown' })
+          await uploadSkillFile(file, { agentIds: skillAgentIds.value, status: skillEditorStatus.value })
         }
       }
       if (request === editorRequest && isCurrent()) showSkillTextEditor.value = false

@@ -1,7 +1,8 @@
 import { createCatalogLoader } from '../../shared/catalogLoader'
 import { isHttpEndpoint } from '../../shared/httpEndpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
+import { useConnectionTest } from '../../shared/useConnectionTest'
 import { isSafeConfigId } from '../../shared/configId'
 import type { LlmProviderProfile, LlmTestResult } from '../../shared/contracts/types'
 import { isDialogDismiss } from '../../shared/dialogDismiss'
@@ -48,11 +49,9 @@ export function useModelSettings(options: SettingsOptions) {
 
   const selectedLlmIndex = ref(-1)
 
-  const llmResult = ref<LlmTestResult | null>(null)
-
-  const testingLlm = ref(false)
-
+  const { testing: testingLlm, result: llmResult, run, reset } = useConnectionTest<LlmTestResult>(llmDraft, options.notifyError)
   const savingLlm = ref(false)
+  watch(llmDraft, () => { savingLlm.value = false }, { flush: 'sync' })
 
   const showLlmEditor = ref(false)
 
@@ -65,7 +64,8 @@ export function useModelSettings(options: SettingsOptions) {
     revision++
     catalog.reset()
     selectedLlmIndex.value = -1
-    savingLlm.value = testingLlm.value = false
+    reset()
+    savingLlm.value = false
     isNewLlm.value = false
   }
 
@@ -78,20 +78,18 @@ export function useModelSettings(options: SettingsOptions) {
     if (!profile) return
     selectedLlmIndex.value = index
     llmDraft.value = { ...profile }
-    llmResult.value = null
+    isNewLlm.value = false
   }
 
   function newLlm(): void {
     selectedLlmIndex.value = -1
     llmDraft.value = createDefaultLlm()
-    llmResult.value = null
     isNewLlm.value = true
     showLlmEditor.value = true
   }
 
   function editLlm(index: number): void {
     selectLlm(index)
-    isNewLlm.value = false
     showLlmEditor.value = true
   }
 
@@ -114,25 +112,33 @@ export function useModelSettings(options: SettingsOptions) {
     }
   }
 
-  // A new chat profile uses PUT too. Reusing an image profile ID would replace that connection.
-  function imageDraft(): boolean {
-    const draft = llmDraft.value
-    return isImageProfile(draft) || llmProfiles.value.some(item => item.id === draft.id.trim() && isImageProfile(item))
+  function rejectChatProfile(id: string): boolean {
+    const existing = llmProfiles.value.find(item => item.id === id)
+    if (isImageProfile(llmDraft.value) || (existing && isImageProfile(existing))) {
+      options.notifyError(new Error('该 ID 属于生图连接，请为聊天模型使用其他 ID。'))
+      return true
+    }
+    if (!isNewLlm.value || !existing) return false
+    options.notifyError(new Error('模型配置 ID 已存在，请更换 ID 或编辑已有配置。'))
+    return true
   }
 
   async function saveLlm(): Promise<void> {
+    if (savingLlm.value) return
     const profile = llmDraft.value
-    const id = profile.id.trim()
-    if (imageDraft()) return options.notifyError(new Error('该 ID 属于生图连接，请为聊天模型使用其他 ID。'))
-    if (!id || !isSafeConfigId(id)) return options.notifyError(new Error('模型配置 ID 只能使用字母、数字、点、下划线或短横线'))
+    const draftId = profile.id.trim()
+    if (!draftId || !isSafeConfigId(draftId)) return options.notifyError(new Error('模型配置 ID 只能使用字母、数字、点、下划线或短横线'))
     if (!profile.name.trim() || !profile.endpoint.trim() || !profile.modelId.trim() || !Number.isInteger(profile.contextTokens) || profile.contextTokens <= 0) return options.notifyError(new Error('请填写名称、Endpoint、模型 ID 和有效的上下文大小'))
-    profile.id = id
+    if (rejectChatProfile(draftId)) return
+    profile.id = draftId
+    const id = isNewLlm.value ? null : draftId
     if (!isHttpEndpoint(profile.endpoint)) return options.notifyError(new Error('Endpoint 请输入完整的 HTTP 或 HTTPS 地址'))
     const request = revision
+    const isCurrent = () => request === revision && profile === llmDraft.value
     savingLlm.value = true
     try {
       const saved = await api.saveLlmProfile(id, profile)
-      if (request !== revision) return
+      if (!isCurrent()) return
       const existingIndex = llmProfiles.value.findIndex(item => item.id === saved.id)
       if (existingIndex >= 0) llmProfiles.value[existingIndex] = saved
       else llmProfiles.value.push(saved)
@@ -140,29 +146,19 @@ export function useModelSettings(options: SettingsOptions) {
       showLlmEditor.value = false
       ElMessage.success('模型配置已保存')
     } catch (error) {
-      if (request === revision) options.notifyError(error)
+      if (isCurrent()) options.notifyError(error)
     } finally {
-      if (request === revision) savingLlm.value = false
+      if (isCurrent()) savingLlm.value = false
     }
   }
 
   async function testLlm(): Promise<void> {
-    if (imageDraft()) return options.notifyError(new Error('请通过 API 测试生图连接，或使用其他聊天模型 ID。'))
+    if (rejectChatProfile(llmDraft.value.id.trim())) return
     if (!isHttpEndpoint(llmDraft.value.endpoint) || !llmDraft.value.modelId.trim()) {
       options.notifyError(new Error('请填写模型 ID 和有效的 HTTP 或 HTTPS Endpoint 后再测试'))
       return
     }
-    const request = revision
-    const draft = llmDraft.value
-    testingLlm.value = true
-    try {
-      const result = await api.testLlmProfile(draft)
-      if (request === revision && draft === llmDraft.value) llmResult.value = result
-    } catch (error) {
-      if (request === revision) options.notifyError(error)
-    } finally {
-      if (request === revision) testingLlm.value = false
-    }
+    await run(() => api.testLlmProfile(llmDraft.value))
   }
 
   return { resetLlmCatalog, llmProfilesLoaded: catalog.loaded, loadingLlmProfiles: catalog.loading, llmProfiles, llmDraft, selectedLlmIndex, llmResult, testingLlm, savingLlm, showLlmEditor, isNewLlm, loadLlmProfiles, selectLlm, newLlm, editLlm, deleteLlm, saveLlm, testLlm }

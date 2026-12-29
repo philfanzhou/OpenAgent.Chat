@@ -53,3 +53,24 @@ export interface MessageFile {
   previewUrl?: string
   previewText?: string
 }
+
+/** 历史消息可能只有文件 ID，本地预览不一定存在。 */
+export function inputFileIds(input: ConversationMessage): string[] {
+  const ids = new Set<string>()
+  for (const file of input.metadata?.files ?? []) if (file.fileId) ids.add(file.fileId)
+  for (const id of input.fileIds ?? []) if (id) ids.add(id)
+  if (!ids.size) {
+    for (const file of input.files ?? []) if (file.fileId) ids.add(file.fileId)
+  }
+  return [...ids]
+}
+
+/** 同一序号的纯附件消息可能拥有相同的默认文字。 */
+export function sameUserInput(left: ConversationMessage, right: ConversationMessage): boolean {
+  const a = left.metadata?.extensions?.turnId
+  const b = right.metadata?.extensions?.turnId
+  if (left.content !== right.content || (a && b && a !== b)) return false
+  const ids = inputFileIds(left)
+  const other = new Set(inputFileIds(right))
+  return ids.length === other.size && ids.every(id => other.has(id))
+}

@@ -12,7 +12,7 @@ export const api = {
     return request<AgentConfigEntity>(`${root}/${encodeURIComponent(id)}`)
   },
 
-  saveAgentConfig(id: string, config: AgentConfigEntity): Promise<AgentConfigEntity> {
-    return request<AgentConfigEntity>(`${root}/${encodeURIComponent(id)}/config`, jsonInit('PUT', config))
+  saveAgentConfig(id: string, config: AgentConfigEntity, createOnly = false): Promise<AgentConfigEntity> {
+    return request<AgentConfigEntity>(`${root}/${encodeURIComponent(id)}/config${createOnly ? '?createOnly=true' : ''}`, jsonInit('PUT', config))
   }
 }

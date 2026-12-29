@@ -1,7 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, toMessageFile } from '../features/conversations/api'
-import { mayBranch, persistedBranchAnchor, prepareBranch } from '../features/conversations/branch'
+import { canSendToNewBranch, mayBranch, persistedBranchAnchor, prepareBranch } from '../features/conversations/branch'
 import { randomUuid } from '../shared/browserCrypto'
 import type { BranchOperation } from '../shared/contracts/wire'
 import type { ConversationMessage, ConversationRecord } from '../shared/contracts/types'
@@ -61,8 +61,8 @@ export function useMessageBranches(options: {
       }
       await options.open(target, result.created)
       if (!resend || options.selected.value?.conversationId !== target.conversationId) return
-      if (!result.created || target.version !== 1 || !mayBranch(target)
-        || options.selected.value.version !== 1 || !mayBranch(options.selected.value) || options.streaming.value) {
+      if (!result.created || !canSendToNewBranch(target)
+        || !canSendToNewBranch(options.selected.value) || options.streaming.value) {
         ElMessage.warning('已打开已有分支，请先核对执行结果。没有再次发送消息。')
         return
       }
