@@ -28,6 +28,8 @@ const viewing = ref<ApiKeyRecord | null>(null)
 const viewPlain = ref<string | null>(null)
 const viewLoading = ref(false)
 const viewCopied = ref(false)
+/** 调用方法默认折叠，点「显示调用方法」展开，保持弹窗简洁。 */
+const showCall = ref(false)
 
 const enabledCount = computed(() => keys.value.filter(k => k.isEnabled).length)
 
@@ -70,6 +72,7 @@ async function openView(k: ApiKeyRecord): Promise<void> {
   viewing.value = k
   viewPlain.value = null
   viewCopied.value = false
+  showCall.value = false
   viewLoading.value = true
   try {
     viewPlain.value = (await apiKeyApi.get(k.apiKeyId)).plainKey
@@ -217,14 +220,18 @@ onMounted(load)
           <dt>权限范围</dt><dd><code>{{ viewing.scopes || 'agent.execute model.invoke' }}</code></dd>
           <dt>状态</dt><dd><el-tag :type="viewing.isEnabled ? 'success' : 'danger'" size="small">{{ viewing.isEnabled ? '启用中' : '已吊销' }}</el-tag></dd>
         </dl>
-        <div v-if="viewPlain" class="oa-akdl-sec">
-          <div class="oa-akdl-sec-title">调用示例</div>
-          <pre class="oa-akdl-pre">KEY={{ viewPlain }}
+        <div v-if="viewPlain">
+          <el-button size="small" plain @click="showCall = !showCall">{{ showCall ? '收起调用方法' : '显示调用方法' }}</el-button>
+          <div v-if="showCall" class="oa-akdl-sec">
+            <div class="oa-akdl-sec-title">调用方法（整段复制即可运行）</div>
+            <pre class="oa-akdl-pre">KEY={{ viewPlain }}
 BASE={{ apiBase }}
 curl -X POST "$BASE/api/v1/agent/chat" \
   -H "Authorization: Bearer $KEY" \
   -H "Content-Type: application/json" \
   -d '{"message":"…","context":{"agentId":"ry-solve"}}'</pre>
+            <div class="oa-akdl-hint">agentId 可换成任意 Agent，清单见 API 请求文档 §3.1；多轮对话带上响应里的 conversationId。</div>
+          </div>
         </div>
       </div>
       <template #footer><el-button @click="viewing = null">关闭</el-button></template>
