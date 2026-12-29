@@ -6,7 +6,7 @@ import { api } from '../features/agents/api'
 import { api as authApi } from '../features/auth/api'
 import { api as diagnostics } from '../features/diagnostics/api'
 import { createDefaultMcp, useMcpSettings } from '../features/mcp/useMcpSettings'
-import { createDefaultLlm, useModelSettings } from '../features/models/useModelSettings'
+import { createDefaultLlm, isImageProfile, useModelSettings } from '../features/models/useModelSettings'
 import { createDefaultRag, useRagSettings } from '../features/rag/useRagSettings'
 import { useRuntimeSettings } from '../features/runtimes/useRuntimeSettings'
 import { useSkillSettings } from '../features/skills/useSkillSettings'
@@ -56,7 +56,19 @@ export function useSettings(options: SettingsOptions) {
   })
   const { savingConfig, showAgentEditor, isNewAgent, createAgent, editAgent, saveConfig } = useAgentSettings({
     config, agents: options.agents, notifyError: options.notifyError,
-    clearEditor: handleAgentChange, loadConfig, prepareConfig: selection.prepareConfig,
+    clearEditor: handleAgentChange, loadConfig,
+    prepareConfig(draft) {
+      const prepared = selection.prepareConfig(draft)
+      const openCode = prepared.config.openCode
+      if (!openCode) return prepared
+      if (llmProfiles.value.some(item => item.id === openCode.defaultLlmProfileId && isImageProfile(item))) {
+        throw new Error('生图连接不能作为默认聊天模型，请重新选择或清空。')
+      }
+      // Image bindings are managed separately. Omitting them keeps the server's current bindings.
+      if (!('imageModels' in openCode)) return prepared
+      const { imageModels: _, ...chat } = openCode
+      return { ...prepared, config: { ...prepared.config, openCode: chat } }
+    },
   })
 
   async function refreshAgents(showSuccess = true): Promise<void> {

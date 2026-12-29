@@ -30,6 +30,10 @@ export function createDefaultLlm(): LlmProviderProfile {
   }
 }
 
+export function isImageProfile(profile: LlmProviderProfile): boolean {
+  return profile.format === 'OpenAIImages'
+}
+
 interface SettingsOptions {
   notifyError: (error: unknown) => void
 }
@@ -108,8 +112,13 @@ export function useModelSettings(options: SettingsOptions) {
     }
   }
 
-  function rejectDuplicateId(id: string): boolean {
-    if (!isNewLlm.value || !llmProfiles.value.some(item => item.id === id)) return false
+  function rejectChatProfile(id: string): boolean {
+    const existing = llmProfiles.value.find(item => item.id === id)
+    if (isImageProfile(llmDraft.value) || (existing && isImageProfile(existing))) {
+      options.notifyError(new Error('该 ID 属于生图连接，请为聊天模型使用其他 ID。'))
+      return true
+    }
+    if (!isNewLlm.value || !existing) return false
     options.notifyError(new Error('模型配置 ID 已存在，请更换 ID 或编辑已有配置。'))
     return true
   }
@@ -120,7 +129,7 @@ export function useModelSettings(options: SettingsOptions) {
     const draftId = profile.id.trim()
     if (!draftId || !isSafeConfigId(draftId)) return options.notifyError(new Error('模型配置 ID 只能使用字母、数字、点、下划线或短横线'))
     if (!profile.name.trim() || !profile.endpoint.trim() || !profile.modelId.trim() || !Number.isInteger(profile.contextTokens) || profile.contextTokens <= 0) return options.notifyError(new Error('请填写名称、Endpoint、模型 ID 和有效的上下文大小'))
-    if (rejectDuplicateId(draftId)) return
+    if (rejectChatProfile(draftId)) return
     profile.id = draftId
     const id = isNewLlm.value ? null : draftId
     if (!isHttpEndpoint(profile.endpoint)) return options.notifyError(new Error('Endpoint 请输入完整的 HTTP 或 HTTPS 地址'))
@@ -144,7 +153,7 @@ export function useModelSettings(options: SettingsOptions) {
   }
 
   async function testLlm(): Promise<void> {
-    if (rejectDuplicateId(llmDraft.value.id.trim())) return
+    if (rejectChatProfile(llmDraft.value.id.trim())) return
     if (!isHttpEndpoint(llmDraft.value.endpoint) || !llmDraft.value.modelId.trim()) {
       options.notifyError(new Error('请填写模型 ID 和有效的 HTTP 或 HTTPS Endpoint 后再测试'))
       return

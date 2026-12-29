@@ -8,6 +8,7 @@ import { computed, ref } from 'vue'
 import AgentEditor from '../features/agents/AgentEditor.vue'
 import { publishStatuses } from '../shared/publishStatus'
 import RuntimeSettingsPanel from '../features/runtimes/RuntimeSettingsPanel.vue'
+import { isImageProfile } from '../features/models/useModelSettings'
 import ModelSettingsPanel from '../features/models/ModelSettingsPanel.vue'
 import ModelSettingsEditors from '../features/models/ModelSettingsEditors.vue'
 import McpSettingsPanel from '../features/mcp/McpSettingsPanel.vue'
@@ -26,6 +27,7 @@ const props = defineProps<{ context: SettingsWorkspaceContext }>()
 const { endpoint, statusText, authSession, currentUser, agents, logout, testHealth, showSettings, activeSettings, savingConfig, refreshingAgents, loadingAgentId, config, showAgentEditor, isNewAgent, llmProfiles, refreshAgents, editAgent, createAgent, saveConfig, handleSettingsTabChange } = props.context
 const { pending, selectedCount, reset, adding, unavailable } = props.context.selection
 const healthOwner = computed(() => JSON.stringify([endpoint, currentUser.value?.tenantId, currentUser.value?.userId]))
+const chatProfiles = computed(() => llmProfiles.value.filter(model => !isImageProfile(model)))
 const agentQuery = ref('')
 const agentStatus = ref('all')
 const agentSort = ref('default')
@@ -41,7 +43,7 @@ const agentRows = computed(() => {
 })
 function modelName(id?: string | null) {
   if (!id) return '未指定'
-  return llmProfiles.value.find(model => model.id === id)?.modelId || id
+  return chatProfiles.value.find(model => model.id === id)?.modelId || id
 }
 </script>
 <template>
@@ -160,7 +162,7 @@ function modelName(id?: string | null) {
     <McpSettingsEditors :context="props.context" />
     <SkillSettingsEditors :context="props.context" />
     <RagSettingsEditors :context="props.context" />
-    <AgentEditor v-model="showAgentEditor" :config="config" :is-new-agent="isNewAgent" :model-options="llmProfiles" :models-loaded="props.context.llmProfilesLoaded.value"
+    <AgentEditor v-model="showAgentEditor" :config="config" :is-new-agent="isNewAgent" :model-options="chatProfiles" :models-loaded="props.context.llmProfilesLoaded.value"
       :saving-config="savingConfig" :pending-count="pending.length" @save="saveConfig">
       <AgentResources :context="props.context" />
       <template #resource-summary>

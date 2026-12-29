@@ -161,7 +161,10 @@ try {
       '/api/v1/admin/skills/weekly-report/source': { ...skills[0],
         markdown: '---\nname: weekly-report\ndescription: Weekly sales report\n---\n\nSummarize the sales data.' },
       '/api/v1/admin/rag/instances': rag,
-      '/api/v1/admin/llm': [{ id: 'default', name: '通用模型', modelId: 'general', contextTokens: 128000 }],
+      '/api/v1/admin/llm': [
+        { id: 'art', name: '图片服务', modelId: 'image', format: 'OpenAIImages', contextTokens: 0, temperature: 0, endpoint: 'https://images.example.com/v1' },
+        { id: 'default', name: '通用模型', modelId: 'general', format: 'OpenAIResponses', modality: 'Multimodal', contextTokens: 128000, temperature: 0.7, endpoint: 'https://chat.example.com/v1' },
+      ],
       '/api/v1/admin/agents/support': { ...agents[1], config },
       '/api/v1/admin/role-access/configuration': { roles: [], agents, policies: [] },
       '/api/v1/admin/role-access/users': { users: [], hasMore: false },
@@ -236,6 +239,13 @@ try {
         }
       })
       await busyTable.waitFor({ state: 'hidden' })
+      if (name === '模型配置') {
+        const image = page.locator('.el-tab-pane:visible .el-table__row').filter({ hasText: '图片服务' })
+        await image.getByText('通过 API 管理').waitFor()
+        assert.equal(await image.getByRole('button').count(), 0)
+        await page.locator('.el-tab-pane:visible .el-loading-mask').waitFor({ state: 'hidden' })
+        await capture('model-profiles')
+      }
     }
   }
   for (const [kind, name] of [['MCP', 'order-lookup'], ['Skill', 'order-status'], ['RAG', '员工手册']]) {
@@ -326,6 +336,12 @@ try {
     await duringLoad('/api/v1/admin/agents/support', () => support.getByText('编辑配置').click(),
       () => support.locator('button.is-loading').waitFor())
     await page.locator('.agent-editor').waitFor()
+    const model = page.locator('.agent-editor .el-select')
+    await model.click()
+    await page.getByRole('option', { name: '通用模型 · general' }).waitFor()
+    assert.equal(await page.getByRole('option', { name: /图片服务/ }).count(), 0)
+    await capture('default-model')
+    await page.keyboard.press('Escape')
     await capture('editor')
     await button('资源选用').click()
     await page.locator('.agent-editor').getByText('order-lookup').waitFor()
