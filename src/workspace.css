@@ -737,6 +737,7 @@ html[data-theme='dark'] .message-row ::selection { background: rgba(16, 163, 127
 .inline-html-frame { display: block; width: 100%; height: 560px; border: 0; background: #fff; transition: height var(--dur) var(--ease); }
 .inline-html-loading, .inline-html-failed { display: grid; height: 120px; place-items: center; color: var(--text-faint); font-size: 12px; }
 .inline-html-failed { color: var(--text-muted); }
+
 /* 内联媒体：图片直接展示（点击看原图），音频就地播放；复用 .inline-html-bar 的标题栏样式。 */
 .inline-media-list { display: flex; width: 100%; flex-direction: column; gap: 10px; margin-top: 12px; }
 .inline-media { overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); }
@@ -1157,3 +1158,51 @@ section.workspace-center .center-row { padding: 19px 8px; border: 0; border-bott
 .capability-table .el-table__row td { padding: 8px 0; color: var(--text); font-size: 13px; }
 .capability-table .el-table__body-wrapper { overflow-x: auto; }
 .table-subtext { display: block; margin-top: 4px; color: var(--text-faint); font-size: 12px; }
+
+/* ===== API Key 管理面板（el-dialog 使用 append-to-body，样式必须全局，不能 scoped）===== */
+.api-keys .heading-actions { display: flex; align-items: center; gap: 10px; }
+.api-keys > .el-alert { margin: 12px 0; }
+.api-keys .el-table { margin-top: 12px; }
+
+.oa-apikey-dialog .el-dialog__body { padding: 12px 24px 20px; }
+.oa-akdl { display: flex; flex-direction: column; gap: 16px; }
+
+.oa-akdl-result { padding: 12px 0 4px; }
+.oa-akdl-result .el-result__icon svg { width: 44px; height: 44px; }
+.oa-akdl-result .el-result__title { font-size: 16px; font-weight: 600; }
+.oa-akdl-result .el-result__subtitle { font-size: 13px; line-height: 1.6; }
+
+.oa-akdl-sec { display: flex; flex-direction: column; gap: 8px; }
+.oa-akdl > .el-button { align-self: flex-start; }
+.oa-akdl-sec-title { color: var(--text-muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+
+.oa-akdl-grid { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 10px 16px; margin: 0; align-items: baseline; }
+.oa-akdl-grid dt { color: var(--text-muted); font-size: 13px; white-space: nowrap; }
+.oa-akdl-grid dd { margin: 0; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+.oa-akdl-grid code, .oa-akdl-hint code { padding: 2px 6px; border-radius: var(--r-xs); background: var(--bg-subtle);
+  font-family: var(--font-mono); font-size: 12px; }
+.oa-akdl-alert { margin: 0; }
+
+.oa-akdl-plain { display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg-subtle); }
+.oa-akdl-plain code { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 13px; color: var(--text); overflow-wrap: anywhere; word-break: break-all; }
+.oa-akdl-plain .el-button { flex: 0 0 auto; }
+
+.oa-akdl-pre { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-xs);
+  background: var(--bg-subtle); font-family: var(--font-mono); font-size: 12px; line-height: 1.7; color: var(--text);
+  white-space: pre; overflow-x: auto; }
+.oa-akdl-pre::-webkit-scrollbar { height: 6px; }
+.oa-akdl-pre::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
+.oa-akdl-hint { color: var(--text-faint); font-size: 12px; line-height: 1.6; }
+
+.oa-akdl-scopes { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.oa-akdl-scopes .el-checkbox { height: auto; margin: 0; padding: 10px 14px; align-items: flex-start; }
+.oa-akdl-scopes .el-checkbox.is-bordered { border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  background: var(--bg); transition: border-color .15s, background-color .15s; }
+.oa-akdl-scopes .el-checkbox.is-bordered:hover { border-color: var(--accent); }
+.oa-akdl-scopes .el-checkbox.is-bordered.is-checked { border-color: var(--accent); background: var(--accent-soft); }
+.oa-akdl-scopes .el-checkbox__input { margin-top: 2px; }
+.oa-akdl-scopes .el-checkbox__inner { border-color: var(--border-strong); background: var(--bg); }
+.oa-akdl-scopes .el-checkbox__inner::after { border-color: #fff; }
+.oa-akdl-scope-label { display: block; color: var(--text); font-size: 13px; font-weight: 500; line-height: 1.4; }
+.oa-akdl-scope-desc { display: block; margin-top: 2px; color: var(--text-faint); font-size: 12px; line-height: 1.4; }
