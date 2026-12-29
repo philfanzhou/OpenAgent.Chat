@@ -1,7 +1,10 @@
 import { createPinia } from 'pinia'
 import { workspaceRouter } from './app/useWorkspacePage'
 import { createApp } from 'vue'
-import { ElCheckbox, ElCheckboxGroup, ElDatePicker, ElDropdown, ElDropdownItem, ElDropdownMenu, ElAside, ElButton, ElContainer, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElLoading, ElMain, ElOption, ElPagination, ElResult, ElScrollbar, ElSelect, ElTag, ElTooltip } from 'element-plus'
+// Only components used outside the lazy Settings workspace are registered globally here.
+// ElForm / ElFormItem / ElInputNumber / ElPagination / ElResult / ElTable / ElAlert … are
+// registered lazily by src/app/dialogControls.ts when the Settings workspace loads.
+import { ElCheckbox, ElCheckboxGroup, ElDatePicker, ElDropdown, ElDropdownItem, ElDropdownMenu, ElAside, ElButton, ElContainer, ElDialog, ElInput, ElLoading, ElMain, ElOption, ElScrollbar, ElSelect, ElTag, ElTooltip } from 'element-plus'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 // Geist fonts — Latin/numbers (SIL OFL, commercial-free)
@@ -29,15 +32,10 @@ const app = createApp(App)
   .use(ElContainer)
   .use(ElDatePicker)
   .use(ElDialog)
-  .use(ElForm)
-  .use(ElFormItem)
   .use(ElInput)
-  .use(ElInputNumber)
   .use(ElLoading)
   .use(ElMain)
   .use(ElOption)
-  .use(ElPagination)
-  .use(ElResult)
   .use(ElScrollbar)
   .use(ElSelect)
   .use(ElTag)

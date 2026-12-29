@@ -541,7 +541,7 @@ html[data-theme='dark'] .welcome-icon { background: #ececec; color: #1d1d1f; }
 .context-summary-row { align-items: flex-start; margin-top: 3px; margin-bottom: 3px; padding-left: 34px; }
 .context-summary-message { width: min(100%, 760px); color: var(--text-muted); }
 .context-summary-line { display: flex; align-items: center; gap: 5px; min-height: 24px; width: fit-content; max-width: 100%; padding: 1px 4px; border-radius: var(--r-xs); cursor: pointer; list-style: none; font-size: 12px; line-height: 1.35; }
-.context-summary-line:hover { color: var(--text); background: var(--surface-hover); }
+.context-summary-line:hover { color: var(--text); background: var(--bg-hover); }
 .context-summary-line::-webkit-details-marker { display: none; }
 .context-summary-chevron { width: 11px; color: var(--text-faint); font-size: 15px; line-height: 1; transition: transform .15s ease; }
 .context-summary-message[open] .context-summary-chevron { transform: rotate(90deg); }
