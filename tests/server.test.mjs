@@ -551,14 +551,24 @@ describe('server', { timeout: 15_000 }, () => {
 
   it('downloads a public share from the same origin without a server session', async () => {
     const { router, call } = await setup()
-    const link = '/api/v1/share/6db30b95-914d-40a5-bdab-8c4b184a214c'
+    // Engine FileShareTokens.NewToken() uses Guid.ToString("N").
+    const link = '/api/v1/share/6db30b95914d40a5bdab8c4b184a214c'
     let available = true
+    const forwarded = []
+    router.use((req, res, next) => {
+      forwarded.push(req.originalUrl)
+      next()
+    })
     router.get(link, (req, res) => {
       expect(req.headers.authorization).toBeUndefined()
+      expect(req.headers.cookie).toBeUndefined()
+      expect(req.headers['x-conversation-id']).toBeUndefined()
       if (!available) return res.sendStatus(404)
       res.attachment('shared.txt').send('public fixture')
     })
-    const open = await call(link, { headers: {} })
+    const open = await call(link + '?extra=ignored', { headers: {
+      authorization: 'Bearer test', cookie: 'session=test', 'x-conversation-id': 'private',
+    } })
     expect(open.status).toBe(200)
     expect(open.headers.get('content-disposition')).toContain('shared.txt')
     expect(open.headers.get('cache-control')).toBe('no-store')
@@ -567,6 +577,12 @@ describe('server', { timeout: 15_000 }, () => {
     const revoked = await call(link, { headers: {} })
     expect(revoked.status).toBe(404)
     expect(revoked.headers.get('cache-control')).toBe('no-store')
+    expect((await call(link, { method: 'POST' })).status).toBe(405)
+    for (const invalid of [link.slice(0, -1), link + '/extra', link.slice(0, -1) + 'z',
+      '/api/v1/share/6db30b95-914d-40a5-bdab-8c4b184a214c']) {
+      expect((await call(invalid)).status).toBe(404)
+    }
+    expect(forwarded).toEqual([link, link])
   })
   it('supports Basic without OIDC settings and keeps credentials on the server', async () => {
     const { advance, router, call } = await setup('', 'Basic')

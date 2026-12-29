@@ -16,8 +16,10 @@ internal sealed class RouterProxy(Settings config, HttpClient client)
         if (authorization == null)
         {
             if (!path.StartsWith("/api/v1/share/", StringComparison.Ordinal) ||
-                !Guid.TryParseExact(path["/api/v1/share/".Length..], "D", out _)) return Results.NotFound();
+                !Guid.TryParseExact(path["/api/v1/share/".Length..], "N", out _)) return Results.NotFound();
             if (request.Method != "GET") return Results.StatusCode(405);
+            // The share token alone authorizes the download. Drop query and session context.
+            target = path;
         }
         else if (!(path.StartsWith("/api/v1/agent/", StringComparison.Ordinal)
             || path.StartsWith("/api/v1/admin/", StringComparison.Ordinal)
@@ -28,14 +30,17 @@ internal sealed class RouterProxy(Settings config, HttpClient client)
             return Results.StatusCode(405);
 
         using var message = new HttpRequestMessage(new(request.Method), config.Router + target);
-        if (authorization != null) message.Headers.Add("Authorization", authorization);
-        foreach (var name in RequestHeaders)
-            if (request.Headers.TryGetValue(name, out var value)) message.Headers.TryAddWithoutValidation(name, value.ToArray());
-        if (ctx.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true)
+        if (authorization != null)
         {
-            message.Content = new StreamContent(request.Body);
-            message.Content.Headers.ContentLength = request.ContentLength;
-            if (request.ContentType != null) message.Content.Headers.TryAddWithoutValidation("Content-Type", request.ContentType);
+            message.Headers.Add("Authorization", authorization);
+            foreach (var name in RequestHeaders)
+                if (request.Headers.TryGetValue(name, out var value)) message.Headers.TryAddWithoutValidation(name, value.ToArray());
+            if (ctx.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true)
+            {
+                message.Content = new StreamContent(request.Body);
+                message.Content.Headers.ContentLength = request.ContentLength;
+                if (request.ContentType != null) message.Content.Headers.TryAddWithoutValidation("Content-Type", request.ContentType);
+            }
         }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
