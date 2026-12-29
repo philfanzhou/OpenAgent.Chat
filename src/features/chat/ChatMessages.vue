@@ -5,7 +5,7 @@ import { computed, inject, shallowRef, onMounted, nextTick, onBeforeUnmount, ref
 import { around, extend, locateRow } from './messageWindow'
 import { chatFilePreview } from './filePreview'
 import CompactionMessage from './CompactionMessage.vue'
-import { isMarkdownFile, isTextPreview } from '../../shared/presentation/fileMedia'
+import { isMarkdownFile, isOfficeFile, isPdfFile, isTextPreview } from '../../shared/presentation/fileMedia'
 import { partitionAssistantFiles } from '../../shared/presentation/inlineHtml'
 import { QUEUED_PLACEHOLDER, queueNoticeFor } from './queueNotice'
 import { fileLabel, formatFileSize } from './messagePresentation'
@@ -184,6 +184,8 @@ function isPreviewable(file: MessageFile): boolean {
     file.mediaType.startsWith('image/')
     || file.mediaType.startsWith('audio/')
     || isTextPreview(file.mediaType)
+    || isPdfFile(file.mediaType, file.fileName)
+    || isOfficeFile(file.mediaType, file.fileName)
     || isMarkdownFile(file.mediaType, file.fileName))
 }
 
@@ -378,7 +380,7 @@ defineExpose({ scrollToBottom, locateMessage })
 
         <div v-if="item.role === 'user' && item.files?.length" class="message-files user-files">
           <!-- div 而非 button：卡片内嵌预览图标按钮，原生 button 不允许交互后代。 -->
-          <div v-for="file in item.files" :key="file.fileId || file.fileName" class="message-file upload-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.prevent="emit('download', file)">
+          <div v-for="file in item.files" :key="file.fileId || file.fileName" class="message-file upload-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.self.prevent="emit('download', file)">
             <img v-if="file.previewUrl" :src="file.previewUrl" :alt="file.fileName" />
             <span v-else class="message-file-type">{{ fileLabel(file) }}</span>
             <span class="message-file-meta"><strong>{{ file.fileName }}</strong><small>已上传 · {{ formatFileSize(file.length) }}</small></span>
@@ -408,7 +410,7 @@ defineExpose({ scrollToBottom, locateMessage })
           <div class="generated-files-heading"><span>生成的文件</span><small>{{ item.attachments.downloads.length }} 个可下载文件</small></div>
           <div class="message-files assistant-files">
             <!-- div 而非 button：卡片内嵌预览图标按钮，原生 button 不允许交互后代。 -->
-            <div v-for="file in item.attachments.downloads" :key="file.fileId || file.fileName" class="message-file output-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.prevent="emit('download', file)">
+            <div v-for="file in item.attachments.downloads" :key="file.fileId || file.fileName" class="message-file output-file" role="button" tabindex="0" @click="emit('download', file)" @keydown.enter.self.prevent="emit('download', file)">
               <img v-if="file.previewUrl" :src="file.previewUrl" :alt="file.fileName" />
               <span v-else class="message-file-type">{{ fileLabel(file) }}</span>
               <span class="message-file-meta"><strong>{{ file.fileName }}</strong><small>{{ formatFileSize(file.length) }} · 点击下载</small></span>
