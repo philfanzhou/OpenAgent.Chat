@@ -1,3 +1,4 @@
+import { sameUserInput } from '../../shared/presentation/conversation'
 import type { ConversationMessage, ConversationRecord, ToolApprovalDto } from '../../shared/contracts/types'
 import { mergeAssistantSnapshot } from './messagePresentation'
 import type { api as chatApi } from './api'
@@ -55,7 +56,7 @@ export function createConversationReconciler({ api, mergeOptimisticUserMessages 
       const turn = expectedInput.metadata?.extensions?.turnId
       const remoteTurn = input?.metadata?.extensions?.turnId
       const matches = turn && remoteTurn ? turn === remoteTurn : input && (input.messageId === expectedInput.messageId
-        || (input.sequence === expectedInput.sequence && input.content === expectedInput.content))
+        || (input.sequence === expectedInput.sequence && sameUserInput(input, expectedInput)))
       if (!matches) throw new Error('本轮执行结果尚未同步')
     }
     await attachPersistedApprovals(persisted, id, current.approvals)

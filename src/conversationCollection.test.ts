@@ -54,6 +54,15 @@ describe('conversation collection', () => {
     expect(mergeOptimisticUserMessages([persistedUser], [optimisticUser])).toEqual([persistedUser])
   })
 
+  it('does not add the local preview to another tab’s file-only input at the same sequence', () => {
+    const remote = { ...message('请处理我上传的文件'), role: 'user', fileIds: ['b'] }
+    const local = { ...remote, messageId: 'local', fileIds: ['a'],
+      files: [{ fileId: 'a', fileName: 'a.txt', mediaType: 'text/plain', length: 1 }] }
+    const merged = mergeOptimisticUserMessages([remote], [local])
+    expect(merged).toHaveLength(1)
+    expect(merged[0]?.files).toBeUndefined()
+  })
+
   it('matches user IDs across sequence changes and preserves distinct repeated inputs and attachments', () => {
     const first = { ...message('same'), role: 'user', sequence: 1, messageId: 'first' }
     const second = { ...first, sequence: 3, messageId: 'second' }
