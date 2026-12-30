@@ -62,9 +62,9 @@ describe('server authentication', () => {
     expect(state.authView.value).toBe('login')
   })
 
-  it.each([[true, 2], [false, 2], [true, undefined]] as const)('coalesces workspace 401s with autoLogin=%s and providers=%s', async (allowed, contextProviders) => {
+  it.each([true, false])('coalesces workspace 401s with autoLogin=%s', async allowed => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(Response.json({ ...session, autoLogin: true, monitorSession: true, contextProviders }))
+      .mockResolvedValueOnce(Response.json({ ...session, autoLogin: true, monitorSession: true }))
       .mockResolvedValueOnce(Response.json(user))
       .mockResolvedValueOnce(Response.json({ ...config, autoLogin: allowed }))
       .mockResolvedValueOnce(Response.json({ url: 'https://sso.example/authorize' }))
@@ -80,16 +80,16 @@ describe('server authentication', () => {
   })
 
   it.each(['admin', 'other'])('restores only verified matching workspace owners (%s)', async userId => {
-    const snapshot = { selection: '0.item.revision', thread: 'conversation-1' }
+    const conversationId = 'conversation-1'
     sessionStorage.setItem('openagent.login.return', '#/workspace')
     sessionStorage.setItem('openagent.login.recovery', JSON.stringify({
-      owner: JSON.stringify(['tenant-1', 'admin']), snapshot, at: Date.now(),
+      owner: JSON.stringify(['tenant-1', 'admin']), conversationId, at: Date.now(),
     }))
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ ...session, contextProviders: 2 }))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(session))
       .mockResolvedValueOnce(Response.json({ ...user, userId })))
     const { state, options } = authentication()
     await state.initializeAuthentication()
-    if (userId === 'admin') expect(options.loadWorkspace).toHaveBeenCalledWith(snapshot)
+    if (userId === 'admin') expect(options.loadWorkspace).toHaveBeenCalledWith(conversationId)
     else expect(options.loadWorkspace).toHaveBeenCalledWith()
     expect(sessionStorage.getItem('openagent.login.recovery')).toBeNull()
     state.disposeAuthentication()

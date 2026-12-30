@@ -48,7 +48,7 @@ pnpm dev
 | `OPENAGENT_CHAT_AUTH_MODE` | 必填，与后端 `Authentication__Mode` 一致。`Basic` 显示密码表单，`JwtBearer` 显示企业登录入口。 |
 | `OPENAGENT_CHAT_PUBLIC_ORIGIN` | 浏览器访问的完整源，含非默认端口，不含路径。生产使用 HTTPS。开发默认 `http://localhost:5173` |
 | `OPENAGENT_CHAT_ROUTER_URL` | Chat 服务端可达的固定 Router 基址，可含网关前缀。建议 HTTPS，HTTP 仅限可信内部网络。开发默认 `http://127.0.0.1:5001` |
-| `OPENAGENT_ALLOW_INSECURE_TLS` | 默认 false。仅在受控测试环境临时设为 true，跳过 Chat 服务端访问 OIDC、Router 和上下文服务时的 HTTPS 证书校验。浏览器仍校验证书。生产环境应安装受信任的 CA |
+| `OPENAGENT_ALLOW_INSECURE_TLS` | 默认 false。仅在受控测试环境临时设为 true，跳过 Chat 服务端访问 OIDC 和 Router时的 HTTPS 证书校验。浏览器仍校验证书。生产环境应安装受信任的 CA |
 | `OPENAGENT_CHAT_OIDC_AUTO_LOGIN` | 独立运行默认 false，配套 Compose 默认 true。无会话时尝试一次静默登录，主动退出后暂停 |
 | `OPENAGENT_CHAT_OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
 | `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
@@ -128,19 +128,3 @@ location / {
 Set `OPENAGENT_CHAT_OIDC_AUTO_LOGIN=true` to try one top-level OIDC code flow with `prompt=none` when no local session is available. A provider requiring interaction returns to the manual sign-in screen. Explicit logout suppresses the attempt. The default is off. Basic ignores this option.
 
 Same-origin sign-in applications may rotate an opaque Secure HttpOnly `__Host-browser-context` cookie and notify the `browser-session` broadcast channel on account changes. Use `active-` plus fresh randomness after login and a different prefix during transitions and logout. Chat rejects stale sessions and callbacks. No cookie value grants access. Other providers need no marker. Without this optional integration, a valid local session lasts until logout or expiry.
-
-## Optional context providers
-
-Keep OPENAGENT_CHAT_CONTEXT_PROVIDER unset for standalone installations. Basic ignores it. For OIDC with a same-origin browser session, set it to one or more comma-separated HTTPS service roots behind a private gateway. Route /api/v1/contexts/* to Chat. Pass the existing secure HttpOnly __Host-browser-context cookie to Chat, rotating its active- random value at every login and invalidating it at logout. Silent login is an independent setting.
-
-The gateway must authenticate Chat (for example, an exclusive fixed peer on a private network) and deny public or other callers. Never route the internal provider path through public ingress. The Chat backend sends only the verified X-Context-Issuer, X-Context-Subject, X-Context-Browser (uppercase SHA-256 hex of the active generation), and the selected X-Context-Revision. The browser never supplies an issuer, subject, destination URL or access token to the proxy. The generation is a correlation value only. Providers must enforce their own grant expiry and live authorization on every operation.
-
-With both silent login and an active context integration, Chat can recover an expired browser session on focus or HTTP 401. Concurrent failures share one prompt-free redirect. A failed return or a disabled auto-login flag stops recovery. For up to one minute the tab can reopen a thread using a read-only history request after tenant, user, provider, context and revision match. Messages and uploads are never replayed. Providers own credential renewal and revocation. A 409 or 410 requires a fresh choice.
-
-Signing out of an active integrated workspace clears Chat, blocks silent entry for that browser generation and attempts to revoke its own grant. The host keeps its session. Standalone OIDC retains its end-session redirect.
-
-Each root exposes GET /contexts. Use 204 for no active grant or JSON with version 1, preferred (optional contextId), selectedAt (UTC Unix microseconds of the last explicit selection) and items. Each item has an opaque contextId, revision, source with id and displayName, displayName, agentId and capabilities (chat, history, files). Use URL-safe alphanumeric identifiers with hyphen or underscore up to 128 characters. Include only authorized labels. Revisions must change when a grant is replaced. Reject stale operations with 409 or 410. A launch fragment #context=ID selects only an unambiguous current entry.
-
-Under /contexts/{contextId} support GET detail, POST activate, POST chat or chat/stream (message, optional conversationId and fileIds), GET conversations and conversations/search (skip, keyword), GET/DELETE conversations/{id}, GET conversations/{id}/stream, POST conversations/{id}/cancel, POST files (multipart file), and GET files/{id}/download with conversationId. Return JSON summaries with conversationId and title, details with messages (role, content and fileIds), upload fileId, binary downloads or SSE conversation, content, done and error events. A provider must bind all these operations to the same authorization partition.
-
-Tabs pin their own selection. Changes elsewhere offer an explicit switch. Unavailable providers leave the personal workspace selectable and never replay a request. Disable by removing the provider setting and restarting Chat.

@@ -163,7 +163,7 @@ describe('server', { timeout: 15_000 }, () => {
     return jwt({ iss, sub, role, aud: 'chat', exp: Math.floor(Date.now() / 1000) + 300, ...extra }, type)
   }
 
-  it('admits a single role without exposing context selection to a signed-in host browser', async () => {
+  it('admits a single role and keeps retired workspace endpoints inaccessible', async () => {
     const { begin, call } = await setup('', 'JwtBearer', { ...restricted, OPENAGENT_CHAT_OIDC_AUTO_LOGIN: 'true' }, {
       access: (iss, sub) => token(iss, sub, 'staff'),
     })
@@ -176,7 +176,11 @@ describe('server', { timeout: 15_000 }, () => {
     const session = await (await call('/auth/session', { headers: auth })).json()
     expect(session.authenticated).toBe(true)
     expect(session).not.toHaveProperty('contextProviders')
-    expect((await call('/api/v1/contexts/0', { headers: { ...auth, 'x-csrf-token': session.csrf } })).status).toBe(404)
+    const withCsrf = { ...auth, 'x-csrf-token': session.csrf }
+    expect((await call('/api/v1/contexts/0', { headers: withCsrf })).status).toBe(404)
+    expect((await call('/api/v1/contexts/0/example/chat', { method: 'POST', headers: withCsrf })).status).toBe(404)
+    const logout = await call('/auth/logout', { method: 'POST', headers: withCsrf })
+    expect(new URL((await logout.json()).url).pathname).toBe('/logout')
   })
 
   it('requires a validated access-token role on interactive and silent login', async () => {
@@ -267,51 +271,7 @@ describe('server', { timeout: 15_000 }, () => {
     expect(result.headers.get('location')).toContain('silentDone')
   })
 
-  it('binds provider operations to the authenticated browser and strips credentials', async () => {
-    const service = express()
-    const calls = []
-    service.use((req, res) => {
-      calls.push({ url: req.url, headers: req.headers })
-      res.status(req.method === 'POST' ? 403 : 200).json({ version: 1, items: [] })
-    })
-    const { call, begin } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_CONTEXT_PROVIDER: await listen(service) })
-    const marker = '__Host-browser-context=active-random'
-    const callback = await begin(marker)
-    const reply = await callback('alice')
-    const cookie = reply.headers.getSetCookie().find(x => x.startsWith('__Host-openagent=')).split(';')[0] + '; ' + marker
-    const session = await (await call('/auth/session', { headers: { ...headers, cookie } })).json()
-    expect(session.contextProviders).toBe(1)
-    const auth = { ...headers, cookie, 'x-csrf-token': session.csrf, 'x-context-subject': 'mallory', 'x-context-revision': '1' }
-    const path = '/api/v1/contexts/0'
-    expect((await call(path, { headers })).status).toBe(401)
-    expect((await call(path, { headers: auth })).status).toBe(200)
-    expect((await call(path + '/a/chat', { method: 'POST', headers: auth })).status).toBe(410)
-    for (const bad of ['?studentId=1', '/a/models', '/a/%2Fadmin', '/a/roles', '/a/conversations?scopeId=b'])
-      expect((await call(path + bad, { headers: auth })).status).toBe(404)
-    expect(calls.map(c => c.url)).toEqual(['/contexts', '/contexts/a/chat'])
-    expect(calls[0].headers['x-context-subject']).toBe('alice')
-    expect(calls[0].headers['x-context-browser']).toHaveLength(64)
-    for (const key of ['authorization', 'cookie', 'x-csrf-token']) expect(calls[0].headers[key]).toBeUndefined()
-    expect((await call(path, { headers: { ...auth, cookie: cookie.replace('active-random', 'active-new') } })).status).toBe(401)
-  })
-
-  it('signs out of an active workspace without ending the host session', async () => {
-    const service = express()
-    const { call, begin, revoked } = await setup('', 'JwtBearer', { OPENAGENT_CHAT_CONTEXT_PROVIDER: await listen(service) })
-    const marker = '__Host-browser-context=active-random'
-    const reply = await (await begin(marker))('alice')
-    const cookie = reply.headers.getSetCookie().find(x => x.startsWith('__Host-openagent=')).split(';')[0] + '; ' + marker
-    const session = await (await call('/auth/session', { headers: { ...headers, cookie } })).json()
-    const auth = { ...headers, cookie, 'x-csrf-token': session.csrf }
-    const logout = await call('/auth/logout', { method: 'POST', headers: auth })
-    expect(logout.status).toBe(200)
-    expect((await logout.json()).url).toBeFalsy()
-    expect(logout.headers.get('set-cookie')).toContain('__Host-openagent-reauth=active-random')
-    expect(revoked).toHaveLength(1)
-  })
-
   it.each([
-    ['OPENAGENT_CHAT_CONTEXT_PROVIDER', 'http://remote.example'],
     ['OPENAGENT_CHAT_AUTH_MODE', 'unknown'],
     ['OPENAGENT_ALLOW_INSECURE_TLS', 'invalid'],
     ['OPENAGENT_CHAT_PUBLIC_ORIGIN', 'http://chat.example'],

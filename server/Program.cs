@@ -130,7 +130,6 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
 {
     public bool AllowInsecureTls { get; init; }
     public int LoginFlowCapacity { get; init; }
-    public string[] Providers { get; init; } = [];
     public string? RequiredRole { get; init; }
 
     public static Settings Read(IConfiguration env, bool dev)
@@ -175,8 +174,7 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
                 _ => throw new InvalidOperationException("Invalid OPENAGENT_ALLOW_INSECURE_TLS")
             },
             LoginFlowCapacity = capacity,
-            RequiredRole = string.IsNullOrEmpty(role) ? null : role,
-            Providers = basic ? [] : ContextProxy.Parse(env["OPENAGENT_CHAT_CONTEXT_PROVIDER"])
+            RequiredRole = string.IsNullOrEmpty(role) ? null : role
         };
     }
 }

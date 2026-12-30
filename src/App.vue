@@ -6,8 +6,6 @@ import { useWorkspace } from './app/workspace'
 import { ElMessage, ElConfigProvider } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { SELECTED_CONVERSATION_KEY, browserStorage, tabStorage } from './shared/sessionStorageKeys'
-import { useContexts } from './features/contexts/useContexts'
-import ContextBar from './features/contexts/ContextBar.vue'
 import { useWorkspaceCatalog } from './app/useWorkspaceCatalog'
 import { api as conversationsApi } from './features/conversations/api'
 import { chatFilePreview } from './features/chat/filePreview'
@@ -83,41 +81,18 @@ const {
   contextCollapsed, toggleContext, startContextResize,
 } = usePanelLayout()
 
-const ContextChat = defineAsyncComponent(() => import('./features/contexts/ContextChat.vue'))
-const contexts = useContexts()
-const { active: context, selection, pending: contextLoading } = contexts
-const showContexts = computed(() => authView.value === 'workspace' && !!authSession.value?.contextProviders)
-
-const currentThread = ref('')
-async function initializeWorkspace(resume?: { selection: string, thread: string }) {
-  currentThread.value = resume?.thread ?? ''
-  await contexts.initialize(authSession.value?.contextProviders, resume?.selection)
-  if (selection.value !== resume?.selection) currentThread.value = ''
-  if (!selection.value && authView.value === 'workspace') {
-    if (resume && !resume.selection && /^[a-zA-Z0-9_-]{1,128}$/.test(resume.thread))
-      tabStorage.setItem(SELECTED_CONVERSATION_KEY, resume.thread)
-    await loadWorkspace()
-  }
-}
-
-async function selectWorkspace(key: string) {
-  if (key === selection.value) return
-  if (!selection.value) {
-    void Promise.allSettled(conversationStreams.cancelAll('unload'))
-    resetPersonal()
-  }
-  await contexts.choose(key)
-  if (!selection.value && authView.value === 'workspace') await loadWorkspace()
-}
-
 const authentication = useAuthentication({
   navigate: async hash => {
     const path = hash.slice(1)
     await router.replace(path.startsWith('/') && !path.startsWith('//') ? path : '/workspace')
   },
   currentUser,
-  snapshot: () => ({ selection: selection.value, thread: selection.value ? currentThread.value : selectedConversation.value?.conversationId ?? '' }),
-  loadWorkspace: initializeWorkspace,
+  currentConversation: () => selectedConversation.value?.conversationId,
+  loadWorkspace: async conversationId => {
+    if (conversationId && /^[a-zA-Z0-9_-]{1,128}$/.test(conversationId))
+      tabStorage.setItem(SELECTED_CONVERSATION_KEY, conversationId)
+    await loadWorkspace()
+  },
   resetWorkspace: () => resetWorkspace(),
   cancelStreams: async reason => {
     await Promise.allSettled(conversationStreams.cancelAll(reason))
@@ -233,7 +208,7 @@ const { page, switchingConversation, taskId, taskConversation, openPage, returnT
   },
 })
 const pendingTasks = useTaskBadge(
-  () => authView.value === 'workspace' && !selection.value && currentUser.value
+  () => authView.value === 'workspace' && currentUser.value
     ? JSON.stringify([endpoint, currentUser.value.tenantId, currentUser.value.userId]) : undefined,
   () => page.value === 'tasks', taskRevision,
 )
@@ -455,12 +430,7 @@ function newConversation(): void {
 }
 
 function resetWorkspace(): void {
-  contexts.clear()
   currentUser.value = null
-  resetPersonal()
-}
-
-function resetPersonal(): void {
   ready.value = false
   pickingFile.value = false
   locating++
@@ -524,15 +494,9 @@ onBeforeUnmount(() => {
 
 <template>
   <el-config-provider :locale="zhCn">
-  <ContextBar v-if="showContexts" :items="contexts.items.value" :selected="selection" :preferred="contexts.preferred.value"
-    :busy="contextLoading" :offline="contexts.unavailable.value" @select="selectWorkspace" @refresh="contexts.refresh" @logout="logout" />
   <LoginPage v-if="authView === 'login'" :auth-session="authSession" :loading="authLoading" :error="authError" :reason="authReason" @basic-login="loginWithPassword" @oidc-login="loginWithOidc" @retry="detectAuthentication" />
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
-  <main v-else-if="contextLoading || (selection && !context)" class="context-state" role="status">
-    {{ contextLoading ? '正在加载工作区…' : '请在上方选择可用工作区，或返回来源应用重新登录。' }}
-  </main>
-  <ContextChat v-else-if="context" :key="selection" :workspace="context" v-model:thread="currentThread" @expired="contexts.expired" />
   <el-container v-else v-show="!showSettings" class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <ChatSidebar :conversations="visible" v-model:filter="filter" :has-more="Boolean(next)" :failed="failed"
       :busy="busy" :failures="failures" :legacy="legacy" @change="directory.change" @retry-failed="directory.retryFailed"
@@ -603,8 +567,6 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .context-state { padding: 20vh 20px; text-align: center; color: var(--text-muted); }
-.context-bar + .app-shell :deep(.sidebar), .context-bar + .app-shell :deep(.main-panel) { height: 100%; }
-.context-bar + .app-shell { height: calc(100dvh - 48px); }
 .open-details:not(.collapsed) { display: none }
 .open-sidebar { margin-right: 10px }
 @media (max-width: 860px) {

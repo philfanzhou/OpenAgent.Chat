@@ -102,7 +102,7 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
     };
 
     // Optional same-origin invalidation marker. Never use its value to identify a user.
-    private string? Generation(HttpRequest req) => config.AutoLogin || config.Providers.Length > 0 ? req.Cookies["__Host-browser-context"] : null;
+    private string? Generation(HttpRequest req) => config.AutoLogin ? req.Cookies["__Host-browser-context"] : null;
 
     private IResult Describe(Session? session) => Results.Json(new
     {
@@ -145,13 +145,6 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
                 }
                 finally { current.Gate.Release(); }
             }
-            if (config.Providers.Length > 0 && session?.Subject != null && active)
-                return Results.Json(new
-                {
-                    mode = "JwtBearer", authenticated = true, csrf = session.Csrf,
-                    autoLogin = config.AutoLogin && !blocked, monitorSession = true,
-                    contextProviders = config.Providers.Length
-                });
             if (!config.AutoLogin) return Describe(session);
             return Results.Json(new
             {
@@ -224,8 +217,6 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
                 return Task.CompletedTask;
             });
         }
-        if (req.Path.StartsWithSegments("/api/v1/contexts"))
-            return await ContextProxy.ForwardAsync(ctx, config, session, http);
         // A late 401 for an older access token must not remove a renewed session.
         async Task<bool> InvalidateAsync()
         {
