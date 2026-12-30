@@ -272,13 +272,16 @@ export function useAuthentication(options: AuthenticationOptions) {
     }
     window.addEventListener(AUTH_FAILURE_EVENT, handleAuthenticationFailure)
     browserStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
-    const failed = new URLSearchParams(window.location.search).has('loginError')
+    const loginError = new URLSearchParams(window.location.search).get('loginError')
+    const failed = loginError !== null
     const saved = tabStorage.getItem(returnKey)
     attempted = !!saved || failed || new URLSearchParams(window.location.search).has('silentDone')
     if (saved) returnHash = sanitizeReturnHash(saved)
     tabStorage.removeItem(returnKey)
     await detectAuthentication()
-    if (failed && authView.value === 'login') authError.value = '企业登录未完成或回调已失效，请重新登录。'
+    if (failed && authView.value === 'login') authError.value = loginError === 'denied'
+      ? '当前账号没有访问此工作台的权限，请切换账号或联系管理员。'
+      : '企业登录未完成或回调已失效，请重新登录。'
   }
 
   function disposeAuthentication(): void {
