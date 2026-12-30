@@ -38,6 +38,16 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('server authentication', () => {
+  it('shows denied access without restarting silent sign-in', async () => {
+    window.location.search = '?loginError=denied'
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ ...config, autoLogin: true }))
+    vi.stubGlobal('fetch', request)
+    const { state } = authentication()
+    await state.initializeAuthentication()
+    expect(state.authError.value).toContain('没有访问此工作台的权限')
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
   it('tries silent login once and stops on the provider return', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ ...config, autoLogin: true }))
       .mockResolvedValueOnce(Response.json({ url: 'https://sso.example/authorize' }))

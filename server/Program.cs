@@ -131,6 +131,7 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
     public bool AllowInsecureTls { get; init; }
     public int LoginFlowCapacity { get; init; }
     public string[] Providers { get; init; } = [];
+    public string? RequiredRole { get; init; }
 
     public static Settings Read(IConfiguration env, bool dev)
     {
@@ -157,6 +158,9 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
         if (!basic && (string.IsNullOrWhiteSpace(client) || !scope.Split(' ').Contains("openid")
             || issuer.Contains("/.well-known/"))) throw new InvalidOperationException("Invalid OIDC settings");
         int capacity = env.GetValue("OPENAGENT_CHAT_LOGIN_FLOW_CAPACITY", 2000);
+        string? role = env["OPENAGENT_CHAT_OIDC_REQUIRED_ROLE"]?.Trim();
+        if (!string.IsNullOrEmpty(role) && basic)
+            throw new InvalidOperationException("OPENAGENT_CHAT_OIDC_REQUIRED_ROLE requires JwtBearer");
         if (capacity <= 0) throw new InvalidOperationException("Invalid OPENAGENT_CHAT_LOGIN_FLOW_CAPACITY");
         return new(origin.GetLeftPart(UriPartial.Authority), router.AbsoluteUri.TrimEnd('/'), basic,
             issuer, client, env["OPENAGENT_CHAT_OIDC_CLIENT_SECRET"], scope,
@@ -171,6 +175,7 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
                 _ => throw new InvalidOperationException("Invalid OPENAGENT_ALLOW_INSECURE_TLS")
             },
             LoginFlowCapacity = capacity,
+            RequiredRole = string.IsNullOrEmpty(role) ? null : role,
             Providers = basic ? [] : ContextProxy.Parse(env["OPENAGENT_CHAT_CONTEXT_PROVIDER"])
         };
     }

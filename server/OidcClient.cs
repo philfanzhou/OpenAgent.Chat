@@ -16,6 +16,7 @@ internal sealed class TokenEndpointException(string error) : Exception
 }
 
 internal sealed class IdentityMismatchException : Exception { }
+internal sealed class RoleDeniedException : Exception { }
 
 internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvider clock)
 {
@@ -68,6 +69,24 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
         return await client.SendAsync(request, ct);
     }
 
+    private async Task<TokenValidationResult> ValidateAsync(string token, OpenIdConnectConfiguration data, bool accessToken)
+    {
+        var validation = await new JsonWebTokenHandler().ValidateTokenAsync(token,
+            new TokenValidationParameters
+            {
+                ValidIssuer = settings.Issuer, ValidAudience = settings.ClientId,
+                IssuerSigningKeys = data.SigningKeys, ClockSkew = TimeSpan.FromSeconds(60),
+                ValidTypes = accessToken ? ["at+jwt", "application/at+jwt"] : null,
+                ValidAlgorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"]
+            });
+        if (!validation.IsValid)
+        {
+            if (validation.Exception is SecurityTokenSignatureKeyNotFoundException) discovery!.RequestRefresh();
+            throw new IdentityMismatchException();
+        }
+        return validation;
+    }
+
     public async Task ExchangeAsync(Session session, LoginFlow? flow, string? code, CancellationToken ct)
     {
         OpenIdConnectConfiguration data;
@@ -91,18 +110,7 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
             "Bearer", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Invalid access token");
         if (flow != null || result.TryGetProperty("id_token", out _))
         {
-            var validation = await new JsonWebTokenHandler().ValidateTokenAsync(result.GetProperty("id_token").GetString(),
-                new TokenValidationParameters
-                {
-                    ValidIssuer = settings.Issuer, ValidAudience = settings.ClientId,
-                    IssuerSigningKeys = data.SigningKeys, ClockSkew = TimeSpan.FromSeconds(60),
-                    ValidAlgorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"]
-                });
-            if (!validation.IsValid)
-            {
-                if (validation.Exception is SecurityTokenSignatureKeyNotFoundException) discovery!.RequestRefresh();
-                throw new IdentityMismatchException();
-            }
+            var validation = await ValidateAsync(result.GetProperty("id_token").GetString()!, data, false);
             var jwt = (JsonWebToken)validation.SecurityToken;
             string? azp = validation.ClaimsIdentity.FindFirst("azp")?.Value;
             if (string.IsNullOrEmpty(jwt.Subject) || !jwt.TryGetPayloadValue<long>("iat", out _)
@@ -117,6 +125,18 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
         bool known = result.TryGetProperty("expires_in", out var lifetime);
         int seconds = known ? lifetime.GetInt32() : 0;
         if (known && seconds <= 0) throw new InvalidOperationException("Expired access token");
+        var expires = known ? now.AddSeconds(seconds) : DateTimeOffset.MaxValue;
+        if (settings.RequiredRole is { } role)
+        {
+            // A refresh can drop access even when the provider omits a new ID token.
+            var validation = await ValidateAsync(access, data, true);
+            var jwt = (JsonWebToken)validation.SecurityToken;
+            if (string.IsNullOrEmpty(jwt.Subject) || jwt.Subject != session.Subject || jwt.ValidTo <= now.UtcDateTime)
+                throw new IdentityMismatchException();
+            if (!jwt.Claims.Any(c => c.Type == "role" && c.Value == role))
+                throw new RoleDeniedException();
+            if (jwt.ValidTo < expires.UtcDateTime) expires = jwt.ValidTo;
+        }
         var replacement = result.TryGetProperty("refresh_token", out var refresh) ? refresh.GetString() : null;
         if (replacement == "") throw new InvalidOperationException("Empty refresh token");
         if (result.TryGetProperty("refresh_expires_in", out var ttl))
@@ -124,8 +144,9 @@ internal sealed class OidcClient(Settings settings, HttpClient client, TimeProvi
         else if (replacement != null && replacement != session.Refresh)
             session.RefreshExpires = null;
         session.Refresh = replacement ?? session.Refresh;
-        session.Expires = known ? now.AddSeconds(seconds) : DateTimeOffset.MaxValue;
-        session.RenewAt = known ? session.Expires.AddSeconds(-Math.Min(60, seconds / 5.0)) : now.AddMinutes(5);
+        session.Expires = expires;
+        session.RenewAt = expires == DateTimeOffset.MaxValue ? now.AddMinutes(5)
+            : expires.AddSeconds(-Math.Min(60, (expires - now).TotalSeconds / 5));
         session.Authorization = "Bearer " + access;
     }
 

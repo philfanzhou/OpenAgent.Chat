@@ -275,7 +275,7 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             {
                 session.RetryAt = now.AddSeconds(5);
             }
-            catch (IdentityMismatchException)
+            catch (Exception ex) when (ex is IdentityMismatchException or RoleDeniedException)
             {
                 sessions.Read(ctx, remove: true);
                 return Results.Unauthorized();
@@ -305,6 +305,14 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             return Results.Empty;
         var session = new Session { Context = flow.Context };
         try { await oidc.ExchangeAsync(session, flow, query["code"], ct); }
+        catch (RoleDeniedException)
+        {
+            sessions.Clear(ctx);
+            // Force account selection on the next attempt, including after silent SSO.
+            ctx.Response.Cookies.Append(Reauth, flow.Context ?? "1", Cookie());
+            ctx.Response.Headers.Location = "/?loginError=denied#/login";
+            return Results.Empty;
+        }
         catch { return Results.Empty; }
         sessions.Issue(ctx, session);
         ctx.Response.Cookies.Delete(Reauth, Cookie());

@@ -38,9 +38,9 @@ async function listen(app, tls) {
 }
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
-function jwt(claims) {
+function jwt(claims, typ) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-  const data = encode({ alg: 'RS256', kid: 'test' }) + '.' + encode(claims)
+  const data = encode({ alg: 'RS256', kid: 'test', typ }) + '.' + encode(claims)
   return data + '.' + sign('sha256', Buffer.from(data), privateKey).toString('base64url')
 }
 
@@ -122,13 +122,13 @@ async function setup(prefix = '', mode = 'JwtBearer', options = {}, behavior = {
       nonce: body.code === 'wrong-nonce' ? 'bad' : params.get('nonce'),
     })
     res.json({
-      token_type: 'Bearer', access_token: 'access-' + body.code, refresh_token: 'refresh-' + body.code,
+      token_type: 'Bearer', access_token: behavior.access?.(issuer, body.code) ?? 'access-' + body.code, refresh_token: 'refresh-' + body.code,
       expires_in: 120, ...behavior.initial, id_token: body.code === 'bad-signature' ? id.slice(0, -5) + 'xxxxx' : id,
     })
   })
 
-  async function begin(marker = '') {
-    const response = await call('/auth/login', marker ? { ...post, headers: { ...headers, cookie: marker } } : post)
+  async function begin(marker = '', silent = false) {
+    const response = await call(silent ? '/auth/login?silent=1' : '/auth/login', marker ? { ...post, headers: { ...headers, cookie: marker } } : post)
     expect(response.status).toBe(200)
     const url = new URL((await response.json()).url)
     params = url.searchParams
@@ -158,6 +158,73 @@ async function setup(prefix = '', mode = 'JwtBearer', options = {}, behavior = {
 
 // Each integration test starts a real .NET process, including on cold CI runners.
 describe('server', { timeout: 15_000 }, () => {
+  const restricted = { OPENAGENT_CHAT_OIDC_REQUIRED_ROLE: 'staff' }
+  function token(iss, sub, role, extra = {}, type = 'at+jwt') {
+    return jwt({ iss, sub, role, aud: 'chat', exp: Math.floor(Date.now() / 1000) + 300, ...extra }, type)
+  }
+
+  it('admits a single role without exposing context selection to a signed-in host browser', async () => {
+    const { begin, call } = await setup('', 'JwtBearer', { ...restricted, OPENAGENT_CHAT_OIDC_AUTO_LOGIN: 'true' }, {
+      access: (iss, sub) => token(iss, sub, 'staff'),
+    })
+    const marker = '__Host-browser-context=active-example'
+    const callback = await begin(marker, true)
+    const response = await callback('alice')
+    expect(response.headers.get('location')).toBe('/#/workspace')
+    const cookie = response.headers.getSetCookie().find(c => c.startsWith('__Host-openagent=')).split(';')[0] + '; ' + marker
+    const auth = { ...headers, cookie }
+    const session = await (await call('/auth/session', { headers: auth })).json()
+    expect(session.authenticated).toBe(true)
+    expect(session).not.toHaveProperty('contextProviders')
+    expect((await call('/api/v1/contexts/0', { headers: { ...auth, 'x-csrf-token': session.csrf } })).status).toBe(404)
+  })
+
+  it('requires a validated access-token role on interactive and silent login', async () => {
+    const { begin, call } = await setup('', 'JwtBearer', { ...restricted, OPENAGENT_CHAT_OIDC_AUTO_LOGIN: 'true' }, {
+      access: (issuer, sub) => token(issuer, sub, sub === 'guest' ? ['other'] : undefined),
+    })
+    for (const silent of [false, true]) {
+      const callback = await begin('__Host-browser-context=active-example', silent)
+      const denied = await callback(silent ? 'guest' : 'missing')
+      expect(denied.headers.get('location')).toBe('/?loginError=denied#/login')
+      const cookies = denied.headers.getSetCookie()
+      expect(cookies.some(c => /^__Host-openagent=[^;]/.test(c))).toBe(false)
+      const marker = cookies.find(c => c.startsWith('__Host-openagent-reauth=')).split(';')[0]
+      const retry = await call('/auth/login', { ...post, headers: { ...headers, cookie: marker } })
+      expect(new URL((await retry.json()).url).searchParams.get('prompt')).toBe('login')
+    }
+  })
+
+  it('rejects untrusted, mismatched or opaque access tokens in restricted mode', async () => {
+    const { begin } = await setup('', 'JwtBearer', restricted, {
+      access: (iss, sub) => ({
+        audience: token(iss, sub, 'staff', { aud: 'different' }),
+        issuer: token('https://other.example', sub, 'staff'),
+        subject: token(iss, 'other', 'staff'),
+        unsigned: token(iss, sub, 'staff').slice(0, -10) + 'aaaaaaaaaa',
+        wrongType: token(iss, sub, 'staff', {}, 'JWT'),
+        opaque: 'opaque',
+      })[sub],
+    })
+    for (const code of ['audience', 'issuer', 'subject', 'unsigned', 'wrongType', 'opaque']) {
+      const response = await (await begin())(code)
+      expect(response.headers.get('location')).toBe('/?loginError=1#/login')
+    }
+  })
+
+  it('checks role membership again on refresh without an ID token and clears revoked sessions', async () => {
+    const { login, call, advance, router } = await setup('', 'JwtBearer', restricted, {
+      access: (iss, sub) => token(iss, sub, ['staff', 'member']),
+      refresh: (_req, res, iss) => res.json({ token_type: 'Bearer', access_token: token(iss, 'alice', 'member'), expires_in: 120 }),
+    })
+    router.get('/api/v1/agent/me', (_req, res) => res.sendStatus(200))
+    const auth = await login()
+    expect((await call('/api/v1/agent/me', { headers: auth })).status).toBe(200)
+    await advance(105)
+    expect((await call('/api/v1/agent/me', { headers: auth })).status).toBe(401)
+    expect((await (await call('/auth/session', { headers: auth })).json()).authenticated).toBe(false)
+  })
+
   it('loads the project .env in local mode after process values and .env.local', async () => {
     const root = mkdtempSync(join(tmpdir(), 'chat-env-'))
     cleanup.push(() => rmSync(root, { recursive: true, force: true }))

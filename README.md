@@ -52,6 +52,7 @@ pnpm dev
 | `OPENAGENT_CHAT_OIDC_AUTO_LOGIN` | 独立运行默认 false，配套 Compose 默认 true。无会话时尝试一次静默登录，主动退出后暂停 |
 | `OPENAGENT_CHAT_OIDC_ISSUER` | 对应 Router 信任的签发方，例如 `https://sso.example.com/realms/openagent`。Chat 服务端用它发现端点及 JWKS |
 | `OPENAGENT_CHAT_OIDC_CLIENT_ID` | 已注册的 OIDC 客户端 ID |
+| `OPENAGENT_CHAT_OIDC_REQUIRED_ROLE` | 默认不限制。配置单个角色后，登录和续期都要求签名有效的 JWT 访问令牌（`at+jwt` 或 `application/at+jwt`），受众包含客户端 ID、主体与 ID 令牌一致、`role` 声明中包含该角色（区分大小写）。角色变更在下次换取令牌时生效。仅限 JwtBearer，不能代替上游 API 授权。 |
 | `OPENAGENT_CHAT_OIDC_CLIENT_SECRET` | 机密客户端使用 client_secret_basic，公共客户端留空。仅在运行时注入，禁止使用 VITE_ 前缀 |
 | `OPENAGENT_CHAT_OIDC_LOGOUT_HINT` | 默认 false。要求 RP-Initiated Logout 提示令牌的提供方设为 true。退出时以经过验证的 id_token_hint 替换 client_id。退出端点及反向代理必须屏蔽查询串日志 |
 | `OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER` | 默认 false。提供方保证在授权响应中返回 iss 时可开启。无论此值如何，已返回的 iss 都必须唯一且与配置完全一致 |
