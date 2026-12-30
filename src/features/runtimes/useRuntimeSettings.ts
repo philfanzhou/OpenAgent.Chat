@@ -27,11 +27,11 @@ export function useRuntimeSettings(selected: Ref<string>, notifyError: (error: u
   const saving = ref(false)
   const creating = ref(true)
   let revision = 0
-  async function load(includeManagement = true): Promise<void> {
+  async function load(includeManagement = true, background = false): Promise<void> {
     const current = ++revision
     loading.value = true
     try {
-      const [saved, available] = await Promise.allSettled([includeManagement ? runtimeApi.list() : Promise.resolve([]), runtimeApi.available()])
+      const [saved, available] = await Promise.allSettled([includeManagement ? runtimeApi.list(background) : Promise.resolve([]), runtimeApi.available()])
       if (current !== revision) return
       if ((!includeManagement || saved.status === 'rejected') && available.status === 'rejected') throw available.reason
       const custom = saved.status === 'fulfilled' ? saved.value.filter(item => !isBuiltIn(item.id)) : []

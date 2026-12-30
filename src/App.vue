@@ -219,7 +219,10 @@ const catalog = useWorkspaceCatalog({
   agents, agentId: selectedAgentId, modelId: selectedLlmProfileId,
   hasConversation: () => !!selectedConversation.value,
   refreshAgents: () => refreshAgents(false),
-  loadRuntimes: () => settings.runtimeSettings.load(currentUser.value?.canManageSettings === true),
+  // A denied optional management catalog must not replace an admitted inline workspace.
+  loadRuntimes: () => settings.runtimeSettings.load(
+    currentUser.value?.canManageSettings === true, authSession.value?.loginMode === 'Inline',
+  ),
   notifyError,
 })
 const { modelChoices, noAvailableModel, modelError, refreshCatalog, refreshingCatalog } = catalog

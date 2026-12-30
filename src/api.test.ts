@@ -24,6 +24,17 @@ beforeEach(() => {
 })
 
 describe('workspace API', () => {
+  it('isolates optional runtime discovery denial while explicit management still reports it', async () => {
+    const dispatch = vi.fn()
+    vi.stubGlobal('window', { dispatchEvent: dispatch })
+    vi.stubGlobal('CustomEvent', class { constructor(public type: string) {} })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 403 })))
+    await expect(runtimeApi.list(true)).rejects.toMatchObject({ status: 403 })
+    expect(dispatch).not.toHaveBeenCalled()
+    await expect(runtimeApi.list()).rejects.toMatchObject({ status: 403 })
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: AUTH_FAILURE_EVENT }))
+  })
+
   it('does not infer a missing branches endpoint from a single missing conversation', async () => {
     const source = { conversationId: 'c', messageId: 'm', operation: 'branch' as const }
     const calls = vi.fn()
