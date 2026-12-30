@@ -109,7 +109,7 @@ const {
   authView,
   authError,
   authReason,
-  loginWithPassword,
+  inlineStep, prepareInline, loginWithPassword,
   loginWithOidc,
   returnToWorkspace,
   detectAuthentication,
@@ -494,7 +494,7 @@ onBeforeUnmount(() => {
 
 <template>
   <el-config-provider :locale="zhCn">
-  <LoginPage v-if="authView === 'login'" :auth-session="authSession" :loading="authLoading" :error="authError" :reason="authReason" @basic-login="loginWithPassword" @oidc-login="loginWithOidc" @retry="detectAuthentication" />
+  <LoginPage v-if="authView === 'login'" :auth-session="authSession" :loading="authLoading" :error="authError" :reason="authReason" @inline-step="inlineStep" @restart="prepareInline" @basic-login="loginWithPassword" @oidc-login="loginWithOidc" @retry="detectAuthentication" />
   <main v-else-if="authView === 'restoring'" class="auth-state-page" aria-live="polite" aria-busy="true"><span class="auth-state-spinner" aria-hidden="true" /><h1>正在恢复登录状态</h1><p>正在安全验证当前会话，请稍候。</p></main>
   <main v-else-if="authView === 'forbidden'" class="auth-state-page"><span class="auth-state-code">403</span><h1>无权访问此内容</h1><p>身份验证有效，但当前账号不具备所请求资源的权限。权限由服务端策略决定。</p><div><el-button @click="returnToWorkspace">返回工作台</el-button><el-button type="primary" @click="logout">退出登录</el-button></div></main>
   <el-container v-else v-show="!showSettings" class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">

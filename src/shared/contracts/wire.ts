@@ -369,6 +369,8 @@ export interface AgentRagInstance {
 }
 
 export interface AuthSession {
+  loginMode?: 'Redirect' | 'Inline'
+  actions?: string[]
   mode: 'Basic' | 'JwtBearer'
   authenticated: boolean
   autoLogin?: boolean

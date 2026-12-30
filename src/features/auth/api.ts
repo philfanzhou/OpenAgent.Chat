@@ -1,7 +1,24 @@
 import { jsonInit, request } from '../../shared/api/http'
 import type { AuthSession, CurrentUserContext } from '../../shared/contracts/types'
 
+type Challenge = { proof: string; actions: string[] }
+
 export const api = {
+  startInline(): Promise<Challenge> {
+    return request('/auth/inline/start', { method: 'POST' })
+  },
+
+  continueInline(proof: string, step: Record<string, string>): Promise<Challenge | AuthSession> {
+    return request('/auth/inline/continue', {
+      ...jsonInit('POST', step),
+      headers: { 'Content-Type': 'application/json', 'X-OpenAgent-Attempt': proof },
+    })
+  },
+
+  cancelInline(proof: string): Promise<void> {
+    return request('/auth/inline/cancel', { method: 'POST', headers: { 'X-OpenAgent-Attempt': proof } })
+  },
+
   getSession(): Promise<AuthSession> {
     return request<AuthSession>('/auth/session')
   },

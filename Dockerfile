@@ -19,6 +19,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /out/ ./
 COPY --from=frontend /src/dist/ ./wwwroot/
+RUN mkdir -p /home/app/grants && chown "$APP_UID" /home/app/grants && chmod 700 /home/app/grants
 USER $APP_UID
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \

@@ -23,7 +23,7 @@ function selfSignedCertificate() {
   try {
     const key = join(directory, 'key.pem')
     const cert = execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-      '-keyout', key, '-subj', '/CN=localhost', '-days', '1'], { stdio: ['ignore', 'pipe', 'pipe'] })
+      '-keyout', key, '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-days', '1'], { stdio: ['ignore', 'pipe', 'pipe'] })
     return { key: readFileSync(key), cert }
   } finally {
     rmSync(directory, { recursive: true })
@@ -157,6 +157,88 @@ async function setup(prefix = '', mode = 'JwtBearer', options = {}, behavior = {
 }
 
 // Each integration test starts a real .NET process, including on cold CI runners.
+describe('inline', { timeout: 15_000 }, () => {
+  async function environment() {
+    const directory = mkdtempSync(join(tmpdir(), 'chat-grants-'))
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }))
+    const tls = selfSignedCertificate()
+    const ca = join(directory, 'ca.pem')
+    writeFileSync(ca, tls.cert)
+    const idp = express()
+    const router = express()
+    const issuer = await listen(idp, tls)
+    return { idp, router, issuer, ca, env: {
+      OPENAGENT_CHAT_PUBLIC_ORIGIN: origin, OPENAGENT_CHAT_ROUTER_URL: await listen(router),
+      OPENAGENT_CHAT_AUTH_MODE: 'JwtBearer', OPENAGENT_CHAT_LOGIN_MODE: 'Inline',
+      OPENAGENT_CHAT_OIDC_ISSUER: issuer, OPENAGENT_CHAT_OIDC_REQUIRED_ROLE: 'staff',
+      OPENAGENT_CHAT_OIDC_CLIENT_ID: 'chat', OPENAGENT_CHAT_OIDC_CLIENT_SECRET: 'test',
+      OPENAGENT_CHAT_GRANT_DIRECTORY: directory, OPENAGENT_CHAT_GRANT_KEY: Buffer.alloc(32, 5).toString('base64'),
+      OPENAGENT_CHAT_OIDC_AUTO_LOGIN: 'true',
+    } }
+  }
+
+  it('isolates inline from redirect, Basic and untrusted TLS', async () => {
+    const { env } = await environment()
+    for (const invalid of [{ OPENAGENT_CHAT_AUTH_MODE: 'Basic' }, { OPENAGENT_CHAT_GRANT_KEY: '' },
+      { OPENAGENT_CHAT_OIDC_CLIENT_SECRET: '' }, { OPENAGENT_ALLOW_INSECURE_TLS: 'true' }])
+      await expect(startHost({ ...env, ...invalid })).rejects.toThrow()
+    const { base } = await startHost(env)
+    const session = await fetch(base + '/auth/session', { headers })
+    expect(await session.json()).toMatchObject({ loginMode: 'Inline', authenticated: false, autoLogin: false })
+    for (const path of ['/auth/login', '/auth/login/password', '/auth/inline/continue', '/auth/callback']) {
+      const res = await fetch(base + path, path.endsWith('callback') ? { headers } : post)
+      expect([401, 403]).toContain(res.status)
+      expect(res.headers.has('location')).toBe(false)
+    }
+    expect((await fetch(base + '/auth/inline/start', { method: 'POST' })).status).toBe(403)
+    expect((await fetch(base + '/auth/inline/start', post)).status).toBe(502)
+  })
+
+  // SSL_CERT_FILE configures the Linux process trust store without changing the host.
+  it.runIf(process.platform === 'linux')('requires a signed role and closes both denied and logged out grants', async () => {
+    const { env, idp, router, issuer, ca } = await environment()
+    const sub = '28d94193-0c3a-42d9-b53d-80809f00f591'
+    const sid = '0d898f82-28b8-4ec3-aacf-3539d7def0f2'
+    const root = '/internal/embedded/v1/'
+    const closed = []
+    let nonce, role = 'other', issued = 0
+    idp.use(express.json())
+    idp.get('/.well-known/jwks.json', (_, res) => res.json({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'test' }] }))
+    idp.post(root + 'start', ({ body }, res) => {
+      nonce = body.nonce
+      res.json({ transaction: 'tx' + ++issued, step: 'step', actions: ['password'] })
+    })
+    idp.post(root + 'continue', ({ body }, res) => res.json({ status: 'authorized', transaction: body.transaction, interaction_code: 'code' }))
+    idp.post(root + 'exchange', (_, res) => {
+      const iat = Math.floor(Date.now() / 1000)
+      const common = { iat, exp: iat + 300, iss: issuer, aud: 'chat', sub, sid }
+      res.json({ id_token: jwt({ ...common, nonce }, 'JWT'), token_type: 'Bearer', refresh_token: 'private',
+        access_token: jwt({ ...common, client_id: 'chat', role }, 'at+jwt') })
+    })
+    idp.post(root + 'close', ({ body }, res) => { closed.push(body.transaction); res.sendStatus(204) })
+    router.get('/api/v1/agent/me', (_, res) => res.json({ isAuthenticated: true, userId: sub, tenantId: 'tenant' }))
+    const { base } = await startHost({ ...env, SSL_CERT_FILE: ca })
+    async function login() {
+      const start = await fetch(base + '/auth/inline/start', post)
+      const { proof } = await start.json()
+      return fetch(base + '/auth/inline/continue', { method: 'POST', headers: { ...headers,
+        cookie: start.headers.get('set-cookie').split(';')[0], 'x-openagent-attempt': proof,
+        'content-type': 'application/json' }, body: JSON.stringify({ action: 'password', username: 'a', password: 'p' }) })
+    }
+    expect((await login()).status).toBe(403)
+    expect(closed).toEqual(['tx1'])
+    role = 'staff'
+    const res = await login()
+    const session = await res.json()
+    expect(session.authenticated).toBe(true)
+    expect(JSON.stringify(session)).not.toContain('private')
+    const logout = await fetch(base + '/auth/logout', { method: 'POST', headers: { ...headers,
+      cookie: res.headers.get('set-cookie').split(';')[0], 'x-csrf-token': session.csrf } })
+    expect(await logout.json()).toEqual({ url: null })
+    expect(closed).toEqual(['tx1', 'tx2'])
+  })
+})
+
 describe('server', { timeout: 15_000 }, () => {
   const restricted = { OPENAGENT_CHAT_OIDC_REQUIRED_ROLE: 'staff' }
   function token(iss, sub, role, extra = {}, type = 'at+jwt') {
@@ -273,6 +355,7 @@ describe('server', { timeout: 15_000 }, () => {
 
   it.each([
     ['OPENAGENT_CHAT_AUTH_MODE', 'unknown'],
+    ['OPENAGENT_CHAT_LOGIN_MODE', 'unknown'],
     ['OPENAGENT_ALLOW_INSECURE_TLS', 'invalid'],
     ['OPENAGENT_CHAT_PUBLIC_ORIGIN', 'http://chat.example'],
     ['OPENAGENT_CHAT_OIDC_ISSUER', 'http://sso.example'],

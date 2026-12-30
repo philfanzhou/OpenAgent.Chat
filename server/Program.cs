@@ -54,6 +54,17 @@ public static class ChatHost
         builder.Services.AddSingleton(clock);
         builder.Services.AddSingleton(config);
         builder.Services.AddSingleton<OidcClient>();
+        if (config.Inline)
+        {
+            builder.Logging.AddFilter("System.Net.Http.HttpClient.identity", LogLevel.Warning);
+            builder.Services.AddHttpClient("identity", c => c.Timeout = TimeSpan.FromSeconds(8))
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+                });
+            builder.Services.AddSingleton<InlineGrants>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<InlineGrants>());
+        }
         builder.Services.AddSingleton<Sessions>();
         builder.Services.AddHostedService<SessionCleanup>();
         builder.Services.AddSingleton<RouterProxy>();
@@ -128,6 +139,7 @@ public static class ChatHost
 
 internal sealed record Settings(string Origin, string Router, bool Basic, string Issuer, string ClientId, string? Secret, string Scope, bool LogoutHint = false, bool RequireIssuer = false, bool AutoLogin = false)
 {
+    public bool Inline { get; init; }
     public bool AllowInsecureTls { get; init; }
     public int LoginFlowCapacity { get; init; }
     public string? RequiredRole { get; init; }
@@ -151,7 +163,13 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
             "jwtbearer" => false,
             _ => throw new InvalidOperationException("Invalid OPENAGENT_CHAT_AUTH_MODE: expected Basic or JwtBearer")
         };
-        string scope = env["OPENAGENT_CHAT_OIDC_SCOPES"] ?? "openid profile email";
+        bool inline = env["OPENAGENT_CHAT_LOGIN_MODE"]?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "redirect" => false,
+            "inline" when !basic => true,
+            _ => throw new InvalidOperationException("Invalid OPENAGENT_CHAT_LOGIN_MODE for this authentication mode")
+        };
+        string scope = env["OPENAGENT_CHAT_OIDC_SCOPES"] ?? (inline ? "openid profile offline_access" : "openid profile email");
         string client = env["OPENAGENT_CHAT_OIDC_CLIENT_ID"] ?? "";
         string issuer = basic ? "" : Endpoint("OPENAGENT_CHAT_OIDC_ISSUER").OriginalString;
         if (!basic && (string.IsNullOrWhiteSpace(client) || !scope.Split(' ').Contains("openid")
@@ -165,7 +183,7 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
             issuer, client, env["OPENAGENT_CHAT_OIDC_CLIENT_SECRET"], scope,
             env.GetValue<bool>("OPENAGENT_CHAT_OIDC_LOGOUT_HINT"),
             env.GetValue<bool>("OPENAGENT_CHAT_OIDC_REQUIRE_RESPONSE_ISSUER"),
-            !basic && env.GetValue<bool>("OPENAGENT_CHAT_OIDC_AUTO_LOGIN"))
+            !basic && !inline && env.GetValue<bool>("OPENAGENT_CHAT_OIDC_AUTO_LOGIN"))
         {
             AllowInsecureTls = env["OPENAGENT_ALLOW_INSECURE_TLS"]?.Trim().ToLowerInvariant() switch
             {
@@ -173,6 +191,7 @@ internal sealed record Settings(string Origin, string Router, bool Basic, string
                 "1" or "true" or "yes" or "on" => true,
                 _ => throw new InvalidOperationException("Invalid OPENAGENT_ALLOW_INSECURE_TLS")
             },
+            Inline = inline,
             LoginFlowCapacity = capacity,
             RequiredRole = string.IsNullOrEmpty(role) ? null : role
         };

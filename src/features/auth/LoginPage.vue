@@ -11,6 +11,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   basicLogin: [credentials: { username: string; password: string }]
+  inlineStep: [step: Record<string, string>]
+  restart: []
   oidcLogin: []
   retry: []
 }>()
@@ -19,6 +21,17 @@ const username = ref('')
 const password = ref('')
 const showPassword = ref(false)
 const usernameInput = ref<HTMLInputElement>()
+const inline = computed(() => props.authSession?.loginMode === 'Inline')
+const allowed = (action: string) => inline.value && props.authSession?.actions?.includes(action)
+const phone = ref('')
+const otp = ref('')
+function sendCode() {
+  if (props.loading) return
+  if (allowed('verify_sms')) {
+    emit('inlineStep', { action: 'verify_sms', otp: otp.value })
+    otp.value = ''
+  } else emit('inlineStep', { action: 'send_sms', phone: phone.value.trim() })
+}
 const isBasic = computed(() => props.authSession?.mode === 'Basic')
 watch(() => props.loading, async (loading, wasLoading) => {
   if (!loading && wasLoading && isBasic.value) {
@@ -63,7 +76,7 @@ function submit(): void {
       <p v-if="props.reason" class="login-notice" role="status">{{ props.reason }}</p>
       <p v-if="props.error" class="login-error" role="alert" aria-live="assertive">{{ props.error }}</p>
 
-      <form v-if="isBasic" class="login-form-page" @submit.prevent="submit">
+      <form v-if="isBasic || allowed('password')" class="login-form-page" @submit.prevent="submit">
         <label for="login-username">账号</label>
         <input id="login-username" ref="usernameInput" v-model="username" name="username" autocomplete="username" required autofocus>
         <label for="login-password">密码</label>
@@ -79,6 +92,23 @@ function submit(): void {
         </button>
       </form>
 
+      <template v-if="inline">
+        <form v-if="allowed('send_sms') || allowed('verify_sms')" class="login-form-page" @submit.prevent="sendCode">
+          <template v-if="allowed('verify_sms')">
+            <label for="login-code">短信验证码</label>
+            <input id="login-code" v-model="otp" inputmode="numeric" autocomplete="one-time-code" required>
+          </template>
+          <template v-else>
+            <label for="login-phone">手机号</label>
+            <input id="login-phone" v-model="phone" type="tel" autocomplete="tel" required>
+          </template>
+          <button class="primary-action" type="submit" :disabled="props.loading">
+            {{ allowed('verify_sms') ? '验证并登录' : '获取短信验证码' }}
+          </button>
+        </form>
+        <p v-if="!props.authSession?.actions" role="status">正在获取登录方式…</p>
+        <button v-else-if="!props.authSession.actions.length || allowed('verify_sms')" type="button" :disabled="props.loading" @click="emit('restart')">重新开始</button>
+      </template>
       <div v-else-if="props.authSession?.mode === 'JwtBearer'" class="oidc-login">
         <p>继续后将跳转到企业身份提供方，完成登录后自动返回工作台。</p>
         <button class="primary-action" type="button" :disabled="props.loading" @click="emit('oidcLogin')">

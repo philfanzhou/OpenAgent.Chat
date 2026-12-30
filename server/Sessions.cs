@@ -8,6 +8,9 @@ internal sealed class Session
     public readonly SemaphoreSlim Gate = new(1);
     public readonly string Csrf = Sessions.RandomId();
     public string Authorization = "";
+    public Guid Grant;
+    public EmbeddedClient.Tokens? Tokens;
+    public string? Tenant;
     public string? Refresh;
     public string? Subject;
     public string? LogoutHint;
@@ -20,7 +23,7 @@ internal sealed class Session
     public long Version;
 }
 
-internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, TimeProvider clock, bool replaceOldest = false) where T : class
+internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, TimeProvider clock, bool replaceOldest = false, Action<T>? removed = null) where T : class
 {
     private readonly Dictionary<string, (T Value, DateTimeOffset Until)> entries = new();
     public void Sweep()
@@ -29,7 +32,7 @@ internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, 
         {
             var now = clock.GetUtcNow();
             foreach (var key in entries.Where(e => e.Value.Until <= now).Select(e => e.Key).ToArray())
-                entries.Remove(key);
+                if (entries.Remove(key, out var entry)) removed?.Invoke(entry.Value);
         }
     }
 
@@ -53,7 +56,11 @@ internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, 
         {
             if (!entries.TryGetValue(id, out var item)) return null;
             bool expired = item.Until <= clock.GetUtcNow();
-            if (remove || expired) entries.Remove(id);
+            if (remove || expired)
+            {
+                entries.Remove(id);
+                removed?.Invoke(item.Value);
+            }
             return expired ? null : item.Value;
         }
     }
@@ -84,15 +91,17 @@ internal sealed class CookieStore<T>(string name, TimeSpan lifetime, int limit, 
     }
 }
 
-internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient http, OidcClient oidc)
+internal sealed partial class Sessions(Settings config, TimeProvider clock, HttpClient http, OidcClient oidc, InlineGrants? grants = null)
 {
     private const string Reauth = "__Host-openagent-reauth";
-    private readonly CookieStore<Session> sessions = new("__Host-openagent", TimeSpan.FromHours(8), 10000, clock);
+    private readonly CookieStore<Session> sessions = new("__Host-openagent", TimeSpan.FromHours(8), 10000, clock,
+        removed: session => grants?.Release(session.Grant));
     private readonly CookieStore<LoginFlow> flows = new("__Host-openagent-login", TimeSpan.FromMinutes(5), config.LoginFlowCapacity, clock, replaceOldest: true);
     internal void Sweep()
     {
         sessions.Sweep();
         flows.Sweep();
+        attempts.Sweep();
     }
 
     internal static string RandomId() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
@@ -115,7 +124,7 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
         var path = req.Path.Value;
         if (req.Path.StartsWithSegments("/api/v1/share")) return await router.ForwardAsync(ctx, null, null);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        if (!config.Basic && path == "/auth/callback" && req.Method == "GET")
+        if (!config.Basic && !config.Inline && path == "/auth/callback" && req.Method == "GET")
             return await CallbackAsync(ctx, timeout.Token);
         if (req.Headers["X-OpenAgent-Request"] != "1" ||
             ((req.Method is not ("GET" or "HEAD") || req.Headers.ContainsKey("Origin")) && req.Headers.Origin != config.Origin))
@@ -145,6 +154,11 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
                 }
                 finally { current.Gate.Release(); }
             }
+            if (config.Inline)
+            {
+                if (session == null) sessions.Read(ctx, remove: true);
+                return InlineDescription(session);
+            }
             if (!config.AutoLogin) return Describe(session);
             return Results.Json(new
             {
@@ -152,9 +166,11 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
                 autoLogin = !blocked, monitorSession = true
             });
         }
+        if (config.Inline && req.Method == "POST" && req.Path.StartsWithSegments("/auth/inline"))
+            return session == null ? await InlineAsync(ctx, timeout.Token) : Results.Conflict();
         if (config.Basic && path == "/auth/login/password" && req.Method == "POST")
             return await PasswordAsync(ctx, timeout.Token);
-        if (!config.Basic && path == "/auth/login" && req.Method == "POST")
+        if (!config.Basic && !config.Inline && path == "/auth/login" && req.Method == "POST")
         {
             var silent = req.Query["silent"] == "1";
             if (silent && (!config.AutoLogin || blocked)) return Results.StatusCode(403);
@@ -178,7 +194,8 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
                 try
                 {
                     using var revoke = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                    url = await oidc.LogoutAsync(session, revoke.Token);
+                    if (grants != null) await grants.CloseAsync(session.Grant, revoke.Token);
+                    else url = await oidc.LogoutAsync(session, revoke.Token);
                 }
                 catch { /* Local logout succeeds even when the provider is offline. */ }
                 finally { session.Gate.Release(); }
@@ -247,7 +264,20 @@ internal sealed class Sessions(Settings config, TimeProvider clock, HttpClient h
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             try
             {
-                await oidc.ExchangeAsync(session, null, null, deadline.Token);
+                if (session.Tokens != null)
+                {
+                    try
+                    {
+                        var tokens = await grants!.Client.RefreshAsync(session.Tokens, deadline.Token);
+                        await AdmitAsync(session, tokens, deadline.Token);
+                    }
+                    catch
+                    {
+                        sessions.Read(ctx, remove: true);
+                        return Results.Unauthorized();
+                    }
+                }
+                else await oidc.ExchangeAsync(session, null, null, deadline.Token);
                 session.Version++;
                 return null;
             }

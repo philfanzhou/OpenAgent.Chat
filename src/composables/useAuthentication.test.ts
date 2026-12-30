@@ -38,6 +38,25 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('server authentication', () => {
+  it('uses only same-origin inline steps even with automatic login set', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...config, loginMode: 'Inline', autoLogin: true }))
+      .mockResolvedValueOnce(Response.json({ proof: 'attempt', actions: ['password'] }))
+      .mockResolvedValueOnce(Response.json({ ...session, loginMode: 'Inline' }))
+      .mockResolvedValueOnce(Response.json(user))
+    vi.stubGlobal('fetch', request)
+    const { state } = authentication()
+    await state.detectAuthentication()
+    await vi.waitFor(() => expect(state.authSession.value?.actions).toEqual(['password']))
+    await state.loginWithPassword({ username: 'member', password: 'example' })
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      '/auth/session', '/auth/inline/start', '/auth/inline/continue', '/api/v1/agent/me',
+    ])
+    expect(request.mock.calls[2][1].headers.get('X-OpenAgent-Attempt')).toBe('attempt')
+    expect(state.authView.value).toBe('workspace')
+    expect(window.location.assign).not.toHaveBeenCalled()
+  })
+
   it('shows denied access without restarting silent sign-in', async () => {
     window.location.search = '?loginError=denied'
     const request = vi.fn().mockResolvedValueOnce(Response.json({ ...config, autoLogin: true }))

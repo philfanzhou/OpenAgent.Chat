@@ -28,6 +28,7 @@ export function useAuthentication(options: AuthenticationOptions) {
   const authView = ref<'restoring' | 'login' | 'workspace' | 'forbidden'>('restoring')
   const authError = ref('')
   const authReason = ref('')
+  let proof = ''
   let lastRecovery = 0
   let recovering = false
   let generation = 0
@@ -113,7 +114,11 @@ export function useAuthentication(options: AuthenticationOptions) {
     if (!loggingOut) void stopStreams()
     setSessionContext()
     tabStorage.removeItem(HEALTH_CHECK_CACHE_KEY)
-    if (authSession.value) authSession.value = { mode: authSession.value.mode, authenticated: false }
+    if (authSession.value) {
+      const { mode, loginMode } = authSession.value
+      authSession.value = { mode, loginMode, authenticated: false }
+      if (loginMode === 'Inline') void prepareInline()
+    }
     options.currentUser.value = null
     options.resetWorkspace()
     options.closeSettings()
@@ -168,7 +173,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       }
       if (!config.authenticated) tabStorage.removeItem(recoveryKey)
       if (config.authenticated) await establishSession(config)
-      else if (config.mode === 'JwtBearer' && config.autoLogin && !attempted) {
+      else if (config.mode === 'JwtBearer' && config.loginMode !== 'Inline' && config.autoLogin && !attempted) {
         attempted = true
         authSession.value = config
         await beginOidc(true)
@@ -192,7 +197,60 @@ export function useAuthentication(options: AuthenticationOptions) {
     }
   }
 
+  async function prepareInline(): Promise<void> {
+    const current = authSession.value
+    if (current?.loginMode !== 'Inline' || current.authenticated) return
+    current.actions = undefined
+    const previous = proof
+    proof = ''
+    try {
+      if (previous) await api.cancelInline(previous).catch(() => {})
+      if (current !== authSession.value) return
+      const challenge = await api.startInline()
+      if (current !== authSession.value) return
+      current.actions = challenge.actions
+      proof = challenge.proof
+    } catch {
+      if (current === authSession.value) {
+        current.actions = []
+        authError.value = '登录服务暂时不可用，请重试。'
+      }
+    }
+  }
+
+  async function inlineStep(step: Record<string, string>): Promise<void> {
+    const current = authSession.value
+    if (current?.loginMode !== 'Inline' || !proof || authLoading.value) return
+    authLoading.value = true
+    authError.value = ''
+    const attempt = proof
+    proof = ''
+    try {
+      const result = await api.continueInline(attempt, step)
+      if (current !== authSession.value) return
+      if ('proof' in result) {
+        proof = result.proof
+        current.actions = result.actions
+        if (step.action !== 'send_sms') authError.value = '登录失败，请检查登录信息。'
+      } else {
+        await establishSession(result)
+      }
+    } catch (error) {
+      if (current !== authSession.value) {
+        if (authView.value !== 'workspace') showLogin('无法确认当前登录身份。')
+        return
+      }
+      authError.value = error instanceof ApiError && error.status === 403
+        ? '登录请求已失效或当前账号没有访问权限。'
+        : '登录失败，请检查登录信息后重试。'
+      await prepareInline()
+    } finally {
+      authLoading.value = false
+    }
+  }
+
   async function loginWithPassword(credentials: { username: string; password: string }): Promise<void> {
+    if (authSession.value?.loginMode === 'Inline') return inlineStep({ action: 'password', ...credentials })
     if (authSession.value?.mode !== 'Basic') return
     authLoading.value = true
     authError.value = ''
@@ -210,6 +268,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     authLoading.value = true
     authError.value = ''
     try {
+      if (authSession.value?.loginMode === 'Inline') { showLogin(); return }
       const { url } = await api.beginLogin(silent)
       if (generation !== ticket || loggingOut) return
       tabStorage.setItem(returnKey, returnHash)
@@ -255,7 +314,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       logoutChannel?.postMessage('logout')
       showLogin('已退出工作台。')
       returnHash = WORKSPACE_HASH
-      if (url) window.location.assign(url)
+      if (url && authSession.value?.loginMode !== 'Inline') window.location.assign(url)
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 401)) {
         options.notifyError(new Error('退出未完成，请重试。'))
@@ -294,7 +353,7 @@ export function useAuthentication(options: AuthenticationOptions) {
 
   return {
     statusText, authSession, authLoading, authView, authError, authReason,
-    loginWithPassword, loginWithOidc: () => beginOidc(false), returnToWorkspace, detectAuthentication,
+    inlineStep, prepareInline, loginWithPassword, loginWithOidc: () => beginOidc(false), returnToWorkspace, detectAuthentication,
     logout, initializeAuthentication, disposeAuthentication,
   }
 }
