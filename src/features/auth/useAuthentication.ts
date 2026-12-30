@@ -8,8 +8,8 @@ import type { AuthSession, CurrentUserContext } from '../../shared/contracts/typ
 export interface AuthenticationOptions {
   navigate?: (hash: string) => Promise<void>
   currentUser: Ref<CurrentUserContext | null>
-  snapshot?: () => { selection: string, thread: string }
-  loadWorkspace: (resume?: { selection: string, thread: string }) => Promise<void>
+  currentConversation?: () => string | undefined
+  loadWorkspace: (conversationId?: string) => Promise<void>
   resetWorkspace: () => void
   cancelStreams: (reason: 'logout') => Promise<void>
   closeSettings: () => void
@@ -65,7 +65,7 @@ export function useAuthentication(options: AuthenticationOptions) {
     }
     recovering = true
     const ticket = ++generation
-    const snapshot = options.snapshot?.()
+    const conversationId = options.currentConversation?.()
     showLogin(reason)
     authView.value = 'restoring'
     try {
@@ -75,7 +75,7 @@ export function useAuthentication(options: AuthenticationOptions) {
         showLogin('登录状态已改变，请重新登录。')
         return
       }
-      if (user) tabStorage.setItem(recoveryKey, JSON.stringify({ owner: identity(user), snapshot, at: Date.now() }))
+      if (user) tabStorage.setItem(recoveryKey, JSON.stringify({ owner: identity(user), conversationId, at: Date.now() }))
       attempted = true
       await beginOidc(true, ticket)
     } catch {
@@ -148,7 +148,7 @@ export function useAuthentication(options: AuthenticationOptions) {
       const recovery = JSON.parse(saved)
       lastRecovery = Number(recovery.at) || 0
       if (recovery.owner === identity(user) && Date.now() - lastRecovery < 60_000)
-        return options.loadWorkspace(recovery.snapshot)
+        return options.loadWorkspace(recovery.conversationId)
       await replaceHash(WORKSPACE_HASH)
     }
     await options.loadWorkspace()
