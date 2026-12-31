@@ -1166,17 +1166,6 @@ section.workspace-center .center-row { padding: 19px 8px; border: 0; border-bott
 .api-keys .heading-actions { gap: 12px; }
 
 /* 分页 + 筛选（API Key 面板） */
-.oa-akpk-count { color: var(--text-muted); font-size: 13px; }
-.oa-akpk-count strong { color: var(--text); font-weight: 600; }
-.oa-akpk-filter { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 10px; margin-top: 12px; padding: 10px 12px 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-subtle); }
-.oa-akpk-filter .el-form-item { margin: 0 0 10px; }
-.oa-akpk-filter .el-form-item__label { color: var(--text-muted); font-size: 12px; padding-right: 6px; }
-.oa-akpk-filter .oa-akpk-filter-actions { margin-left: auto; }
-.oa-akpk-identity { display: inline-flex; flex-direction: column; line-height: 1.25; vertical-align: middle; }
-.oa-akpk-identity strong { color: var(--text); font-weight: 500; }
-.oa-akpk-identity code, .oa-akpk-uid { display: inline-block; max-width: 100%; color: var(--text-faint); font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
-.oa-akpk-pager { position: relative; display: flex; justify-content: center; margin-top: 14px; }
-.oa-akpk-pager-hint { position: absolute; right: 0; top: 50%; transform: translateY(-50%); color: var(--text-faint); font-size: 12px; }
 
 .oa-apikey-dialog .el-dialog__body { padding: 12px 24px 20px; }
 .oa-akdl { display: flex; flex-direction: column; gap: 16px; }
@@ -1189,6 +1178,8 @@ section.workspace-center .center-row { padding: 19px 8px; border: 0; border-bott
 .oa-akdl-sec { display: flex; flex-direction: column; gap: 8px; }
 .oa-akdl > .el-button { align-self: flex-start; }
 .oa-akdl-sec-title { color: var(--text-muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.oa-akdl-sec-title-gap { margin-top: 12px; }
+.oa-akdl-actions { flex-direction: row; gap: 10px; }
 
 .oa-akdl-grid { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 10px 16px; margin: 0; align-items: baseline; }
 .oa-akdl-grid dt { color: var(--text-muted); font-size: 13px; white-space: nowrap; }

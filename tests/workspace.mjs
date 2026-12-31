@@ -17,6 +17,7 @@ try {
   const errors = []
   page.on('pageerror', error => { errors.push(error.message); console.error(error) })
   let admin = true
+  let apiKey = null
   const writes = []
   let pending = true
   let taskOnPage = true
@@ -176,6 +177,7 @@ try {
       '/api/v1/admin/role-access/configuration': { roles: [], agents, policies: [] },
       '/api/v1/admin/role-access/users': { users: [], hasMore: false },
       '/api/v1/admin/role-access/users/summary': { total: 0, unassigned: 0, pending: 0, roles: [] },
+      '/api/v1/admin/api-keys': apiKey ?? { key: null, plainKey: null, usage: null, canCreate: true },
     }
     if (!admin && path.startsWith('/api/v1/admin/')) errors.push(path)
     return route.fulfill({ json: responses[path] ?? [] })
@@ -569,6 +571,29 @@ try {
     assert.equal((await page.locator(".settings-workspace").boundingBox()).y, 0)
     assert.equal(await page.locator(".app-shell").isVisible(), false)
     await capture('narrow')
+
+    // The platform has one API key. Three states: the key, no key yet, and an outdated server
+    // that still answers with a page — the last must surface as an error, never as a confusing empty state.
+    const platformKey = { apiKeyId: 'k1', name: 'platform', userId: 'integration:1', tenantId: 'demo', username: null,
+      scopes: 'agent.execute model.invoke', roles: '', isEnabled: true, createdAt: '2026-12-31T00:00:00Z', expiresAt: null }
+    apiKey = { key: platformKey, plainKey: 'oa_fixture_plain_key_0000000000000000000000', usage: 'Authorization: Bearer oa_fixture', canCreate: false }
+    await page.goto(base + '#/settings/api-keys')
+    await page.locator('.oa-akdl-plain').getByText('oa_fixture_plain_key_0000000000000000000000').waitFor()
+    assert.equal(await button('新建 Key').isDisabled(), true)
+    await page.getByText('显示调用方法', { exact: true }).click()
+    await page.getByText('X-OpenAgent-On-Behalf-Of', { exact: false }).first().waitFor()
+    assert.equal(await page.locator('.oa-akdl-plain').locator('xpath=ancestor::section[1]').locator('.el-pagination, .oa-akpk-filter, .el-table, .el-date-editor').count(), 0)
+    apiKey = { key: null, plainKey: null, usage: null, canCreate: true }
+    await page.reload()
+    await page.getByText('还没有 API Key', { exact: false }).waitFor()
+    assert.equal(await button('新建 Key').isEnabled(), true)
+    apiKey = { items: [platformKey], total: 1 }
+    await page.reload()
+    await page.getByText('服务端返回的不是单 Key 结构', { exact: false }).waitFor()
+    assert.equal(await page.getByText('还没有 API Key', { exact: false }).count(), 0)
+    apiKey = { key: platformKey, plainKey: 'oa_fixture_plain_key_0000000000000000000000', usage: 'Authorization: Bearer oa_fixture', canCreate: false }
+    await page.goto(base + '#/settings/agents')
+    await page.locator('.agent-overview').waitFor()
     admin = false
     await page.reload()
     await page.waitForURL('**/#/settings/account')

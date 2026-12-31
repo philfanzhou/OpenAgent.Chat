@@ -4,7 +4,7 @@ import { createApp } from 'vue'
 // Only components used outside the lazy Settings workspace are registered globally here.
 // ElForm / ElFormItem / ElInputNumber / ElPagination / ElResult / ElTable / ElAlert … are
 // registered lazily by src/app/dialogControls.ts when the Settings workspace loads.
-import { ElCheckbox, ElCheckboxGroup, ElDatePicker, ElDropdown, ElDropdownItem, ElDropdownMenu, ElAside, ElButton, ElContainer, ElDialog, ElInput, ElLoading, ElMain, ElOption, ElScrollbar, ElSelect, ElTag, ElTooltip } from 'element-plus'
+import { ElCheckbox, ElCheckboxGroup, ElDropdown, ElDropdownItem, ElDropdownMenu, ElAside, ElButton, ElContainer, ElDialog, ElInput, ElLoading, ElMain, ElOption, ElScrollbar, ElSelect, ElTag, ElTooltip } from 'element-plus'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 // Geist fonts — Latin/numbers (SIL OFL, commercial-free)
@@ -30,7 +30,6 @@ const app = createApp(App)
   .use(ElCheckbox)
   .use(ElCheckboxGroup)
   .use(ElContainer)
-  .use(ElDatePicker)
   .use(ElDialog)
   .use(ElInput)
   .use(ElLoading)
