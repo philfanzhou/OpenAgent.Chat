@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign, createHash } from 'node:crypto'
+import { generateKeyPairSync, sign, createHash, createHmac } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -180,7 +180,7 @@ describe('inline', { timeout: 15_000 }, () => {
   it('isolates inline from redirect, Basic and untrusted TLS', async () => {
     const { env } = await environment()
     for (const invalid of [{ OPENAGENT_CHAT_AUTH_MODE: 'Basic' }, { OPENAGENT_CHAT_GRANT_KEY: '' },
-      { OPENAGENT_CHAT_OIDC_CLIENT_SECRET: '' }, { OPENAGENT_ALLOW_INSECURE_TLS: 'true' }])
+      { OPENAGENT_CHAT_OIDC_CLIENT_SECRET: '' }, { OPENAGENT_CHAT_SSO_ENABLED: 'true' }, { OPENAGENT_ALLOW_INSECURE_TLS: 'true' }])
       await expect(startHost({ ...env, ...invalid })).rejects.toThrow()
     const { base } = await startHost(env)
     const session = await fetch(base + '/auth/session', { headers })
@@ -206,7 +206,7 @@ describe('inline', { timeout: 15_000 }, () => {
     idp.get('/.well-known/jwks.json', (_, res) => res.json({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'test' }] }))
     idp.post(root + 'start', ({ body }, res) => {
       nonce = body.nonce
-      res.json({ transaction: 'tx' + ++issued, step: 'step', actions: ['password'] })
+      res.json({ transaction: 'tx' + ++issued, step: 'step', actions: [body.action === 'handoff' ? 'accept_handoff' : 'password'] })
     })
     idp.post(root + 'continue', ({ body }, res) => res.json({ status: 'authorized', transaction: body.transaction, interaction_code: 'code' }))
     idp.post(root + 'exchange', (_, res) => {
@@ -217,7 +217,20 @@ describe('inline', { timeout: 15_000 }, () => {
     })
     idp.post(root + 'close', ({ body }, res) => { closed.push(body.transaction); res.sendStatus(204) })
     router.get('/api/v1/agent/me', (_, res) => res.json({ isAuthenticated: true, userId: sub, tenantId: 'tenant' }))
-    const { base } = await startHost({ ...env, SSL_CERT_FILE: ca })
+    const key = Buffer.alloc(32, 17)
+    let active = true, subject = sub
+    idp.post('/bridge', (req, res) => {
+      const body = req.body
+      const proof = createHmac('sha256', key).update(JSON.stringify(body)).digest('base64')
+      if (!active || req.get('x-sso-proof') !== proof || body.target !== 'chat' || req.get('cookie') ||
+        body.browser !== createHash('sha256').update('a'.repeat(43)).digest('base64url') ||
+        body.site !== createHash('sha256').update('b'.repeat(43)).digest('base64url')) return res.sendStatus(401)
+      res.json({ subject, ticket: body.reference ? 'c'.repeat(43) : null })
+    })
+    const { base } = await startHost({ ...env, SSL_CERT_FILE: ca, OPENAGENT_CHAT_SSO_ENABLED: 'true',
+      OPENAGENT_CHAT_SSO_SITE_COOKIE: '__Host-generation', OPENAGENT_CHAT_SSO_SOURCES__0__COOKIE: '__Host-source',
+      OPENAGENT_CHAT_SSO_SOURCES__0__ENDPOINT: issuer + '/bridge', OPENAGENT_CHAT_SSO_SOURCES__0__KEY: key.toString('base64'),
+    })
     async function login() {
       const start = await fetch(base + '/auth/inline/start', post)
       const { proof } = await start.json()
@@ -236,6 +249,35 @@ describe('inline', { timeout: 15_000 }, () => {
       cookie: res.headers.get('set-cookie').split(';')[0], 'x-csrf-token': session.csrf } })
     expect(await logout.json()).toEqual({ url: null })
     expect(closed).toEqual(['tx1', 'tx2'])
+
+    const cookies = '__Host-source=' + 'a'.repeat(43) + '; __Host-generation=' + 'b'.repeat(43)
+    const begin = (cookie = cookies, site = 'same-origin') => fetch(base + '/auth/inline/start', {
+      method: 'POST', headers: { ...headers, cookie, 'sec-fetch-site': site, 'x-openagent-handoff': '1' },
+    })
+    expect((await (await begin('', 'same-origin')).json()).authenticated).toBe(false)
+    expect((await (await begin(cookies, 'cross-site')).json()).authenticated).toBe(false)
+    subject = sid
+    expect((await (await begin()).json()).authenticated).toBe(false)
+    subject = sub
+    role = 'other'
+    expect((await (await begin()).json()).authenticated).toBe(false)
+    role = 'staff'
+    const linked = await begin()
+    const linkedSession = await linked.json()
+    expect(linkedSession).toMatchObject({ authenticated: true, linked: true })
+    const cookie = cookies + '; ' + linked.headers.get('set-cookie').split(';')[0]
+    const read = async () => (await fetch(base + '/auth/session', { headers: { ...headers, cookie } })).json()
+    expect((await read()).authenticated).toBe(true)
+    active = false
+    expect((await read()).authenticated).toBe(false)
+    active = true
+    expect((await read()).authenticated).toBe(false)
+    const again = await begin()
+    const out = await fetch(base + '/auth/logout', { method: 'POST', headers: { ...headers,
+      cookie: cookies + '; ' + again.headers.get('set-cookie').split(';')[0],
+      'x-csrf-token': (await again.json()).csrf } })
+    const marker = out.headers.getSetCookie().find(c => c.startsWith('__Host-openagent-reauth=')).split(';')[0]
+    expect((await (await begin(cookies + '; ' + marker)).json()).authenticated).toBe(false)
   })
 })
 

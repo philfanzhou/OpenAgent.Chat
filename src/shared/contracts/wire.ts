@@ -375,6 +375,8 @@ export interface AuthSession {
   authenticated: boolean
   autoLogin?: boolean
   monitorSession?: boolean
+  handoff?: boolean
+  linked?: boolean
   csrf?: string
 }
 

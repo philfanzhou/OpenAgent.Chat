@@ -4,6 +4,12 @@ import type { AuthSession, CurrentUserContext } from '../../shared/contracts/typ
 type Challenge = { proof: string; actions: string[] }
 
 export const api = {
+  handoff(): Promise<AuthSession> {
+    return request('/auth/inline/start', {
+      method: 'POST', headers: { 'X-OpenAgent-Handoff': '1', 'X-OpenAgent-Background': '1' },
+    })
+  },
+
   startInline(): Promise<Challenge> {
     return request('/auth/inline/start', { method: 'POST' })
   },

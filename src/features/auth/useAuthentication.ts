@@ -34,6 +34,7 @@ export function useAuthentication(options: AuthenticationOptions) {
   let generation = 0
   let loggingOut = false
   let monitor = false
+  let linkedTimer: ReturnType<typeof setInterval> | undefined
   let attempted = false
   let channel: BroadcastChannel | undefined
   let logoutChannel: BroadcastChannel | undefined
@@ -110,6 +111,7 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
 
   function showLogin(reason = ''): void {
+    clearInterval(linkedTimer)
     if (authView.value === 'workspace') returnHash = sanitizeReturnHash(window.location.hash)
     if (!loggingOut) void stopStreams()
     setSessionContext()
@@ -131,6 +133,8 @@ export function useAuthentication(options: AuthenticationOptions) {
   async function establishSession(config: AuthSession, verifiedUser?: CurrentUserContext): Promise<void> {
     if (!config.authenticated || !config.csrf) throw new Error('登录会话无效')
     authSession.value = config
+    clearInterval(linkedTimer)
+    if (config.linked) linkedTimer = setInterval(() => { void verifyOnFocus() }, 5000)
     setSessionContext(config.csrf)
     const user = verifiedUser ?? await api.getCurrentUser()
     if (!user.isAuthenticated) throw new Error('服务端未建立已认证身份')
@@ -163,7 +167,18 @@ export function useAuthentication(options: AuthenticationOptions) {
     authLoading.value = true
     authError.value = ''
     try {
-      const config = await api.getSession()
+      let config = await api.getSession()
+      if (!config.authenticated && config.loginMode === 'Inline' && config.handoff) {
+        // Serialize automatic sign-in across tabs. A concurrent tab may already have established a session.
+        const accept = async () => {
+          const latest = await api.getSession()
+          if (latest.authenticated || !latest.handoff) return latest
+          return api.handoff().catch(() => api.getSession())
+        }
+        config = await (globalThis.navigator?.locks
+          ? navigator.locks.request('openagent:handoff', accept)
+          : accept())
+      }
       monitor = !!config.monitorSession
       if (monitor && !channel && 'BroadcastChannel' in window) {
         channel = new BroadcastChannel('browser-session')
@@ -344,6 +359,7 @@ export function useAuthentication(options: AuthenticationOptions) {
   }
 
   function disposeAuthentication(): void {
+    clearInterval(linkedTimer)
     logoutChannel?.close()
     channel?.close()
     window.removeEventListener('focus', verifyOnFocus)

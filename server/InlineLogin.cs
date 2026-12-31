@@ -8,10 +8,10 @@ internal sealed partial class Sessions
     private readonly CookieStore<Attempt> attempts = new("__Host-openagent-attempt", TimeSpan.FromMinutes(5),
         config.LoginFlowCapacity, clock, replaceOldest: true);
 
-    private static IResult InlineDescription(Session? session) => Results.Json(new
+    private static IResult InlineDescription(Session? session, bool available = false) => Results.Json(new
     {
         mode = "JwtBearer", loginMode = "Inline", authenticated = session != null, csrf = session?.Csrf,
-        autoLogin = false, monitorSession = true
+        autoLogin = false, monitorSession = true, handoff = available, linked = session?.Link != null
     });
 
     private IResult Challenge(HttpContext ctx, EmbeddedClient.Attempt state)
@@ -28,7 +28,11 @@ internal sealed partial class Sessions
         var client = grants!.Client;
         var req = ctx.Request;
         if (req.Path == "/auth/inline/start")
+        {
+            if (grants.Sso != null && req.Headers["X-OpenAgent-Handoff"] == "1")
+                return await HandoffAsync(ctx, ct);
             return Challenge(ctx, await client.StartAsync(false, ct));
+        }
         if (req.Path != "/auth/inline/cancel" && req.Path != "/auth/inline/continue") return Results.NotFound();
         var attempt = attempts.Read(ctx);
         if (attempt == null || req.Headers["X-OpenAgent-Attempt"] != attempt.Proof ||
@@ -63,24 +67,69 @@ internal sealed partial class Sessions
                     Step = next.GetProperty("step").GetString() ?? throw new EmbeddedClient.RejectedException(),
                     Actions = next.GetProperty("actions").Deserialize<string[]>() ?? []
                 });
-            var session = new Session { Grant = grants.Reserve(state) };
-            try
-            {
-                await AdmitAsync(session, await client.ExchangeAsync(state, next, ct), ct);
-                ct.ThrowIfCancellationRequested();
-                ctx.RequestAborted.ThrowIfCancellationRequested();
-                sessions.Issue(ctx, session);
-                return InlineDescription(session);
-            }
-            catch
-            {
-                grants.Release(session.Grant);
-                await grants.CloseAsync(session.Grant, CancellationToken.None);
-                throw;
-            }
+            return await CompleteAsync(ctx, state, next, null, null, ct);
         }
         catch (EmbeddedClient.RejectedException) { return Results.Unauthorized(); }
         catch (RoleDeniedException) { return Results.StatusCode(403); }
+    }
+
+    private bool CanHandoff(HttpRequest req) =>
+        grants?.Sso is { } sso && sso.Site(req) is { } site && req.Cookies[Reauth] != site && sso.Candidates(req).Any();
+
+    private async Task<IResult> HandoffAsync(HttpContext ctx, CancellationToken ct)
+    {
+        if (!CanHandoff(ctx.Request) || ctx.Request.Headers["Sec-Fetch-Site"] != "same-origin")
+            return InlineDescription(null);
+        var source = grants!.Sso!;
+        var client = grants.Client;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, ctx.RequestAborted);
+        timeout.CancelAfter(TimeSpan.FromSeconds(6));
+        var token = timeout.Token;
+        foreach (var binding in source.Candidates(ctx.Request))
+        {
+            try
+            {
+                // A browser may hold both original and derived sessions. Never chain a derived grant.
+                var state = await client.StartAsync(true, token);
+                var approval = await source.AskAsync(binding, state.Transaction, token);
+                if (approval == null)
+                {
+                    await client.CloseAsync(state.Transaction, state.CloseSecret, token);
+                    continue;
+                }
+                var step = await client.ContinueAsync(state, "accept_handoff", new() { ["ticket"] = approval.Ticket! }, token);
+                return await CompleteAsync(ctx, state, step, binding, approval.Subject, token);
+            }
+            catch (EmbeddedClient.RejectedException) { continue; }
+            catch (RoleDeniedException) { break; }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
+            {
+                break;
+            }
+        }
+        return InlineDescription(null);
+    }
+
+    private async Task<IResult> CompleteAsync(HttpContext ctx, EmbeddedClient.Attempt state, JsonElement next,
+        Handoff.Binding? binding, string? expected, CancellationToken ct)
+    {
+        var session = new Session { Grant = grants!.Reserve(state), Link = binding };
+        try
+        {
+            var pair = await grants.Client.ExchangeAsync(state, next, ct);
+            if (binding != null && pair.Subject != expected) throw new RoleDeniedException();
+            await AdmitAsync(session, pair, ct);
+            ct.ThrowIfCancellationRequested();
+            ctx.RequestAborted.ThrowIfCancellationRequested();
+            sessions.Issue(ctx, session);
+            return InlineDescription(session);
+        }
+        catch
+        {
+            grants.Release(session.Grant);
+            await grants.CloseAsync(session.Grant, CancellationToken.None);
+            throw;
+        }
     }
 
     private async Task AdmitAsync(Session session, EmbeddedClient.Tokens tokens, CancellationToken ct)
