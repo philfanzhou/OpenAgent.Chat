@@ -42,6 +42,10 @@ async function load(): Promise<void> {
   error.value = null
   try {
     const d = await apiKeyApi.get()
+    // 旧版服务端返回的是分页结构 {items, total}；与其显示自相矛盾的空状态，不如明确报错。
+    if (!d || typeof d.canCreate !== 'boolean' || !('key' in d) || Array.isArray((d as unknown as { items?: unknown }).items)) {
+      throw new Error('服务端返回的不是单 Key 结构，OpenAgent 后端可能未更新到单 Key 版本。')
+    }
     key.value = d.key
     plain.value = d.plainKey
     canCreate.value = d.canCreate
