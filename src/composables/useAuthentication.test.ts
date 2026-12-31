@@ -38,6 +38,26 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('server authentication', () => {
+  it.each([true, false])('attempts a same-origin handoff once and keeps inline fallback (accepted=%s)', async accepted => {
+    const available = { ...config, loginMode: 'Inline', handoff: true }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json(available))
+      .mockResolvedValueOnce(Response.json(available))
+      .mockResolvedValueOnce(Response.json(accepted ? { ...session, loginMode: 'Inline', linked: true } : { ...available, handoff: false }))
+      .mockResolvedValueOnce(Response.json(accepted ? user : { proof: 'attempt', actions: ['password'] }))
+    vi.stubGlobal('fetch', fetcher)
+    const { state } = authentication()
+    try {
+      await state.initializeAuthentication()
+      expect(fetcher.mock.calls[2][0]).toBe('/auth/inline/start')
+      expect(fetcher.mock.calls[2][1].headers.get('X-OpenAgent-Handoff')).toBe('1')
+      expect(state.authView.value).toBe(accepted ? 'workspace' : 'login')
+      expect(fetcher.mock.calls[3][0]).toBe(accepted ? '/api/v1/agent/me' : '/auth/inline/start')
+    } finally {
+      state.disposeAuthentication()
+    }
+  })
+
   it('uses only same-origin inline steps even with automatic login set', async () => {
     const request = vi.fn()
       .mockResolvedValueOnce(Response.json({ ...config, loginMode: 'Inline', autoLogin: true }))

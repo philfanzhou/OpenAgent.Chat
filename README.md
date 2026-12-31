@@ -136,3 +136,19 @@ JwtBearer defaults to Redirect, including existing Keycloak discovery, PKCE, aut
 Only expose same-origin POST /auth/inline/start, /auth/inline/continue and /auth/inline/cancel in addition to the session, logout and normal application routes. Never expose identity routes or log request bodies, cookies or proofs. Password and SMS actions follow server policy. Inline disables silent redirects. A signed direct access token, matching ID token, any configured required role, and a matching user and tenant from Router are required. Use a trusted private Router network or HTTPS.
 
 Set `OPENAGENT_CHAT_GRANT_DIRECTORY` to an absolute writable persistent directory outside web content, mounted at /home/app/grants for the image. Supply `OPENAGENT_CHAT_GRANT_KEY` as a dedicated random 32-byte base64 secret. Use one instance per directory. Sessions are in memory. A restart signs users out and the worker closes outstanding grants using encrypted records. Monitor closure warnings and disk usage. Before switching mode, keys, issuer or registration, stop new logins, sign out users and drain remaining .grant files with the original configuration. Never delete pending records to clear a startup error.
+
+### Optional same-origin handoff
+
+Enable only for Inline installations that share one trusted browser origin. Set `OPENAGENT_CHAT_SSO_ENABLED=true`, `OPENAGENT_CHAT_SSO_SITE_COOKIE` to a host-only login generation cookie name, and configure one or more sources. For each index starting at 0 set the following environment variables.
+
+| Name | Value |
+| --- | --- |
+| OPENAGENT_CHAT_SSO_SOURCES__0__ENDPOINT | Exact private HTTPS session approval endpoint |
+| OPENAGENT_CHAT_SSO_SOURCES__0__COOKIE | Source application browser cookie name |
+| OPENAGENT_CHAT_SSO_SOURCES__0__KEY | Unique random 32-byte base64 secret shared only with that source for this target |
+
+Both cookies use the __Host- prefix, Secure, HttpOnly and 32 random bytes encoded as unpadded base64url. Replace the generation on fresh login. Authorize each source → target pair separately at the embedded issuer. No bridge is configured by default. Basic and Redirect ignore these settings.
+
+The browser checks GET /auth/session. When handoff is offered, it sends a same-origin POST to /auth/inline/start with X-OpenAgent-Handoff and X-OpenAgent-Request both set to 1. Preserve Origin and Sec-Fetch-Site. The server POSTs JSON to the configured source. Fields are target (client ID), browser and site (base64url SHA-256 of the respective cookie values), reference (embedded transaction for approval or null for status) and time (Unix seconds). X-SSO-Proof is standard base64 HMAC-SHA256 of the exact body bytes under the source key. Do not forward cookies or bearer credentials. Gate the endpoint by private network policy and reject unmatched targets, stale timestamps, invalid proofs and inactive sessions. The source approves the transaction using its own authenticated session. Return 200 with JSON subject and ticket (single-use, or null for a status check), or 401/403 on denial. Never log request or response bodies.
+
+The browser receives only its usual local session and anti-forgery value. Admission still checks subject, role and Router identity. Invalid sources fall back to the login form. Each linked request checks the source, and the workspace polls every five seconds while active. Loss of the source invalidates the linked session. Chat logout blocks automatic handoff for that browser generation. Password sessions remain independent. To roll back, disable the feature, drain grants, then retire source registrations.

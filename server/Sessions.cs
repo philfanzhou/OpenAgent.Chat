@@ -9,6 +9,7 @@ internal sealed class Session
     public readonly string Csrf = Sessions.RandomId();
     public string Authorization = "";
     public Guid Grant;
+    public Handoff.Binding? Link;
     public EmbeddedClient.Tokens? Tokens;
     public string? Tenant;
     public string? Refresh;
@@ -131,6 +132,16 @@ internal sealed partial class Sessions(Settings config, TimeProvider clock, Http
             return Results.StatusCode(403);
 
         var session = sessions.Read(ctx);
+        if (session?.Link is { } link && path != "/auth/logout")
+        {
+            var source = grants!.Sso!;
+            if (!await source.ActiveAsync(req, link, session.Subject, timeout.Token))
+            {
+                // Evict even if an older cookie pair is replayed after a source logout.
+                sessions.Read(ctx, remove: true);
+                session = null;
+            }
+        }
         var generation = Generation(req);
         if (session != null && session.Context != generation)
         {
@@ -157,7 +168,7 @@ internal sealed partial class Sessions(Settings config, TimeProvider clock, Http
             if (config.Inline)
             {
                 if (session == null) sessions.Read(ctx, remove: true);
-                return InlineDescription(session);
+                return InlineDescription(session, session == null && CanHandoff(req));
             }
             if (!config.AutoLogin) return Describe(session);
             return Results.Json(new
@@ -189,7 +200,7 @@ internal sealed partial class Sessions(Settings config, TimeProvider clock, Http
             string? url = null;
             if (!config.Basic)
             {
-                ctx.Response.Cookies.Append(Reauth, generation ?? "1", Cookie());
+                ctx.Response.Cookies.Append(Reauth, grants?.Sso?.Site(req) ?? generation ?? "1", Cookie());
                 await session.Gate.WaitAsync();
                 try
                 {

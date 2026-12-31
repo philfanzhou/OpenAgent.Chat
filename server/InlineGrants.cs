@@ -13,6 +13,7 @@ internal sealed class InlineGrants : BackgroundService
     private readonly ConcurrentDictionary<Guid, byte> active = new();
     private readonly SemaphoreSlim drain = new(1);
     internal EmbeddedClient Client { get; }
+    internal Handoff? Sso { get; }
 
     public InlineGrants(Settings settings, IConfiguration env, IHttpClientFactory factory, ILogger<InlineGrants> logger)
     {
@@ -23,6 +24,8 @@ internal sealed class InlineGrants : BackgroundService
         Client = new(env["OPENAGENT_CHAT_EMBEDDED_BASE_URL"] is { Length: > 0 } endpoint ? endpoint : settings.Issuer,
             settings.Issuer, settings.ClientId, settings.Secret!, () => factory.CreateClient("identity"))
             { Scope = settings.Scope };
+        if (env.GetValue<bool>("OPENAGENT_CHAT_SSO_ENABLED"))
+            Sso = new Handoff(env, settings.ClientId, factory);
         directory = env["OPENAGENT_CHAT_GRANT_DIRECTORY"] ?? "";
         key = Convert.FromBase64String(env["OPENAGENT_CHAT_GRANT_KEY"] ?? "");
         if (key.Length != 32 || !Path.IsPathFullyQualified(directory))
