@@ -191,8 +191,14 @@ onMounted(load)
 BASE={{ apiBase }}
 curl -X POST "$BASE/api/v1/agent/chat" \
   -H "Authorization: Bearer $KEY" \
+  -H "X-OpenAgent-On-Behalf-Of: <发起人的 SSO 用户名>" \
   -H "Content-Type: application/json" \
   -d '{"message":"…","context":{"agentId":"ry-solve"}}'</pre>
+          <div class="oa-akdl-hint">
+            整个平台只有这一个 Key，所有业务系统共用。请求带上 <code>X-OpenAgent-On-Behalf-Of</code>（发起人的 SSO 用户名），
+            OpenAgent 就以这个人的身份执行：落在其所在租户、按其角色决定能调用哪些 Agent，会话出现在该用户自己的历史里。
+            不带此头则以 Key 自身身份执行。
+          </div>
           <div class="oa-akdl-hint">API 入口 <code>{{ apiBase }}</code> · agentId 可换成任意 Agent，清单见 API 请求文档 §3.1 · 多轮对话带上响应里的 conversationId。</div>
         </div>
       </div>
