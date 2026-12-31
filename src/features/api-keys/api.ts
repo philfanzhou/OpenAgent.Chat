@@ -1,6 +1,6 @@
 import { jsonInit, request } from '../../shared/api/http'
 
-/** 本租户那一个 API Key 的元数据（不含明文）。 */
+/** 平台唯一的 API Key 的元数据（不含明文）。tenantId 是创建者所在租户，决定它的调用落在哪个租户。 */
 export interface ApiKeyRecord {
   apiKeyId: string
   name: string
@@ -21,7 +21,7 @@ export interface ApiKeyDetail {
   plainKey: string | null
   /** 可直接粘贴到请求头的用法。 */
   usage: string | null
-  /** 已有启用中的 Key 时为 false（需先吊销才能重建）。 */
+  /** 平台已有启用中的 Key 时为 false（需先吊销才能重建）。 */
   canCreate: boolean
 }
 

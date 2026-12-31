@@ -4,8 +4,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiKeyApi, type ApiKeyRecord } from './api'
 
 /**
- * API Key 页。每租户只有一个 Key：直接展示它的全部信息和调用方式，无需列表 / 筛选 / 分页。
- * 明文按租户加密存储，随时可见。已有启用中的 Key 时不能新建，吊销后可重建。
+ * API Key 页。整个平台只有一个 Key，所有业务系统共用：直接展示它的全部信息和调用方式，
+ * 无需列表 / 筛选 / 分页。明文加密存储，随时可见。已有启用中的 Key 时不能新建，吊销后可重建。
  */
 const key = ref<ApiKeyRecord | null>(null)
 const plain = ref<string | null>(null)
